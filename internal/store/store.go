@@ -1,0 +1,712 @@
+// Package store persists accounts, runs and intermediate results. The SQL is
+// kept to the subset shared by SQLite and MySQL so the PHP port can reuse it;
+// the few statements that differ go through Dialect (dialect.go).
+//
+// "cursor" is a reserved word in MySQL, so that column is always written
+// `cursor` (backticks, which SQLite accepts too).
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite" // pure-Go SQLite, keeps CGO_ENABLED=0
+)
+
+// schema is the base DDL; {cursor} becomes the quoted column name.
+const schemaTmpl = `
+CREATE TABLE IF NOT EXISTS miauth_sessions (
+  session VARCHAR(64) PRIMARY KEY,
+  host VARCHAR(255) NOT NULL,
+  created_ms BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS accounts (
+  id VARCHAR(32) PRIMARY KEY,
+  host VARCHAR(255) NOT NULL,
+  remote_user_id VARCHAR(32) NOT NULL,
+  username VARCHAR(128) NOT NULL,
+  token_enc TEXT NOT NULL,
+  settings_json TEXT NOT NULL,
+  last_until_ms BIGINT,
+  filters_json TEXT,
+  filters_ms BIGINT,
+  created_ms BIGINT NOT NULL,
+  UNIQUE (host, remote_user_id)
+);
+CREATE TABLE IF NOT EXISTS runs (
+  id VARCHAR(32) PRIMARY KEY,
+  account_id VARCHAR(32) NOT NULL,
+  since_ms BIGINT NOT NULL,
+  until_ms BIGINT NOT NULL,
+  state VARCHAR(16) NOT NULL,
+  {cursor} VARCHAR(64),
+  next_ms BIGINT NOT NULL,
+  attempts INT NOT NULL,
+  error TEXT,
+  public_id VARCHAR(32) UNIQUE,
+  stats_json TEXT,
+  result_json TEXT,
+  trigger_kind VARCHAR(8) NOT NULL DEFAULT 'web',
+  reply_note_id VARCHAR(32),
+  reply_user_id VARCHAR(32),
+  reply_acct VARCHAR(300),
+  mode VARCHAR(8) NOT NULL DEFAULT 'active',
+  owner_key VARCHAR(300),
+  active_key VARCHAR(300),
+  lease_until BIGINT,
+  lease_owner VARCHAR(32),
+  dm_state VARCHAR(8),
+  notice VARCHAR(16),
+  lang VARCHAR(8),
+  period_kind VARCHAR(12),
+  finished_ms BIGINT,
+  created_ms BIGINT NOT NULL,
+  updated_ms BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS run_notes (
+  run_id VARCHAR(32) NOT NULL,
+  note_id VARCHAR(32) NOT NULL,
+  kind VARCHAR(8) NOT NULL,
+  created_ms BIGINT NOT NULL,
+  author_id VARCHAR(32) NOT NULL,
+  norm_json TEXT NOT NULL,
+  excluded VARCHAR(16),
+  PRIMARY KEY (run_id, note_id, kind)
+);
+CREATE TABLE IF NOT EXISTS run_chunks (
+  run_id VARCHAR(32) NOT NULL,
+  idx INT NOT NULL,
+  note_ids TEXT NOT NULL,
+  state VARCHAR(16) NOT NULL,
+  result_json TEXT,
+  PRIMARY KEY (run_id, idx)
+);
+CREATE TABLE IF NOT EXISTS bot_state (
+  k VARCHAR(32) PRIMARY KEY,
+  v TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bot_seen (
+  note_id VARCHAR(32) PRIMARY KEY,
+  created_ms BIGINT NOT NULL,
+  done SMALLINT NOT NULL DEFAULT 1,
+  lease_ms BIGINT
+);
+CREATE TABLE IF NOT EXISTS author_cache (
+  host VARCHAR(255) NOT NULL,
+  user_id VARCHAR(32) NOT NULL,
+  nobot SMALLINT NOT NULL,
+  fetched_ms BIGINT NOT NULL,
+  PRIMARY KEY (host, user_id)
+);
+CREATE TABLE IF NOT EXISTS passive_users (
+  id VARCHAR(32) PRIMARY KEY,
+  host VARCHAR(255) NOT NULL,
+  username VARCHAR(128) NOT NULL,
+  bot_user_id VARCHAR(32) NOT NULL,
+  following_count INT,
+  created_ms BIGINT NOT NULL,
+  UNIQUE (bot_user_id)
+);
+CREATE TABLE IF NOT EXISTS run_followees (
+  run_id VARCHAR(32) NOT NULL,
+  user_id VARCHAR(32) NOT NULL,
+  acct VARCHAR(300) NOT NULL,
+  is_local SMALLINT NOT NULL,
+  skip VARCHAR(16),
+  state VARCHAR(8) NOT NULL,
+  {cursor} VARCHAR(64),
+  notes INT NOT NULL,
+  frontier_ms BIGINT,
+  PRIMARY KEY (run_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS llm_state (
+  provider VARCHAR(64) PRIMARY KEY,
+  state TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS run_quota (
+  run_id VARCHAR(32) PRIMARY KEY,
+  owner_key VARCHAR(300) NOT NULL,
+  created_ms BIGINT NOT NULL,
+  counted SMALLINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS web_sessions (
+  id VARCHAR(64) PRIMARY KEY,
+  account_id VARCHAR(32) NOT NULL,
+  created_ms BIGINT NOT NULL,
+  expires_ms BIGINT NOT NULL
+);
+`
+
+// migrations upgrade databases created by older versions. Each probe is a
+// query that fails while the change is missing; the statements are plain
+// ALTER TABLE ... ADD COLUMN, which SQLite and MySQL both accept.
+var schema = strings.ReplaceAll(schemaTmpl, "{cursor}", "`cursor`")
+
+var migrations = []struct{ probe, alter string }{
+	{`SELECT mode FROM runs WHERE 1=0`, `ALTER TABLE runs ADD COLUMN mode VARCHAR(8) NOT NULL DEFAULT 'active'`},
+	{`SELECT filters_json FROM accounts WHERE 1=0`, `ALTER TABLE accounts ADD COLUMN filters_json TEXT`},
+	{`SELECT filters_ms FROM accounts WHERE 1=0`, `ALTER TABLE accounts ADD COLUMN filters_ms BIGINT`},
+	{`SELECT frontier_ms FROM run_followees WHERE 1=0`, `ALTER TABLE run_followees ADD COLUMN frontier_ms BIGINT`},
+	// 2026-11-28 (audit): run exclusivity, one unfinished run per user,
+	// delivery once, notices once, output language, period kind.
+	{`SELECT owner_key FROM runs WHERE 1=0`, `ALTER TABLE runs ADD COLUMN owner_key VARCHAR(300)`},
+	{`SELECT active_key FROM runs WHERE 1=0`, `ALTER TABLE runs ADD COLUMN active_key VARCHAR(300)`},
+	{`SELECT lease_until FROM runs WHERE 1=0`, `ALTER TABLE runs ADD COLUMN lease_until BIGINT`},
+	{`SELECT lease_owner FROM runs WHERE 1=0`, `ALTER TABLE runs ADD COLUMN lease_owner VARCHAR(32)`},
+	{`SELECT dm_state FROM runs WHERE 1=0`, `ALTER TABLE runs ADD COLUMN dm_state VARCHAR(8)`},
+	{`SELECT notice FROM runs WHERE 1=0`, `ALTER TABLE runs ADD COLUMN notice VARCHAR(16)`},
+	{`SELECT lang FROM runs WHERE 1=0`, `ALTER TABLE runs ADD COLUMN lang VARCHAR(8)`},
+	{`SELECT period_kind FROM runs WHERE 1=0`, `ALTER TABLE runs ADD COLUMN period_kind VARCHAR(12)`},
+	// bot_seen rows written before 2026-11-28 were handled (done).
+	{`SELECT done FROM bot_seen WHERE 1=0`, `ALTER TABLE bot_seen ADD COLUMN done SMALLINT NOT NULL DEFAULT 1`},
+	{`SELECT lease_ms FROM bot_seen WHERE 1=0`, `ALTER TABLE bot_seen ADD COLUMN lease_ms BIGINT`},
+	// 2026-11-28 (retention): when the run reached done / failed; results
+	// and run records expire counted from it.
+	{`SELECT finished_ms FROM runs WHERE 1=0`, `ALTER TABLE runs ADD COLUMN finished_ms BIGINT`},
+}
+
+// dropped lists tables of older versions that Migrate removes (DROP TABLE
+// IF EXISTS is the same in SQLite and MySQL; their indexes go with them).
+// llm_usage / llm_blocks (2026-11-27) were replaced by llm_state on
+// 2026-11-28; their counts are not carried over.
+var dropped = []string{"llm_usage", "llm_blocks"}
+
+// Run states.
+const (
+	StateQueued   = "queued"
+	StateFetching = "fetching"
+	// passive (follow-graph) runs
+	StateFollowing     = "following"
+	StateFolloweeNotes = "followee_notes"
+	StateMentions      = "mentions"
+	StateScreening     = "screening"
+	StateChunking      = "chunking"
+	StateMapping       = "mapping"
+	StateReducing      = "reducing"
+	StateDelivering    = "delivering"
+	StateDone          = "done"
+	StateFailed        = "failed"
+)
+
+var ErrNotFound = errors.New("not found")
+
+type Store struct {
+	DB      *sql.DB
+	Dialect Dialect
+}
+
+// Open opens (creating if needed) the SQLite database at path.
+func Open(path string) (*Store, error) {
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1) // SQLite: serialize writers
+	return &Store{DB: db, Dialect: SQLite}, nil
+}
+
+// OpenDB wraps an already opened database of the given dialect. fedisum
+// itself ships only the SQLite driver; this is the seam for a MySQL *sql.DB
+// opened with a driver the embedder links in.
+func OpenDB(db *sql.DB, d Dialect) *Store { return &Store{DB: db, Dialect: d} }
+
+// Run modes.
+const (
+	ModeActive  = "active"  // the user's own token, notes/timeline
+	ModePassive = "passive" // no user token; the bot rebuilds a timeline from the follow graph
+)
+
+func (s *Store) Migrate(ctx context.Context) error {
+	// Older databases lack the new columns, and CREATE INDEX/TABLE below do
+	// not need them, so upgrade the columns first, then (re)apply the schema.
+	for _, m := range migrations {
+		rows, err := s.DB.QueryContext(ctx, m.probe)
+		if err == nil {
+			rows.Close()
+			continue
+		}
+		if !s.tableExists(ctx, m.probe) {
+			continue // fresh database: the CREATE TABLE below has the column
+		}
+		if _, err := s.DB.ExecContext(ctx, m.alter); err != nil {
+			return err
+		}
+	}
+	for _, q := range statements(schema) {
+		if _, err := s.DB.ExecContext(ctx, q); err != nil {
+			return err
+		}
+	}
+	for _, t := range dropped {
+		if _, err := s.DB.ExecContext(ctx, `DROP TABLE IF EXISTS `+t); err != nil {
+			return err
+		}
+	}
+	if err := s.backfillOwnerKeys(ctx); err != nil {
+		return err
+	}
+	// runs that ended before finished_ms existed: their last update is when
+	// they ended (nothing updates a finished run)
+	if _, err := s.DB.ExecContext(ctx, `UPDATE runs SET finished_ms=updated_ms WHERE finished_ms IS NULL AND state IN ('done','failed')`); err != nil {
+		return err
+	}
+	for _, ix := range indexes {
+		if s.Dialect == MySQL {
+			var n int
+			if err := s.DB.QueryRowContext(ctx, indexExistsSQL, ix.table, ix.name).Scan(&n); err != nil {
+				return err
+			}
+			if n > 0 {
+				continue
+			}
+		}
+		if _, err := s.DB.ExecContext(ctx, s.Dialect.createIndex(ix)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// tableExists reports whether the table a probe ("SELECT x FROM t ...") reads exists.
+func (s *Store) tableExists(ctx context.Context, probe string) bool {
+	f := strings.Fields(probe)
+	for i, w := range f {
+		if strings.EqualFold(w, "FROM") && i+1 < len(f) {
+			rows, err := s.DB.QueryContext(ctx, `SELECT * FROM `+f[i+1]+` WHERE 1=0`)
+			if err != nil {
+				return false
+			}
+			rows.Close()
+			return true
+		}
+	}
+	return false
+}
+
+func Now() int64 { return time.Now().UnixMilli() }
+
+// ---- MiAuth sessions ----
+
+func (s *Store) PutSession(ctx context.Context, session, host string) error {
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO miauth_sessions(session,host,created_ms) VALUES(?,?,?)`, session, host, Now())
+	return err
+}
+
+// TakeSession returns and deletes a session younger than 15 minutes.
+func (s *Store) TakeSession(ctx context.Context, session string) (string, error) {
+	var host string
+	var created int64
+	err := s.DB.QueryRowContext(ctx, `SELECT host, created_ms FROM miauth_sessions WHERE session=?`, session).Scan(&host, &created)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	_, _ = s.DB.ExecContext(ctx, `DELETE FROM miauth_sessions WHERE session=? OR created_ms < ?`, session, Now()-15*60*1000)
+	if Now()-created > 15*60*1000 {
+		return "", ErrNotFound
+	}
+	return host, nil
+}
+
+// ---- Accounts ----
+
+type Account struct {
+	ID           string
+	Host         string
+	RemoteUserID string
+	Username     string
+	TokenEnc     string
+	SettingsJSON string
+	LastUntilMs  sql.NullInt64
+	// Mute/block filters read with the user's token (see internal/mute).
+	FiltersJSON sql.NullString
+	FiltersMs   sql.NullInt64
+}
+
+const accountCols = `id,host,remote_user_id,username,token_enc,settings_json,last_until_ms,filters_json,filters_ms`
+
+func scanAccount(sc interface{ Scan(...any) error }) (*Account, error) {
+	var a Account
+	err := sc.Scan(&a.ID, &a.Host, &a.RemoteUserID, &a.Username, &a.TokenEnc, &a.SettingsJSON, &a.LastUntilMs, &a.FiltersJSON, &a.FiltersMs)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
+// SetFilters stores the user's mute/block filters with the fetch time. The
+// value is opaque here: the web layer stores it encrypted (secret.Box).
+func (s *Store) SetFilters(ctx context.Context, accountID, filters string) error {
+	return s.SetFiltersAt(ctx, accountID, filters, Now())
+}
+
+// SetFiltersAt is SetFilters with an explicit fetch time (used to rewrite a
+// stored value, e.g. encrypting an old plaintext copy, without making it
+// look fresh).
+func (s *Store) SetFiltersAt(ctx context.Context, accountID, filters string, ms int64) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE accounts SET filters_json=?, filters_ms=? WHERE id=?`, filters, ms, accountID)
+	return err
+}
+
+// UpsertAccount inserts or refreshes the token; returns the account id.
+func (s *Store) UpsertAccount(ctx context.Context, a Account) (string, error) {
+	var id string
+	err := s.DB.QueryRowContext(ctx, `SELECT id FROM accounts WHERE host=? AND remote_user_id=?`, a.Host, a.RemoteUserID).Scan(&id)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		_, err = s.DB.ExecContext(ctx, `INSERT INTO accounts(id,host,remote_user_id,username,token_enc,settings_json,created_ms) VALUES(?,?,?,?,?,?,?)`,
+			a.ID, a.Host, a.RemoteUserID, a.Username, a.TokenEnc, "{}", Now())
+		return a.ID, err
+	case err != nil:
+		return "", err
+	}
+	_, err = s.DB.ExecContext(ctx, `UPDATE accounts SET token_enc=?, username=? WHERE id=?`, a.TokenEnc, a.Username, id)
+	return id, err
+}
+
+func (s *Store) GetAccount(ctx context.Context, id string) (*Account, error) {
+	return scanAccount(s.DB.QueryRowContext(ctx, `SELECT `+accountCols+` FROM accounts WHERE id=?`, id))
+}
+
+// SetLastUntil moves the account's "previous summary" end to ms; it never
+// moves it back (an older run delivered late must not undo a newer one).
+func (s *Store) SetLastUntil(ctx context.Context, accountID string, ms int64) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE accounts SET last_until_ms=? WHERE id=? AND (last_until_ms IS NULL OR last_until_ms < ?)`, ms, accountID, ms)
+	return err
+}
+
+// ---- Run notes ----
+
+type RunNote struct {
+	NoteID    string
+	Kind      string // "tl" or "mention"
+	CreatedMs int64
+	AuthorID  string
+	NormJSON  string
+	Excluded  sql.NullString
+}
+
+func (s *Store) PutNotes(ctx context.Context, runID string, notes []RunNote) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := s.runAlive(ctx, tx, runID); err != nil {
+		return err
+	}
+	st, err := tx.PrepareContext(ctx, s.putNotesSQL())
+	if err != nil {
+		return err
+	}
+	for _, n := range notes {
+		if _, err := st.ExecContext(ctx, runID, n.NoteID, n.Kind, n.CreatedMs, n.AuthorID, n.NormJSON); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// NotesByID returns the stored notes of the run with the given ids.
+func (s *Store) NotesByID(ctx context.Context, runID, kind string, ids []string) (map[string]RunNote, error) {
+	out := map[string]RunNote{}
+	for len(ids) > 0 {
+		n := len(ids)
+		if n > 200 {
+			n = 200
+		}
+		args := []any{runID, kind}
+		for _, id := range ids[:n] {
+			args = append(args, id)
+		}
+		q := `SELECT note_id,kind,created_ms,author_id,norm_json,excluded FROM run_notes WHERE run_id=? AND kind=? AND note_id IN (` +
+			strings.TrimSuffix(strings.Repeat("?,", n), ",") + `)`
+		rows, err := s.DB.QueryContext(ctx, q, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var r RunNote
+			if err := rows.Scan(&r.NoteID, &r.Kind, &r.CreatedMs, &r.AuthorID, &r.NormJSON, &r.Excluded); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[r.NoteID] = r
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+		ids = ids[n:]
+	}
+	return out, nil
+}
+
+// NthNewest returns the created_ms of the run's n-th newest note of kind
+// (ties broken by note id, newest = larger), and false when it has fewer.
+func (s *Store) NthNewest(ctx context.Context, runID, kind string, n int) (int64, bool, error) {
+	if n <= 0 {
+		return 0, false, nil
+	}
+	var ms int64
+	err := s.DB.QueryRowContext(ctx, `SELECT created_ms FROM run_notes WHERE run_id=? AND kind=? ORDER BY created_ms DESC, note_id DESC LIMIT 1 OFFSET ?`, runID, kind, n-1).Scan(&ms)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	return ms, true, nil
+}
+
+// KeepNewest deletes the run's notes of kind beyond the keep newest (by
+// created_ms, ties by note id). It returns how many it deleted.
+func (s *Store) KeepNewest(ctx context.Context, runID, kind string, keep int) (int, error) {
+	var ms int64
+	var id string
+	err := s.DB.QueryRowContext(ctx, `SELECT created_ms, note_id FROM run_notes WHERE run_id=? AND kind=? ORDER BY created_ms DESC, note_id DESC LIMIT 1 OFFSET ?`, runID, kind, keep-1).Scan(&ms, &id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil // keep or fewer notes
+	}
+	if err != nil {
+		return 0, err
+	}
+	res, err := s.DB.ExecContext(ctx, `DELETE FROM run_notes WHERE run_id=? AND kind=? AND (created_ms < ? OR (created_ms = ? AND note_id < ?))`, runID, kind, ms, ms, id)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
+}
+
+func (s *Store) CountNotes(ctx context.Context, runID, kind string) (int, error) {
+	var n int
+	err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM run_notes WHERE run_id=? AND kind=?`, runID, kind).Scan(&n)
+	return n, err
+}
+
+func (s *Store) Notes(ctx context.Context, runID, kind string) ([]RunNote, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT note_id,kind,created_ms,author_id,norm_json,excluded FROM run_notes WHERE run_id=? AND kind=? ORDER BY created_ms`, runID, kind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []RunNote
+	for rows.Next() {
+		var n RunNote
+		if err := rows.Scan(&n.NoteID, &n.Kind, &n.CreatedMs, &n.AuthorID, &n.NormJSON, &n.Excluded); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) SetExcluded(ctx context.Context, runID string, ex map[string]string) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for id, reason := range ex {
+		var v any
+		if reason != "" {
+			v = reason
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE run_notes SET excluded=? WHERE run_id=? AND note_id=?`, v, runID, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// ---- Author cache ----
+
+func (s *Store) AuthorNoBot(ctx context.Context, host string, ids []string, maxAgeMs int64) (known map[string]bool, err error) {
+	known = map[string]bool{}
+	for _, id := range ids {
+		var nb int
+		var at int64
+		e := s.DB.QueryRowContext(ctx, `SELECT nobot, fetched_ms FROM author_cache WHERE host=? AND user_id=?`, host, id).Scan(&nb, &at)
+		if errors.Is(e, sql.ErrNoRows) {
+			continue
+		}
+		if e != nil {
+			return nil, e
+		}
+		if Now()-at <= maxAgeMs {
+			known[id] = nb == 1
+		}
+	}
+	return known, nil
+}
+
+func (s *Store) PutAuthor(ctx context.Context, host, id string, nobot bool) error {
+	v := 0
+	if nobot {
+		v = 1
+	}
+	_, err := s.DB.ExecContext(ctx, s.putAuthorSQL(), host, id, v, Now())
+	return err
+}
+
+// ---- Chunks ----
+
+type Chunk struct {
+	Idx        int
+	NoteIDs    string // JSON array
+	State      string
+	ResultJSON sql.NullString
+}
+
+func (s *Store) PutChunks(ctx context.Context, runID string, chunks []Chunk) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := s.runAlive(ctx, tx, runID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM run_chunks WHERE run_id=?`, runID); err != nil {
+		return err
+	}
+	for _, c := range chunks {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO run_chunks(run_id,idx,note_ids,state) VALUES(?,?,?,'pending')`, runID, c.Idx, c.NoteIDs); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) NextChunk(ctx context.Context, runID string) (*Chunk, error) {
+	var c Chunk
+	err := s.DB.QueryRowContext(ctx, `SELECT idx,note_ids,state,result_json FROM run_chunks WHERE run_id=? AND state='pending' ORDER BY idx LIMIT 1`, runID).
+		Scan(&c.Idx, &c.NoteIDs, &c.State, &c.ResultJSON)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return &c, err
+}
+
+func (s *Store) DoneChunk(ctx context.Context, runID string, idx int, result string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE run_chunks SET state='done', result_json=? WHERE run_id=? AND idx=?`, result, runID, idx)
+	return err
+}
+
+func (s *Store) ChunkResults(ctx context.Context, runID string) ([]string, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT result_json FROM run_chunks WHERE run_id=? AND state='done' ORDER BY idx`, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// FindAccountByAcct looks an account up by its home server and username
+// (case-insensitive), which is how the bot identifies a mention's author.
+func (s *Store) FindAccountByAcct(ctx context.Context, host, username string) (*Account, error) {
+	return scanAccount(s.DB.QueryRowContext(ctx, `SELECT `+accountCols+` FROM accounts WHERE host=? AND LOWER(username)=LOWER(?)`, host, username))
+}
+
+// DeleteAccount removes a registered account at once (unregistering, or
+// its token revoked): the account with its token and filters, its login
+// sessions, and all its runs with their results and intermediate data. An
+// unfinished run is deleted too; a worker holding its lease stops at its
+// next write (ErrRunGone). The daily-cap records (run_quota) stay.
+func (s *Store) DeleteAccount(ctx context.Context, id string) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := deleteRunsOf(ctx, tx, id); err != nil {
+		return err
+	}
+	for _, q := range []string{
+		`DELETE FROM web_sessions WHERE account_id=?`,
+		`DELETE FROM accounts WHERE id=?`,
+	} {
+		if _, err := tx.ExecContext(ctx, q, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// deleteRunsOf deletes every run of the owner id (accounts.id or
+// passive_users.id) with its intermediate rows. The runs row goes last, in
+// the same transaction, so a worker never sees intermediate rows without
+// their run once this commits.
+func deleteRunsOf(ctx context.Context, x execer, ownerID string) error {
+	for _, q := range []string{
+		`DELETE FROM run_notes WHERE run_id IN (SELECT id FROM runs WHERE account_id=?)`,
+		`DELETE FROM run_chunks WHERE run_id IN (SELECT id FROM runs WHERE account_id=?)`,
+		`DELETE FROM run_followees WHERE run_id IN (SELECT id FROM runs WHERE account_id=?)`,
+		`DELETE FROM runs WHERE account_id=?`,
+	} {
+		if _, err := x.ExecContext(ctx, q, ownerID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ---- bot state ----
+
+func (s *Store) GetKV(ctx context.Context, k string) (string, error) {
+	var v string
+	err := s.DB.QueryRowContext(ctx, `SELECT v FROM bot_state WHERE k=?`, k).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return v, err
+}
+
+func (s *Store) SetKV(ctx context.Context, k, v string) error {
+	_, err := s.DB.ExecContext(ctx, s.setKVSQL(), k, v)
+	return err
+}
+
+// ---- dialect-specific statements ----
+
+// putNotesSQL: a note seen again (e.g. as a post and as a renote) replaces
+// the stored normalized note (callers merge first, see pipeline) and keeps
+// the latest timeline time.
+func (s *Store) putNotesSQL() string {
+	d := s.Dialect
+	return d.Upsert("run_notes", []string{"run_id", "note_id", "kind", "created_ms", "author_id", "norm_json"}, []string{"run_id", "note_id", "kind"},
+		"norm_json="+d.New("norm_json"), "created_ms="+d.Max("created_ms", d.New("created_ms")))
+}
+
+func (s *Store) putAuthorSQL() string {
+	d := s.Dialect
+	return d.Upsert("author_cache", []string{"host", "user_id", "nobot", "fetched_ms"}, []string{"host", "user_id"},
+		"nobot="+d.New("nobot"), "fetched_ms="+d.New("fetched_ms"))
+}
+
+func (s *Store) setKVSQL() string {
+	d := s.Dialect
+	return d.Upsert("bot_state", []string{"k", "v"}, []string{"k"}, "v="+d.New("v"))
+}
+
+func (s *Store) claimMentionSQL() string {
+	return s.Dialect.Upsert("bot_seen", []string{"note_id", "created_ms", "done", "lease_ms"}, []string{"note_id"})
+}

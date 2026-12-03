@@ -1,0 +1,29 @@
+{{template "head"}}<title>{{.AppName}}</title></head><body>
+<h1>{{.AppName}} — 不在中のタイムラインまとめ</h1>
+{{if .Account}}
+<div class="card">
+<p>@{{.Account.Username}}@{{.Account.Host}} でログイン中</p>
+{{if .Active}}<p>実行中のまとめがあります。 <a href="/run/{{.Active.ID}}">進行状況を見る</a></p>
+{{else}}<form method="post" action="/run"><button>前回以降をまとめる</button></form>{{end}}
+<form method="post" action="/logout"><button>ログアウト</button></form>
+</div>
+<div class="card">
+<p class="muted">まとめ(要約・元ノートの URL・各ノートの先頭数十文字)は {{.ResultDays}}日で削除します。ノートの本文そのものは保存しません。</p>
+<form method="post" action="/unregister">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<button>登録を解除してデータを削除</button>
+</form>
+<p class="muted">アクセストークン・ミュート設定・まとめ・実行中のまとめをすぐに削除します。bot から届いたダイレクト投稿は Misskey 側に残るので、不要ならご自身で削除してください。トークンはサーバーの「設定 → API」からも取り消せます。</p>
+</div>
+<p class="muted">要約するのは公開・ホームのノートだけです。フォロワー限定・ダイレクトのノートは件数だけ数えます。bot と、プロフィールに #nobot がある人のノートは除きます。</p>
+{{else}}
+<div class="card">
+<form method="post" action="/login">
+<label>Misskey サーバー <input name="host" placeholder="misskey.io" value="{{.Host}}" required autocomplete="off"></label>
+{{if .Next}}<input type="hidden" name="next" value="{{.Next}}">{{end}}
+<button>ログイン</button>
+</form>
+<p class="muted">{{if .Passive}}求める権限は「アカウントの情報を見る」「ミュートを見る」「ブロックを見る」「チャンネルを見る」だけです(ミュート・ブロック・チャンネルミュートは、簡易モードのまとめの投稿リストに反映するために使います)。{{else}}求める権限は読み取り(「アカウントの情報を見る」)と、bot を使わない構成では「通知を送る」だけです。{{end}}</p>
+</div>
+{{end}}
+{{template "foot"}}

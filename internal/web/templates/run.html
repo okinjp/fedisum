@@ -1,0 +1,7 @@
+{{template "head"}}{{if and (ne .State "failed") (ne .State "done")}}<meta http-equiv="refresh" content="5">{{end}}<title>まとめ中…</title></head><body>
+<h1>{{if .Expired}}まとめを取り消しました{{else if eq .State "failed"}}まとめを作れませんでした{{else}}まとめ中…{{end}}</h1>
+<div class="card"><p>状態: <b>{{.State}}</b></p>
+{{if .Expired}}<p>{{.Notice}}</p>
+{{else if .Error.Valid}}<p class="muted">{{errlabel .Error.String}}</p>{{end}}
+{{if eq .State "failed"}}<p><a href="/">トップへ戻る</a></p>{{else}}<p class="muted">このページは5秒ごとに更新されます。終わったら Misskey にも通知が届きます。</p>{{end}}</div>
+{{template "foot"}}

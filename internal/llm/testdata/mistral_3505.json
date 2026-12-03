@@ -1,0 +1,8 @@
+{
+  "object": "error",
+  "message": "Not enough capacity available for this request, please retry later.",
+  "type": "backend_out_of_capacity",
+  "param": null,
+  "code": "3505",
+  "raw_status_code": 429
+}

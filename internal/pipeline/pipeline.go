@@ -1,0 +1,1397 @@
+// Package pipeline runs the summary state machine one short, idempotent step
+// at a time, persisting progress so a run can resume after any crash. The
+// step granularity matches what a PHP request on shared hosting can do.
+package pipeline
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"gitlab.com/okin-jp-group/fedisum/internal/llm"
+	"gitlab.com/okin-jp-group/fedisum/internal/mfm"
+	"gitlab.com/okin-jp-group/fedisum/internal/misskey"
+	"gitlab.com/okin-jp-group/fedisum/internal/mute"
+	"gitlab.com/okin-jp-group/fedisum/internal/norm"
+	"gitlab.com/okin-jp-group/fedisum/internal/secret"
+	"gitlab.com/okin-jp-group/fedisum/internal/store"
+)
+
+type Options struct {
+	MaxNotes     int           // per run, default 2000
+	ChunkNotes   int           // max notes per map chunk, default 60 (keeps map output under max_output_tokens)
+	MaxMentions  int           // default 100
+	PageDelay    time.Duration // between timeline pages, default 1s
+	AuthorTTL    time.Duration // author_cache freshness, default 24h
+	Policy       norm.Policy
+	BaseURL      string // public base URL for summary links
+	NotifyHeader string
+	MaxFollowing int // passive: followees read per run, default 500
+	// Lease is how long a worker holds a run while running one of its steps
+	// (default: 3 × the slowest provider timeout + 2 min, at least 10 min).
+	Lease time.Duration
+	// MaxPassive caps passive runs being fetched at once (they share the
+	// bot token). Default 2; < 0 = no cap.
+	MaxPassive int
+	// PassiveLang is the summary language of passive runs ("ja" default,
+	// "en"). Active runs follow the user's own language setting (i.lang).
+	PassiveLang string
+	// ExcerptChars is how much of each note's text a result keeps
+	// (retention.excerpt_chars, default 40).
+	ExcerptChars int
+}
+
+type Engine struct {
+	// Bot posts replies for bot-triggered runs (nil when bot mode is off).
+	Bot       *misskey.Client
+	Store     *store.Store
+	Box       *secret.Box
+	LLM       *llm.Chain
+	Opt       Options
+	NewClient func(host, token string) *misskey.Client
+	Log       *slog.Logger
+	// Worker identifies this process in run leases (default: random).
+	Worker string
+}
+
+func (e *Engine) defaults() {
+	if e.Opt.MaxNotes == 0 {
+		e.Opt.MaxNotes = 2000
+	}
+	if e.Opt.MaxMentions == 0 {
+		e.Opt.MaxMentions = 100
+	}
+	if e.Opt.PageDelay == 0 {
+		e.Opt.PageDelay = time.Second
+	}
+	if e.Opt.AuthorTTL == 0 {
+		e.Opt.AuthorTTL = 24 * time.Hour
+	}
+	if e.Opt.MaxFollowing == 0 {
+		e.Opt.MaxFollowing = 500
+	}
+	if e.Opt.NotifyHeader == "" {
+		e.Opt.NotifyHeader = "不在中のまとめ"
+	}
+	if e.NewClient == nil {
+		e.NewClient = misskey.New
+	}
+	if e.Log == nil {
+		e.Log = slog.Default()
+	}
+	if e.Worker == "" {
+		e.Worker = secret.RandomID(9)
+	}
+	if e.Opt.Lease == 0 {
+		e.Opt.Lease = 3*e.LLM.MaxTimeout() + 2*time.Minute
+		if e.Opt.Lease < 10*time.Minute {
+			e.Opt.Lease = 10 * time.Minute
+		}
+	}
+	if e.Opt.MaxPassive == 0 {
+		e.Opt.MaxPassive = 2
+	}
+	if e.Opt.PassiveLang == "" {
+		e.Opt.PassiveLang = "ja"
+	}
+	if e.Opt.ExcerptChars == 0 {
+		e.Opt.ExcerptChars = DefaultExcerptChars
+	}
+	// followers-only notes may only ever go to a local model
+	if e.Opt.Policy.IncludeFollowers && !e.LLM.HasLocal() {
+		e.Opt.Policy.IncludeFollowers = false
+	}
+}
+
+// Tick runs at most one step of one due run. It reports whether it did work.
+// The run is leased to this worker for the step (store.ClaimDueRun), so a
+// second worker (serve plus a cron "work") never runs the same run at once.
+func (e *Engine) Tick(ctx context.Context) (bool, error) {
+	e.defaults()
+	maxPassive := e.Opt.MaxPassive
+	if maxPassive < 0 {
+		maxPassive = 0
+	}
+	r, err := e.Store.ClaimDueRun(ctx, store.ClaimOptions{Owner: e.Worker, Lease: e.Opt.Lease, MaxPassive: maxPassive})
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer func() {
+		if err := e.Store.Release(context.WithoutCancel(ctx), r.ID, e.Worker); err != nil {
+			e.Log.Warn("release run lease", "run", r.ID, "err", err)
+		}
+	}()
+	return true, e.Step(ctx, r)
+}
+
+// Step executes one step for the run and records the outcome.
+func (e *Engine) Step(ctx context.Context, r *store.Run) error {
+	e.defaults()
+	src, err := e.source(ctx, r)
+	if errors.Is(err, errOwnerGone) {
+		e.Log.Info("run owner deleted; run deleted", "run", r.ID)
+		return e.Store.DeleteRun(ctx, r.ID)
+	}
+	if errors.Is(err, errSetup) {
+		failed, ferr := e.Store.Fail(ctx, r.ID, err.Error(), store.Now(), 1)
+		if errors.Is(ferr, store.ErrRunGone) {
+			return nil
+		}
+		if ferr != nil {
+			return ferr
+		}
+		if failed {
+			e.notifyFailed(ctx, r.ID, msgFailed)
+		}
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	var stepErr error
+	if handled, err := src.Fetch(ctx, r); handled {
+		stepErr = err
+	} else {
+		switch r.State {
+		case store.StateQueued:
+			stepErr = e.stepQueued(ctx, src, r)
+		case store.StateScreening:
+			stepErr = e.stepScreen(ctx, src, r)
+		case store.StateChunking:
+			stepErr = e.stepChunk(ctx, src, r)
+		case store.StateMapping:
+			stepErr = e.stepMap(ctx, r)
+		case store.StateReducing:
+			stepErr = e.stepReduce(ctx, src, r)
+		case store.StateDelivering:
+			stepErr = e.stepDeliver(ctx, src, r)
+		default:
+			return nil
+		}
+	}
+	if stepErr == nil {
+		return nil
+	}
+	if errors.Is(stepErr, store.ErrRunGone) {
+		// the owner unregistered (or the token was revoked), or the run was
+		// cancelled for taking too long (store.ExpireRuns), mid-step: its
+		// data is gone; drop the step
+		e.Log.Info("run deleted or cancelled during its step; stopped", "run", r.ID)
+		return nil
+	}
+	if err := e.handleErr(ctx, r, src, stepErr); !errors.Is(err, store.ErrRunGone) {
+		return err
+	}
+	e.Log.Info("run deleted or cancelled during its step; stopped", "run", r.ID)
+	return nil
+}
+
+// stepQueued decides the summary language, then starts fetching.
+func (e *Engine) stepQueued(ctx context.Context, src Source, r *store.Run) error {
+	if r.Lang == "" {
+		lang, err := src.Lang(ctx)
+		if err != nil {
+			return err
+		}
+		if err := e.Store.SetLang(ctx, r.ID, lang); err != nil {
+			return err
+		}
+	}
+	return e.Store.Advance(ctx, r.ID, src.FirstState(), nil, 0)
+}
+
+// Requester-facing messages.
+const (
+	msgFailed    = "まとめを作れませんでした。時間をおいてもう一度試してください。"
+	msgReauth    = "あなたのアカウントのアクセストークンがサーバーに拒否されたため、まとめを作れませんでした(取り消された可能性があります)。再登録が必要です: "
+	msgDelayed   = "サーバー側の問題で、まとめが遅れています。直りしだい続きを作ってお届けします。"
+	maxAttempts  = 5
+	errLLMBudget = "waiting for LLM budget"
+)
+
+// BotError marks an error of a call made with the bot account's token, so a
+// rejected bot token is not mistaken for a rejected user token.
+type BotError struct{ Err error }
+
+func (e *BotError) Error() string { return "bot: " + e.Err.Error() }
+func (e *BotError) Unwrap() error { return e.Err }
+
+func (e *Engine) handleErr(ctx context.Context, r *store.Run, src Source, err error) error {
+	var rl *misskey.RateLimitError
+	var bud *llm.ErrBudget
+	var be *BotError
+	switch {
+	case errors.As(err, &rl):
+		return e.Store.Defer(ctx, r.ID, time.Now().Add(rl.RetryAfter).UnixMilli(), "misskey rate limited")
+	case errors.As(err, &bud):
+		if derr := e.Store.Defer(ctx, r.ID, bud.RetryAt.UnixMilli(), errLLMBudget); derr != nil {
+			return derr
+		}
+		if bud.Disabled {
+			e.noticeDelayed(ctx, r, src)
+		}
+		return nil
+	case misskey.IsAuthError(err) && (errors.As(err, &be) || src.Mode() == store.ModePassive):
+		// the bot account's token was refused: nobody can be told by DM
+		e.Log.Error("bot token rejected by its server (revoked?); run failed", "run", r.ID)
+		_, ferr := e.Store.Fail(ctx, r.ID, "bot token rejected by server", store.Now(), 1)
+		return ferr
+	case misskey.IsAuthError(err):
+		failed, ferr := e.Store.Fail(ctx, r.ID, "user token rejected by server (revoked?)", store.Now(), 1)
+		if ferr != nil {
+			return ferr
+		}
+		host := ""
+		hs, _ := src.(*htlSource)
+		if hs != nil {
+			host = hs.acc.Host
+		}
+		if failed {
+			e.notifyFailed(ctx, r.ID, msgReauth+RegisterURL(e.Opt.BaseURL, host, ""))
+		}
+		if misskey.IsTokenRevoked(err) && hs != nil {
+			// a revoked token (401) ends the registration: the account, its
+			// results, intermediate data and login sessions go now (after
+			// the notice, which needs the account to find the recipient)
+			e.Log.Info("user token revoked; account deleted", "run", r.ID)
+			return e.Store.DeleteAccount(ctx, hs.acc.ID)
+		}
+		return nil
+	}
+	backoff := time.Duration(30*math.Pow(2, float64(r.Attempts))) * time.Second
+	e.Log.Warn("step failed", "run", r.ID, "state", r.State, "err", err)
+	failed, ferr := e.Store.Fail(ctx, r.ID, err.Error(), time.Now().Add(backoff).UnixMilli(), maxAttempts)
+	if ferr != nil {
+		return ferr
+	}
+	if failed {
+		e.notifyFailed(ctx, r.ID, msgFailed)
+	}
+	return nil
+}
+
+// notifyFailed tells the requester (by bot DM) that their run gave up. It
+// is sent at most once, and never after the summary itself was sent.
+func (e *Engine) notifyFailed(ctx context.Context, runID, text string) {
+	r, err := e.Store.GetRun(ctx, runID)
+	if err != nil || r.State != store.StateFailed || e.Bot == nil {
+		return
+	}
+	if err := e.dmOnce(ctx, r, text); err != nil {
+		e.Log.Warn("bot failure reply", "run", r.ID, "err", err)
+	}
+}
+
+// noticeDelayed tells the requester once that their summary is delayed by
+// a server-side problem (every LLM provider stopped by a 401/403-like reply).
+func (e *Engine) noticeDelayed(ctx context.Context, r *store.Run, src Source) {
+	ok, err := e.Store.ClaimNotice(ctx, r.ID, "delayed")
+	if err != nil || !ok {
+		return
+	}
+	switch {
+	case e.Bot != nil:
+		err = e.botDM(ctx, r, msgDelayed)
+	case src.Mode() == store.ModeActive:
+		err = src.Reader().NotificationsCreate(ctx, e.Opt.NotifyHeader, msgDelayed, "")
+	}
+	if err != nil {
+		e.Log.Warn("delay notice", "run", r.ID, "err", err)
+	}
+}
+
+// dmOnce sends a DM of the run's single DM slot (delivery, refusal or
+// failure notice): claimed before sending, so it is never sent twice. A
+// send that definitely did not happen gives the slot back; one whose result
+// is unknown (timeout, gateway error) keeps it, and is not sent again.
+func (e *Engine) dmOnce(ctx context.Context, r *store.Run, text string) error {
+	ok, err := e.Store.ClaimDM(ctx, r.ID)
+	if err != nil || !ok {
+		return err
+	}
+	if err := e.botDM(ctx, r, text); err != nil {
+		state := ""
+		if misskey.SendUnknown(err) {
+			state = store.DMUnknown
+		}
+		if serr := e.Store.SetDMState(ctx, r.ID, state); serr != nil {
+			return serr
+		}
+		return err
+	}
+	return e.Store.SetDMState(ctx, r.ID, store.DMSent)
+}
+
+// ---- fetching ----
+
+func (e *Engine) stepFetch(ctx context.Context, c *misskey.Client, r *store.Run) error {
+	cursor := ""
+	if r.Cursor.Valid {
+		cursor = r.Cursor.String
+	}
+	notes, err := c.Timeline(ctx, cursor, 100)
+	if err != nil {
+		return err
+	}
+	have, err := e.Store.CountNotes(ctx, r.ID, "tl")
+	if err != nil {
+		return err
+	}
+	var batch []tlNote
+	reachedSince := lastPage(notes, cursor)
+	for _, n := range notes { // the period is [since, until)
+		ms := n.CreatedAt.UnixMilli()
+		if ms < r.SinceMs {
+			reachedSince = true
+			break
+		}
+		if ms >= r.UntilMs {
+			continue
+		}
+		if have+len(batch) >= e.Opt.MaxNotes {
+			reachedSince = true
+			break
+		}
+		nn, ok := norm.FromNote(c, n)
+		if !ok {
+			continue
+		}
+		batch = append(batch, tlNote{nn, ms})
+	}
+	if err := e.putTL(ctx, r.ID, batch); err != nil {
+		return err
+	}
+	if reachedSince {
+		return e.Store.Advance(ctx, r.ID, store.StateMentions, nil, time.Now().Add(e.Opt.PageDelay).UnixMilli())
+	}
+	last := notes[len(notes)-1].ID
+	return e.Store.Advance(ctx, r.ID, store.StateFetching, &last, time.Now().Add(e.Opt.PageDelay).UnixMilli())
+}
+
+func (e *Engine) stepMentions(ctx context.Context, c *misskey.Client, r *store.Run) error {
+	cursor := ""
+	if r.Cursor.Valid {
+		cursor = r.Cursor.String
+	}
+	notes, err := c.Mentions(ctx, cursor, 100)
+	if err != nil {
+		return err
+	}
+	have, err := e.Store.CountNotes(ctx, r.ID, "mention")
+	if err != nil {
+		return err
+	}
+	var batch []store.RunNote
+	done := lastPage(notes, cursor)
+	for _, n := range notes {
+		ms := n.CreatedAt.UnixMilli()
+		if ms < r.SinceMs || have+len(batch) >= e.Opt.MaxMentions {
+			done = true
+			break
+		}
+		if ms >= r.UntilMs {
+			continue
+		}
+		nn, ok := norm.FromNote(c, n)
+		if !ok {
+			continue
+		}
+		j, _ := json.Marshal(nn)
+		batch = append(batch, store.RunNote{NoteID: nn.ID, Kind: "mention", CreatedMs: nn.CreatedMs, AuthorID: nn.AuthorID, NormJSON: string(j)})
+	}
+	if err := e.Store.PutNotes(ctx, r.ID, batch); err != nil {
+		return err
+	}
+	if done {
+		return e.Store.Advance(ctx, r.ID, store.StateScreening, nil, 0)
+	}
+	last := notes[len(notes)-1].ID
+	return e.Store.Advance(ctx, r.ID, store.StateMentions, &last, time.Now().Add(e.Opt.PageDelay).UnixMilli())
+}
+
+// lastPage reports whether a page (requested with limit 100, older than
+// cursor) is the last one: it is short, or it did not move past the cursor
+// (defensive: a server that ignores untilId would otherwise loop).
+//
+// "Short means last" holds only with allowPartial:false. Misskey 2026.10.1
+// fills a page up to limit whenever more notes match in notes/mentions (no
+// allowPartial) and in notes/timeline / users/notes when allowPartial is
+// false; with allowPartial:true FanoutTimelineEndpointService may return a
+// partial page from Redis. The misskey client sends allowPartial:false
+// explicitly on those endpoints (tested in misskey.TestPageRequestsAllowPartialFalse).
+func lastPage(notes []misskey.Note, cursor string) bool {
+	if len(notes) < 100 {
+		return true
+	}
+	return cursor != "" && notes[len(notes)-1].ID >= cursor
+}
+
+// tlNote is a normalized note with the time it entered the timeline (the
+// renote's time for a renote, else the note's own).
+type tlNote struct {
+	nn   norm.NormNote
+	atMs int64
+}
+
+// putTL stores timeline notes, merging a note seen more than once (the post
+// and renotes of it, in this page or an earlier one) into one row whose time
+// is its latest appearance.
+func (e *Engine) putTL(ctx context.Context, runID string, batch []tlNote) error {
+	if len(batch) == 0 {
+		return nil
+	}
+	merged := map[string]tlNote{}
+	var order []string
+	for _, t := range batch {
+		if m, ok := merged[t.nn.ID]; ok {
+			t.nn = norm.Merge(m.nn, t.nn)
+			if m.atMs > t.atMs {
+				t.atMs = m.atMs
+			}
+		} else {
+			order = append(order, t.nn.ID)
+		}
+		merged[t.nn.ID] = t
+	}
+	prev, err := e.Store.NotesByID(ctx, runID, "tl", order)
+	if err != nil {
+		return err
+	}
+	rows := make([]store.RunNote, 0, len(order))
+	for _, id := range order {
+		t := merged[id]
+		if p, ok := prev[id]; ok {
+			var old norm.NormNote
+			if json.Unmarshal([]byte(p.NormJSON), &old) == nil {
+				t.nn = norm.Merge(old, t.nn)
+			}
+		}
+		j, _ := json.Marshal(t.nn)
+		rows = append(rows, store.RunNote{NoteID: id, Kind: "tl", CreatedMs: t.atMs, AuthorID: t.nn.AuthorID, NormJSON: string(j)})
+	}
+	return e.Store.PutNotes(ctx, runID, rows)
+}
+
+// ---- screening: #nobot lookup, then exclusion decisions ----
+
+func (e *Engine) loadNorm(ctx context.Context, runID, kind string) ([]norm.NormNote, []store.RunNote, error) {
+	rows, err := e.Store.Notes(ctx, runID, kind)
+	if err != nil {
+		return nil, nil, err
+	}
+	out := make([]norm.NormNote, 0, len(rows))
+	for _, rn := range rows {
+		var nn norm.NormNote
+		if err := json.Unmarshal([]byte(rn.NormJSON), &nn); err != nil {
+			return nil, nil, err
+		}
+		out = append(out, nn)
+	}
+	return out, rows, nil
+}
+
+func (e *Engine) stepScreen(ctx context.Context, src Source, r *store.Run) error {
+	c := src.Reader()
+	pol := src.Policy(e.Opt.Policy)
+	notes, rows, err := e.loadNorm(ctx, r.ID, "tl")
+	if err != nil {
+		return err
+	}
+	// Only authors whose notes could be summarized need a lookup.
+	idSet := map[string]bool{}
+	for _, n := range notes {
+		if norm.Decide(n, pol, false) == norm.Included {
+			idSet[n.AuthorID] = true
+		}
+	}
+	ids := make([]string, 0, len(idSet))
+	for id := range idSet {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	known, err := e.Store.AuthorNoBot(ctx, src.CacheHost(), ids, e.Opt.AuthorTTL.Milliseconds())
+	if err != nil {
+		return err
+	}
+	var missing []string
+	for _, id := range ids {
+		if _, ok := known[id]; !ok {
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) > 0 {
+		if len(missing) > 100 {
+			missing = missing[:100]
+		}
+		users, err := c.UsersShow(ctx, missing)
+		if err != nil {
+			return err
+		}
+		seen := map[string]bool{}
+		for _, u := range users {
+			seen[u.ID] = true
+			if err := e.Store.PutAuthor(ctx, src.CacheHost(), u.ID, norm.HasNoBot(u.Description)); err != nil {
+				return err
+			}
+		}
+		for _, id := range missing { // deleted / suspended users
+			if !seen[id] {
+				_ = e.Store.PutAuthor(ctx, src.CacheHost(), id, false)
+			}
+		}
+		// stay in screening; next step continues with the rest
+		return e.Store.Advance(ctx, r.ID, store.StateScreening, nil, time.Now().Add(e.Opt.PageDelay).UnixMilli())
+	}
+	ex := map[string]string{}
+	for _, n := range notes {
+		ex[n.ID] = norm.Decide(n, pol, known[n.AuthorID])
+	}
+	// Self-reply threads count as one note (their first one).
+	before := make([]norm.NormNote, len(notes))
+	copy(before, notes)
+	notes = norm.MergeThreads(notes, ex)
+	var changed []store.RunNote
+	for i, n := range notes {
+		if n.ThreadText != before[i].ThreadText || n.ThreadPrivate != before[i].ThreadPrivate {
+			j, _ := json.Marshal(n)
+			changed = append(changed, store.RunNote{NoteID: n.ID, Kind: "tl", CreatedMs: rows[i].CreatedMs, AuthorID: n.AuthorID, NormJSON: string(j)})
+		}
+	}
+	if err := e.Store.PutNotes(ctx, r.ID, changed); err != nil {
+		return err
+	}
+	if err := e.Store.SetExcluded(ctx, r.ID, ex); err != nil {
+		return err
+	}
+	return e.Store.Advance(ctx, r.ID, store.StateChunking, nil, 0)
+}
+
+// ---- chunking ----
+
+const promptOverhead = 900 // system prompt + JSON scaffolding, tokens
+
+func (e *Engine) included(ctx context.Context, runID string) ([]norm.NormNote, error) {
+	notes, rows, err := e.loadNorm(ctx, runID, "tl")
+	if err != nil {
+		return nil, err
+	}
+	var out []norm.NormNote
+	for i, rn := range rows {
+		if !rn.Excluded.Valid {
+			out = append(out, notes[i])
+		}
+	}
+	return out, nil
+}
+
+func (e *Engine) stepChunk(ctx context.Context, src Source, r *store.Run) error {
+	notes, err := e.included(ctx, r.ID)
+	if err != nil {
+		return err
+	}
+	if len(notes) == 0 {
+		return e.finish(ctx, src, r, reduceOut{Headline: promptsFor(r.Lang).empty})
+	}
+	budget := e.LLM.MaxInputTokens(src.Policy(e.Opt.Policy).IncludeFollowers) - promptOverhead
+	if budget < 500 {
+		return fmt.Errorf("provider max_input_tokens too small")
+	}
+	var chunks []store.Chunk
+	var cur []string
+	used := 0
+	flush := func() {
+		if len(cur) == 0 {
+			return
+		}
+		j, _ := json.Marshal(cur)
+		chunks = append(chunks, store.Chunk{Idx: len(chunks), NoteIDs: string(j)})
+		cur, used = nil, 0
+	}
+	perChunk := e.Opt.ChunkNotes
+	if perChunk <= 0 {
+		perChunk = 60
+	}
+	for _, n := range notes {
+		t := norm.EstimateTokens(norm.Line(n))
+		if used+t > budget || len(cur) >= perChunk {
+			flush()
+		}
+		cur = append(cur, n.ID)
+		used += t
+	}
+	flush()
+	if err := e.Store.PutChunks(ctx, r.ID, chunks); err != nil {
+		return err
+	}
+	return e.Store.Advance(ctx, r.ID, store.StateMapping, nil, 0)
+}
+
+// ---- map ----
+
+type mapTopic struct {
+	Title   string   `json:"title"`
+	Summary string   `json:"summary"`
+	NoteIDs []string `json:"note_ids"`
+	Weight  int      `json:"weight"`
+}
+type mapOut struct {
+	Topics []mapTopic `json:"topics"`
+	Failed bool       `json:"failed,omitempty"` // stored for a chunk dropped after JSON retries
+}
+
+func (e *Engine) stepMap(ctx context.Context, r *store.Run) error {
+	ch, err := e.Store.NextChunk(ctx, r.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return e.Store.Advance(ctx, r.ID, store.StateReducing, nil, 0)
+	}
+	if err != nil {
+		return err
+	}
+	var ids []string
+	_ = json.Unmarshal([]byte(ch.NoteIDs), &ids)
+	all, err := e.included(ctx, r.ID)
+	if err != nil {
+		return err
+	}
+	byID := map[string]norm.NormNote{}
+	for _, n := range all {
+		byID[n.ID] = n
+	}
+	var lines []string
+	valid := map[string]bool{}
+	needLocal := false
+	for _, id := range ids {
+		n, ok := byID[id]
+		if !ok {
+			continue
+		}
+		if n.NeedsLocal() {
+			needLocal = true
+		}
+		valid[id] = true
+		lines = append(lines, norm.Line(n))
+	}
+	input := strings.Join(lines, "\n")
+	var out mapOut
+	err = e.completeJSON(ctx, llm.Request{
+		Messages:       []llm.Message{{Role: "system", Content: promptsFor(r.Lang).mapSystem}, {Role: "user", Content: input}},
+		EstInputTokens: norm.EstimateTokens(input) + promptOverhead,
+		RequireLocal:   needLocal,
+	}, &out)
+	if errors.Is(err, errBadJSON) {
+		// the model could not produce valid JSON for this chunk after the
+		// retries: go on without it (the result records it)
+		e.Log.Warn("map chunk dropped: no valid JSON", "run", r.ID, "chunk", ch.Idx)
+		if err := e.Store.DoneChunk(ctx, r.ID, ch.Idx, `{"topics":[],"failed":true}`); err != nil {
+			return err
+		}
+		return e.Store.Advance(ctx, r.ID, store.StateMapping, nil, 0)
+	}
+	if err != nil {
+		return err
+	}
+	clean := mapOut{}
+	for _, t := range out.Topics {
+		t.NoteIDs = filterIDs(t.NoteIDs, valid, 0)
+		if len(t.NoteIDs) == 0 || strings.TrimSpace(t.Title) == "" {
+			continue // hallucinated or empty topic
+		}
+		if t.Weight < 1 || t.Weight > 5 {
+			t.Weight = 1
+		}
+		clean.Topics = append(clean.Topics, t)
+	}
+	j, _ := json.Marshal(clean)
+	if err := e.Store.DoneChunk(ctx, r.ID, ch.Idx, string(j)); err != nil {
+		return err
+	}
+	return e.Store.Advance(ctx, r.ID, store.StateMapping, nil, 0)
+}
+
+func decode(content string, v any) error {
+	js, err := llm.ExtractJSON(content)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal([]byte(js), v)
+}
+
+// errBadJSON: the model's reply was not the requested JSON, also after the
+// retries.
+var errBadJSON = errors.New("llm reply is not valid JSON")
+
+// jsonRetries is how many times a reply that is not valid JSON is asked for
+// again, at once, within the same step (spec §5: at most 2).
+const jsonRetries = 2
+
+// completeJSON sends req and decodes the reply into out, asking again up to
+// jsonRetries times when the reply is not valid JSON. Provider errors (and
+// budget waits) are returned as they are; errBadJSON after the retries.
+func (e *Engine) completeJSON(ctx context.Context, req llm.Request, out any) error {
+	for try := 0; ; try++ {
+		res, err := e.LLM.Complete(ctx, req)
+		if err != nil {
+			return err
+		}
+		if derr := decode(res.Content, out); derr == nil {
+			return nil
+		}
+		if try >= jsonRetries {
+			return errBadJSON
+		}
+	}
+}
+
+func filterIDs(ids []string, valid map[string]bool, max int) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, id := range ids {
+		id = strings.TrimPrefix(strings.TrimSpace(id), "n:")
+		if valid[id] && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+			if max > 0 && len(out) >= max {
+				break
+			}
+		}
+	}
+	return out
+}
+
+// ---- reduce ----
+
+type reduceTopic struct {
+	Title      string   `json:"title"`
+	Summary    string   `json:"summary"`
+	From       []int    `json:"from,omitempty"`
+	NoteIDs    []string `json:"note_ids"`
+	Importance int      `json:"importance"`
+}
+type notable struct {
+	NoteID string `json:"note_id"`
+	Reason string `json:"reason"`
+}
+
+// ReduceOut is the reduce step's result.
+type ReduceOut = reduceOut
+
+type reduceOut struct {
+	Headline string        `json:"headline"`
+	Topics   []reduceTopic `json:"topics"`
+	Notable  []notable     `json:"notable"`
+}
+
+func (e *Engine) stepReduce(ctx context.Context, src Source, r *store.Run) error {
+	out, err := e.Reduce(ctx, r.ID)
+	if err != nil {
+		return err
+	}
+	return e.finish(ctx, src, r, out)
+}
+
+// Reduce merges a run's stored map results into the final topic list. It does
+// not change the run, so it can also be replayed against a finished run.
+func (e *Engine) Reduce(ctx context.Context, runID string) (ReduceOut, error) {
+	run, err := e.Store.GetRun(ctx, runID)
+	if err != nil {
+		return reduceOut{}, err
+	}
+	if run.State == store.StateDone || run.State == store.StateFailed {
+		return reduceOut{}, errFinished
+	}
+	results, err := e.Store.ChunkResults(ctx, runID)
+	if err != nil {
+		return reduceOut{}, err
+	}
+	pr := promptsFor(run.Lang)
+	var topics []mapTopic
+	for _, s := range results {
+		var m mapOut
+		if json.Unmarshal([]byte(s), &m) == nil {
+			topics = append(topics, m.Topics...)
+		}
+	}
+	all, err := e.included(ctx, runID)
+	if err != nil {
+		return reduceOut{}, err
+	}
+	valid := map[string]bool{}
+	needLocal := false
+	for _, n := range all {
+		valid[n.ID] = true
+		if n.NeedsLocal() {
+			needLocal = true
+		}
+	}
+	if len(topics) == 0 {
+		return reduceOut{Headline: pr.noTopics}, nil
+	}
+	sort.SliceStable(topics, func(i, j int) bool {
+		if topics[i].Weight != topics[j].Weight {
+			return topics[i].Weight > topics[j].Weight
+		}
+		return len(topics[i].NoteIDs) > len(topics[j].NoteIDs)
+	})
+	budget := e.LLM.MaxInputTokens(needLocal) - promptOverhead
+	var kept []mapTopic
+	used := 0
+	for _, t := range topics {
+		j, _ := json.Marshal(t)
+		tk := norm.EstimateTokens(string(j))
+		if used+tk > budget {
+			break // lowest-weight topics are dropped first
+		}
+		kept = append(kept, t)
+		used += tk
+	}
+	type indexed struct {
+		I int `json:"i"`
+		mapTopic
+	}
+	in := make([]indexed, len(kept))
+	for i, t := range kept {
+		in[i] = indexed{i, t}
+	}
+	input, _ := json.Marshal(map[string]any{"topics": in})
+	var out reduceOut
+	err = e.completeJSON(ctx, llm.Request{
+		Messages:       []llm.Message{{Role: "system", Content: pr.reduceSystem}, {Role: "user", Content: string(input)}},
+		EstInputTokens: norm.EstimateTokens(string(input)) + promptOverhead,
+		RequireLocal:   needLocal,
+	}, &out)
+	if errors.Is(err, errBadJSON) {
+		e.Log.Warn("reduce: no valid JSON; using the map topics as they are", "run", runID)
+		return fallbackReduce(kept, valid, pr), nil
+	}
+	if err != nil {
+		return reduceOut{}, err
+	}
+	cleanTopics := consolidate(out.Topics, kept, valid)
+	var cleanNotable []notable
+	for _, n := range out.Notable {
+		ids := filterIDs([]string{n.NoteID}, valid, 1)
+		if len(ids) == 1 {
+			n.NoteID = ids[0]
+			cleanNotable = append(cleanNotable, n)
+		}
+		if len(cleanNotable) >= 5 {
+			break
+		}
+	}
+	out.Topics, out.Notable = cleanTopics, cleanNotable
+	return out, nil
+}
+
+// fallbackReduce builds a result straight from the map topics (highest
+// weight first, at most 10, up to 5 notes each) when the reduce reply could
+// not be read: unmerged, but nothing the map step found is lost.
+func fallbackReduce(kept []mapTopic, valid map[string]bool, pr prompts) reduceOut {
+	out := reduceOut{Headline: pr.noHeadline}
+	for _, t := range kept {
+		ids := filterIDs(t.NoteIDs, valid, 5)
+		if len(ids) == 0 {
+			continue
+		}
+		out.Topics = append(out.Topics, reduceTopic{Title: t.Title, Summary: t.Summary, NoteIDs: ids, Importance: t.Weight})
+		if len(out.Topics) >= 10 {
+			break
+		}
+	}
+	return out
+}
+
+// errFinished: Reduce / Redo of a finished run, whose notes and map results
+// were deleted when it ended (retention).
+var errFinished = errors.New("run finished: its notes and map results were deleted when it ended")
+
+// Redo re-runs the reduce step of a stored run, saves the new result and puts
+// the run back to delivering so the next worker tick sends it again (an
+// operator command: the DM slot is reset on purpose). Only an unfinished
+// run can be redone: a finished run's notes and map results were deleted
+// when it ended (retention).
+func (e *Engine) Redo(ctx context.Context, runID string) error {
+	e.defaults()
+	r, err := e.Store.GetRun(ctx, runID)
+	if err != nil {
+		return err
+	}
+	if r.State == store.StateDone || r.State == store.StateFailed {
+		return errFinished
+	}
+	src, err := e.source(ctx, r)
+	if err != nil {
+		return err
+	}
+	out, err := e.Reduce(ctx, runID)
+	if err != nil {
+		return err
+	}
+	if err := e.finish(ctx, src, r, out); err != nil {
+		return err
+	}
+	return e.Store.SetDMState(ctx, runID, "")
+}
+
+// ---- final result ----
+
+// ResultVersion is the result_json format written since 2026-11-28
+// (retention): a note is kept as its URL and a short excerpt, never its
+// text. Results without it are converted at startup (MigrateResults).
+const ResultVersion = 2
+
+// NoteRef is a note as a saved result keeps it: where it is (URL), a short
+// excerpt (mfm.Excerpt: the first retention.excerpt_chars characters, or the
+// CW text for a CW note) and who wrote it. The note's text is never stored
+// in a result.
+type NoteRef struct {
+	URL     string `json:"url"`
+	Excerpt string `json:"excerpt"`
+	// CW: the note has a content warning; Excerpt is its CW text.
+	CW bool `json:"cw,omitempty"`
+	// Author is shown on the page ("@user" / "@user@host"); no display name
+	// is stored.
+	Author string `json:"author"`
+	// Acct is the author as "user@host" (lowercase, host always present),
+	// for matching against the viewer's mute and block lists.
+	Acct string `json:"acct,omitempty"`
+	// Passive results only, for renote and channel mutes: who renoted the
+	// note (canonical accts) when it reached the timeline only by renotes,
+	// and its channel.
+	RenotedBy []string `json:"renoted_by,omitempty"`
+	Channel   string   `json:"channel,omitempty"`
+}
+
+// MuteNote is the note as the mute filters see it. Muted words can only be
+// matched against the excerpt (the full text is not kept), with the
+// defused "＠" "＃" "＄[" turned back.
+func (n NoteRef) MuteNote() mute.Note {
+	return mute.Note{Acct: n.Acct, Text: mfm.UndefuseExcerpt(n.Excerpt), RenotedBy: n.RenotedBy, OnlyRenote: len(n.RenotedBy) > 0, Channel: n.Channel}
+}
+
+type Topic struct {
+	Title      string    `json:"title"`
+	Summary    string    `json:"summary"`
+	Notes      []NoteRef `json:"notes"`
+	Importance int       `json:"importance"`
+}
+type Notable struct {
+	Note   NoteRef `json:"note"`
+	Reason string  `json:"reason"`
+}
+type Stats struct {
+	Fetched         int  `json:"fetched"`
+	Summarized      int  `json:"summarized"`
+	ExcludedPrivate int  `json:"excluded_private"`
+	ExcludedBot     int  `json:"excluded_bot"`
+	ExcludedLow     int  `json:"excluded_low"`
+	MergedReplies   int  `json:"merged_replies"` // self-replies merged into their thread's first note
+	Truncated       bool `json:"truncated"`
+	Mentions        int  `json:"mentions"`
+	MentionsHidden  int  `json:"mentions_hidden"`
+	ChunksFailed    int  `json:"chunks_failed,omitempty"` // map chunks dropped (no valid JSON after retries)
+}
+type Result struct {
+	Version int    `json:"version"` // ResultVersion
+	RunID   string `json:"run_id"`
+	Period  struct {
+		SinceMs int64 `json:"since_ms"`
+		UntilMs int64 `json:"until_ms"`
+	} `json:"period"`
+	// Private is true when followers-only notes were summarized (local LLM
+	// only): the page then requires the owner's login like a passive page.
+	// nil on results saved before 2026-11-28 (see web).
+	Private  *bool     `json:"private,omitempty"`
+	Lang     string    `json:"lang,omitempty"`
+	Account  string    `json:"account"`
+	Mode     string    `json:"mode,omitempty"` // "passive" for follow-graph runs
+	Coverage *Coverage `json:"coverage,omitempty"`
+	Stats    Stats     `json:"stats"`
+	Headline string    `json:"headline"`
+	Topics   []Topic   `json:"topics"`
+	Notable  []Notable `json:"notable"`
+	Mentions []NoteRef `json:"mentions"`
+}
+
+func (e *Engine) finish(ctx context.Context, src Source, r *store.Run, out reduceOut) error {
+	passive := src.Mode() == store.ModePassive
+	notes, rows, err := e.loadNorm(ctx, r.ID, "tl")
+	if err != nil {
+		return err
+	}
+	byID := map[string]norm.NormNote{}
+	var st Stats
+	st.Fetched = len(notes)
+	st.Truncated = len(notes) >= e.Opt.MaxNotes
+	private := false
+	for i, rn := range rows {
+		byID[notes[i].ID] = notes[i]
+		switch rn.Excluded.String {
+		case "":
+			st.Summarized++
+			private = private || notes[i].NeedsLocal()
+		case norm.ExcludedThread:
+			st.MergedReplies++
+		case norm.ExcludedPrivate:
+			st.ExcludedPrivate++
+		case norm.ExcludedBot, norm.ExcludedNoBot:
+			st.ExcludedBot++
+		case norm.ExcludedLow:
+			st.ExcludedLow++
+		}
+	}
+	ref := func(id string) NoteRef {
+		n := byID[id]
+		nr := e.noteRef(n, src)
+		if passive {
+			nr.Channel = n.ChannelID
+			if n.OnlyRenote {
+				for _, a := range n.RenotedBy {
+					nr.RenotedBy = append(nr.RenotedBy, canonAcct(a, src.CacheHost()))
+				}
+			}
+		}
+		return nr
+	}
+	var res Result
+	res.Version = ResultVersion
+	res.RunID = r.ID
+	res.Private = &private
+	res.Lang = r.Lang
+	res.Period.SinceMs, res.Period.UntilMs = r.SinceMs, r.UntilMs
+	res.Account = src.Owner()
+	// LLM text is kept as plain text with **bold** only (see mfm.CleanMarkdown);
+	// DMs defuse MFM on top of that (mfm.ForNote), pages render the bold.
+	res.Headline = mfm.CleanMarkdown(out.Headline)
+	if passive {
+		res.Mode = store.ModePassive
+	}
+	if cs, ok := src.(coverageSource); ok {
+		cov, err := cs.Coverage(ctx, r)
+		if err != nil {
+			return err
+		}
+		res.Coverage = cov
+	}
+	for _, t := range out.Topics {
+		tp := Topic{Title: mfm.CleanMarkdown(t.Title), Summary: mfm.CleanMarkdown(t.Summary), Importance: t.Importance}
+		for _, id := range t.NoteIDs {
+			tp.Notes = append(tp.Notes, ref(id))
+		}
+		res.Topics = append(res.Topics, tp)
+	}
+	for _, n := range out.Notable {
+		res.Notable = append(res.Notable, Notable{Note: ref(n.NoteID), Reason: mfm.CleanMarkdown(n.Reason)})
+	}
+	mentions, _, err := e.loadNorm(ctx, r.ID, "mention")
+	if err != nil {
+		return err
+	}
+	for i := len(mentions) - 1; i >= 0; i-- { // newest first
+		m := mentions[i]
+		st.Mentions++
+		if m.Vis != "public" && m.Vis != "home" {
+			st.MentionsHidden++ // the page is reachable by URL; never show private mentions
+			continue
+		}
+		res.Mentions = append(res.Mentions, e.noteRef(m, src))
+	}
+	if chunks, err := e.Store.ChunkResults(ctx, r.ID); err == nil {
+		for _, c := range chunks {
+			var m mapOut
+			if json.Unmarshal([]byte(c), &m) == nil && m.Failed {
+				st.ChunksFailed++
+			}
+		}
+	} else {
+		return err
+	}
+	res.Stats = st
+	sj, _ := json.Marshal(st)
+	rj, _ := json.Marshal(res)
+	pid := secret.RandomID(16)
+	if r.PublicID.Valid {
+		pid = r.PublicID.String
+	}
+	return e.Store.Finish(ctx, r.ID, pid, string(sj), string(rj))
+}
+
+// noteRef is what the result keeps of a note: URL, excerpt and author.
+func (e *Engine) noteRef(n norm.NormNote, src Source) NoteRef {
+	return NoteRef{URL: n.URL, Excerpt: mfm.Excerpt(n.Text, n.CW, n.HasCW, e.Opt.ExcerptChars), CW: n.HasCW,
+		Author: n.Author, Acct: canonAcct(n.Author, src.CacheHost())}
+}
+
+// ---- deliver ----
+
+// stepDeliver sends the summary once. The DM slot is claimed before sending
+// (store.ClaimDM): a worker that died mid-send, or a send whose result is
+// unknown (timeout, gateway error), is not repeated; the run still
+// finishes, and the page has the summary.
+func (e *Engine) stepDeliver(ctx context.Context, src Source, r *store.Run) error {
+	var res Result
+	if err := json.Unmarshal([]byte(r.ResultJSON.String), &res); err != nil {
+		return err
+	}
+	link := strings.TrimSuffix(e.Opt.BaseURL, "/") + "/s/" + r.PublicID.String
+	switch r.DMState {
+	case "":
+		ok, err := e.Store.ClaimDM(ctx, r.ID)
+		if err != nil {
+			return err
+		}
+		if !ok { // claimed meanwhile; look again next tick
+			return nil
+		}
+		err = src.Deliver(ctx, r, &res, link)
+		var ue *unresolvedError
+		switch {
+		case err == nil:
+			if err := e.Store.SetDMState(ctx, r.ID, store.DMSent); err != nil {
+				return err
+			}
+		case errors.As(err, &ue):
+			// the summary exists; the page is reachable from /run/{id}
+			e.Log.Warn("delivery: recipient not found on the bot's server; summary kept on its page", "run", r.ID)
+			if err := e.Store.SetDMState(ctx, r.ID, store.DMUnresolved); err != nil {
+				return err
+			}
+		case misskey.SendUnknown(err):
+			e.Log.Warn("delivery: result unknown, not sending again", "run", r.ID, "err", err)
+			if err := e.Store.SetDMState(ctx, r.ID, store.DMUnknown); err != nil {
+				return err
+			}
+		default:
+			if serr := e.Store.SetDMState(ctx, r.ID, ""); serr != nil {
+				return serr
+			}
+			return err
+		}
+	case store.DMSending:
+		e.Log.Warn("delivery: an earlier attempt stopped mid-send; not sending again", "run", r.ID)
+		if err := e.Store.SetDMState(ctx, r.ID, store.DMUnknown); err != nil {
+			return err
+		}
+	}
+	if src.Mode() == store.ModeActive && advancesLastUntil(r.PeriodKind) {
+		if err := e.Store.SetLastUntil(ctx, r.AccountID, r.UntilMs); err != nil {
+			return err
+		}
+	}
+	return e.Store.Advance(ctx, r.ID, store.StateDone, nil, 0)
+}
+
+// advancesLastUntil: a run with an explicit period ("3時間") covers only
+// that window, so "since the previous summary" stays where it was.
+func advancesLastUntil(kind string) bool {
+	return kind != store.PeriodExplicit && kind != store.PeriodPassive
+}
+
+// unresolvedError: the bot's server could not find the requester (web-started
+// run of a user the bot cannot reach).
+type unresolvedError struct{ err error }
+
+func (e *unresolvedError) Error() string { return "recipient not found: " + e.err.Error() }
+func (e *unresolvedError) Unwrap() error { return e.err }
+
+// botDM sends a direct (specified) note from the bot to the run's owner.
+// Bot-started runs reply to the triggering mention (or, if that note is gone,
+// send the same note without replyId); web-started runs look the owner up on
+// the bot's server (resolving remote users over ActivityPub). Errors of the
+// bot's calls are *BotError.
+func (e *Engine) botDM(ctx context.Context, r *store.Run, text string) error {
+	n := misskey.NoteCreate{Visibility: "specified"}
+	if r.TriggerKind == "bot" && r.ReplyNoteID.Valid {
+		n.Text = r.ReplyAcct.String + " " + text
+		n.VisibleUserIDs = []string{r.ReplyUserID.String}
+		n.ReplyID = r.ReplyNoteID.String
+	} else {
+		acc, err := e.Store.GetAccount(ctx, r.AccountID)
+		if err != nil {
+			return err
+		}
+		u, err := e.Bot.UserByName(ctx, acc.Username, acc.Host)
+		if err != nil {
+			if misskey.IsClientError(err) {
+				return &unresolvedError{err}
+			}
+			return &BotError{fmt.Errorf("resolve %s@%s on bot server: %w", acc.Username, acc.Host, err)}
+		}
+		n.Text = u.Acct() + " " + text
+		n.VisibleUserIDs = []string{u.ID}
+	}
+	return SendDM(ctx, e.Bot, n)
+}
+
+// SendDM posts n with the bot; when the reply target is gone it posts the
+// same specified note without replyId. Errors are *BotError.
+func SendDM(ctx context.Context, bot *misskey.Client, n misskey.NoteCreate) error {
+	_, err := bot.NotesCreate(ctx, n)
+	if err != nil && n.ReplyID != "" && misskey.IsReplyTargetGone(err) {
+		n.ReplyID = ""
+		_, err = bot.NotesCreate(ctx, n)
+	}
+	if err != nil {
+		return &BotError{err}
+	}
+	return nil
+}
+
+// dmText prepares LLM-written text (the headline) for a DM: URLs are
+// removed unless fedisum itself put them in the result (the page link, the
+// original notes' URLs), so a prompt-injected link cannot ride on the bot's
+// DM; then MFM syntax is defused (mfm.ForNote).
+func dmText(text string, res *Result, link string) string {
+	allowed := map[string]bool{link: true}
+	for _, t := range res.Topics {
+		for _, n := range t.Notes {
+			allowed[n.URL] = true
+		}
+	}
+	for _, n := range res.Notable {
+		allowed[n.Note.URL] = true
+	}
+	text = reURL.ReplaceAllStringFunc(text, func(u string) string {
+		if allowed[u] {
+			return u
+		}
+		return ""
+	})
+	return mfm.ForNote(strings.Join(strings.Fields(text), " "))
+}
+
+var reURL = regexp.MustCompile(`(?i)https?://[^\s<>"'）」』】]+`)
+
+// ---- starting runs (shared by web and bot) ----
+
+// ErrLimit is returned (wrapped in *store.LimitError, which carries the time
+// a new run is accepted again) when the per-user daily run cap is reached.
+var ErrLimit = store.ErrLimit
+
+type Limits struct {
+	MaxPeriodDays int
+	RunsPerDay    int
+}
+
+// BotTrigger identifies the mention a bot-started run replies to.
+type BotTrigger struct {
+	NoteID string // mention note id, as seen by the bot's server
+	UserID string // requester id, as seen by the bot's server
+	Acct   string // "@user" or "@user@host" for the reply text
+}
+
+// Period is a run's time window [Since, Until) and how it was chosen.
+type Period struct {
+	Since, Until int64
+	Kind         string // store.Period*
+	Capped       bool   // cut at MaxPeriodDays
+}
+
+// Label renders the period for replies: 「前回以降」「直近3時間(指定)」
+// 「直近7日(上限)」「前回以降(上限の7日で切りました)」「直近7日(初回)」.
+func (p Period) Label() string {
+	d := PeriodLabel(time.Duration(p.Until-p.Since) * time.Millisecond)
+	switch p.Kind {
+	case store.PeriodExplicit:
+		if p.Capped {
+			return "直近" + d + "(上限)"
+		}
+		return "直近" + d + "(指定)"
+	case store.PeriodFirst:
+		return "直近" + d + "(初回)"
+	case store.PeriodSinceLast:
+		if p.Capped {
+			return "前回以降(上限の" + d + "で切りました)"
+		}
+		return "前回以降"
+	}
+	return "直近" + d
+}
+
+// ActivePeriod picks an active run's window ending at until: the last d when
+// d > 0 (an explicit "3時間"), else since the previous summary; either way at
+// most MaxPeriodDays.
+func ActivePeriod(a *store.Account, lim Limits, d time.Duration, until int64) Period {
+	maxMs := int64(lim.MaxPeriodDays) * 86400 * 1000
+	floor := until - maxMs
+	p := Period{Until: until}
+	switch {
+	case d > 0:
+		p.Kind, p.Since = store.PeriodExplicit, until-d.Milliseconds()
+	case a.LastUntilMs.Valid:
+		p.Kind, p.Since = store.PeriodSinceLast, a.LastUntilMs.Int64
+	default:
+		p.Kind, p.Since = store.PeriodFirst, floor
+	}
+	if maxMs > 0 && p.Since < floor {
+		p.Since, p.Capped = floor, p.Kind != store.PeriodFirst
+	}
+	if p.Since >= p.Until { // e.g. the previous summary ended after this mention
+		p.Since = p.Until - 60*1000
+	}
+	return p
+}
+
+// StartActive queues an active run over ActivePeriod(a, lim, d, until)
+// (until <= 0 means now). If the user already has an unfinished run, that
+// run is returned with created=false; at the daily cap it returns a
+// *store.LimitError (errors.Is ErrLimit).
+func StartActive(ctx context.Context, st *store.Store, a *store.Account, lim Limits, bot *BotTrigger, d time.Duration, until int64) (*store.Run, Period, bool, error) {
+	if until <= 0 {
+		until = store.Now()
+	}
+	p := ActivePeriod(a, lim, d, until)
+	run, created, err := startRun(ctx, st, a.ID, store.OwnerKey(a.Host, a.RemoteUserID), store.ModeActive, p, lim, bot, "")
+	return run, p, created, err
+}
+
+// StartRun queues an active run "since the last summary" up to now (web).
+func StartRun(ctx context.Context, st *store.Store, a *store.Account, lim Limits, bot *BotTrigger) (*store.Run, error) {
+	run, _, _, err := StartActive(ctx, st, a, lim, bot, 0, 0)
+	return run, err
+}
+
+// StartPassiveRun queues a passive (follow-graph) run for an unregistered
+// requester over [since, until); the caller has already applied the period
+// cap. Passive runs are always bot-triggered. lang is the summary language.
+func StartPassiveRun(ctx context.Context, st *store.Store, u *store.PassiveUser, lim Limits, bot *BotTrigger, since, until int64, lang string) (*store.Run, bool, error) {
+	if bot == nil {
+		return nil, false, errors.New("passive runs need a bot trigger")
+	}
+	p := Period{Since: since, Until: until, Kind: store.PeriodPassive}
+	return startRun(ctx, st, u.ID, store.OwnerKey(u.Host, u.BotUserID), store.ModePassive, p, lim, bot, lang)
+}
+
+func startRun(ctx context.Context, st *store.Store, ownerID, ownerKey, mode string, p Period, lim Limits, bot *BotTrigger, lang string) (*store.Run, bool, error) {
+	run := store.Run{ID: secret.RandomID(12), AccountID: ownerID, SinceMs: p.Since, UntilMs: p.Until, TriggerKind: "web", Mode: mode,
+		OwnerKey: ownerKey, PeriodKind: p.Kind, Lang: lang}
+	if bot != nil {
+		run.TriggerKind = "bot"
+		run.ReplyNoteID = sql.NullString{String: bot.NoteID, Valid: true}
+		run.ReplyUserID = sql.NullString{String: bot.UserID, Valid: true}
+		run.ReplyAcct = sql.NullString{String: bot.Acct, Valid: true}
+	}
+	return st.CreateRunOnce(ctx, run, lim.RunsPerDay)
+}
+
+// LimitMessage is the reply when the daily cap is reached: the cap and when
+// the next run is accepted (server local time).
+func LimitMessage(err error) string {
+	var le *store.LimitError
+	if errors.As(err, &le) {
+		t := time.UnixMilli(le.NextMs).In(time.Local)
+		return fmt.Sprintf("実行回数の上限(24時間に%d回、失敗した回は数えません)に達しました。次は %s から使えます。", le.Limit, t.Format("1/2 15:04 MST"))
+	}
+	return "実行回数の上限に達しました。時間をおいて試してください。"
+}

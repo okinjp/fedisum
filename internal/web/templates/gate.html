@@ -1,0 +1,17 @@
+{{template "head"}}<title>ログインが必要です</title></head><body>
+<h1>不在中のまとめ</h1>
+<div class="card">
+{{if .Active}}<p>これは {{.Owner}} さんのまとめです。フォロワー限定のノートを含むため、本人としてログインしたときだけ表示します。</p>
+{{else}}<p>これは {{.Owner}} さん向けの、登録なしの簡易モードで作ったまとめです。投稿リストを見るには、本人としてログイン(登録)してください。あなたのミュート・ブロック・ミュートワード・リノートミュート・チャンネルミュートを反映して表示します。</p>{{end}}
+{{if .Revoked}}<p><b>アクセストークンがサーバーに拒否された(取り消された)ため、登録と保存していたデータを削除しました。</b>表示するには、もう一度ログイン(登録)してください。</p>{{end}}
+{{if .Reauth}}<p><b>ミュート・ブロックの一覧を読む権限がありません。</b>もう一度ログインして、権限を許可してください。</p>{{end}}
+{{if .Other}}<p class="muted">いまは {{.Other}} でログインしています。このまとめは表示できません。</p>
+<form method="post" action="/logout"><button>ログアウト</button></form>{{end}}
+<form method="post" action="/login">
+<label>Misskey サーバー <input name="host" value="{{.Host}}" required autocomplete="off"></label>
+<input type="hidden" name="next" value="{{.Next}}">
+<button>ログイン</button>
+</form>
+<p class="muted">求める権限は「アカウントの情報を見る」「ミュートを見る」「ブロックを見る」「チャンネルを見る」だけです。投稿や書き込みはしません。</p>
+</div>
+{{template "foot"}}

@@ -1,0 +1,154 @@
+package norm
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"gitlab.com/okin-jp-group/fedisum/internal/misskey"
+)
+
+func sp(s string) *string { return &s }
+
+func TestDecidePrivacy(t *testing.T) {
+	pub := NormNote{ID: "a", Vis: "public", Text: "長めの公開ノートです"}
+	cases := []struct {
+		vis  string
+		pol  Policy
+		want string
+	}{
+		{"public", Policy{}, Included},
+		{"home", Policy{IncludeHome: true}, Included},
+		{"home", Policy{IncludeHome: false}, ExcludedPrivate}, // include_home=false
+		{"followers", Policy{IncludeHome: true}, ExcludedPrivate},
+		{"followers", Policy{IncludeFollowers: true}, Included},
+		{"specified", Policy{IncludeHome: true, IncludeFollowers: true}, ExcludedPrivate}, // never, even with a local model
+		{"", Policy{IncludeHome: true, IncludeFollowers: true}, ExcludedPrivate},
+	}
+	for _, c := range cases {
+		n := pub
+		n.Vis = c.vis
+		if got := Decide(n, c.pol, false); got != c.want {
+			t.Errorf("%s %+v: %q want %q", c.vis, c.pol, got, c.want)
+		}
+	}
+	if Decide(NormNote{Vis: "public", IsBot: true, Text: "長い文章です"}, Policy{}, false) != ExcludedBot {
+		t.Error("bot")
+	}
+	if Decide(pub, Policy{}, true) != ExcludedNoBot {
+		t.Error("nobot")
+	}
+	if Decide(NormNote{Vis: "public", Text: "ok", LowSignal: true}, Policy{}, false) != ExcludedLow {
+		t.Error("low")
+	}
+	if !HasNoBot(sp("静かに #nobot")) || HasNoBot(sp("#nobots")) || HasNoBot(nil) {
+		t.Error("HasNoBot")
+	}
+}
+
+// A CW note gives the LLM its CW label only, never the hidden body.
+func TestLineCW(t *testing.T) {
+	c := misskey.New("h.example", "")
+	n, ok := FromNote(c, misskey.Note{ID: "n1", CreatedAt: time.Now(), UserID: "u", User: misskey.User{Username: "a"},
+		CW: sp("ネタバレ注意"), Text: sp("犯人はHIDDENBODYだった"), Visibility: "public"})
+	if !ok || !n.HasCW {
+		t.Fatal(n)
+	}
+	l := Line(n)
+	if strings.Contains(l, "HIDDENBODY") || !strings.Contains(l, "[CW: ネタバレ注意]") {
+		t.Errorf("line leaks CW body: %s", l)
+	}
+	if !strings.Contains(n.Raw, "HIDDENBODY") || !strings.HasPrefix(n.Raw, "ネタバレ注意") {
+		t.Errorf("raw (mute matching only) must keep cw + text: %q", n.Raw)
+	}
+	if n.LowSignal {
+		t.Error("CW notes are never low signal")
+	}
+	n.ThreadText = "should not appear"
+	if strings.Contains(Line(n), "should not") {
+		t.Error("CW head shows thread text")
+	}
+}
+
+func TestFromNoteFields(t *testing.T) {
+	c := misskey.New("h.example", "")
+	long := strings.Repeat("あ", 3500)
+	orig := misskey.Note{ID: "o1", CreatedAt: time.Now(), UserID: "u2", User: misskey.User{Username: "b", Host: sp("r.example")}, Text: sp(long),
+		Visibility: "home", ChannelID: sp("ch1"), ReplyID: sp("p0"), Files: []misskey.File{{Comment: sp("猫の写真")}, {Comment: sp("")}},
+		Reactions: map[string]int{"a": 2, "b": 3}, RenoteCount: 4}
+	rn := misskey.Note{ID: "rn1", CreatedAt: time.Now(), UserID: "u1", User: misskey.User{Username: "a"}, Renote: &orig, Visibility: "public"}
+	n, ok := FromNote(c, rn)
+	if !ok || n.ID != "o1" || n.Author != "@b@r.example" || !n.OnlyRenote || len(n.RenotedBy) != 1 || n.RenotedBy[0] != "@a" {
+		t.Fatalf("renote fold: %+v", n)
+	}
+	if n.ChannelID != "ch1" || n.ReplyID != "p0" || n.FilesAlt != "猫の写真" || n.Reactions != 5 || n.Renotes != 4 || n.Vis != "home" {
+		t.Errorf("fields: %+v", n)
+	}
+	if len([]rune(n.Text)) > MaxTextRunes+1 || len([]rune(n.Raw)) != MaxRawRunes {
+		t.Errorf("caps: text %d raw %d", len([]rune(n.Text)), len([]rune(n.Raw)))
+	}
+	if !strings.Contains(Line(n), "[画像: 猫の写真]") || !strings.Contains(Line(n), "R5 RN4") {
+		t.Errorf("line: %s", Line(n))
+	}
+	if _, ok := FromNote(c, misskey.Note{}); ok {
+		t.Error("note without id accepted")
+	}
+	m := Merge(n, NormNote{ID: "o1", RenotedBy: []string{"@c", "@a"}, Text: "x", OnlyRenote: false})
+	if len(m.RenotedBy) != 2 || m.OnlyRenote {
+		t.Errorf("merge: %+v", m)
+	}
+	if EstimateTokens("abcd") != 2 || EstimateTokens("あい") != 3 {
+		t.Errorf("tokens %d %d", EstimateTokens("abcd"), EstimateTokens("あい"))
+	}
+}
+
+// Self-reply threads fold into their first note (spec §4).
+func TestMergeThreads(t *testing.T) {
+	notes := []NormNote{
+		{ID: "h", AuthorID: "a", Vis: "public", Text: "スレッドを始めます", CreatedMs: 1},
+		{ID: "c2", AuthorID: "a", Vis: "public", Text: "その2", ReplyID: "c1", CreatedMs: 3},
+		{ID: "c1", AuthorID: "a", Vis: "public", Text: "その1", ReplyID: "h", CreatedMs: 2},
+		{ID: "cf", AuthorID: "a", Vis: "followers", Text: "フォロワー向けの続き", ReplyID: "h", CreatedMs: 4},
+		{ID: "cw", AuthorID: "a", Vis: "public", Text: "隠した続き", HasCW: true, ReplyID: "h", CreatedMs: 5},
+		{ID: "other", AuthorID: "b", Vis: "public", Text: "他人の返信", ReplyID: "h", CreatedMs: 6},
+		{ID: "lowh", AuthorID: "c", Vis: "public", Text: "ok", CreatedMs: 1},
+		{ID: "lowc", AuthorID: "c", Vis: "public", Text: "続きの長い説明です", ReplyID: "lowh", CreatedMs: 2},
+		{ID: "privh", AuthorID: "d", Vis: "followers", Text: "非公開の先頭", CreatedMs: 1},
+		{ID: "pubc", AuthorID: "d", Vis: "public", Text: "公開の返信", ReplyID: "privh", CreatedMs: 2},
+	}
+	dec := map[string]string{"h": Included, "c1": Included, "c2": Included, "cf": Included, "cw": Included, "other": Included,
+		"lowh": ExcludedLow, "lowc": Included, "privh": ExcludedPrivate, "pubc": Included}
+	out := MergeThreads(notes, dec)
+	h := out[0]
+	if h.ThreadText != "スレッドを始めます / その1 / その2 / フォロワー向けの続き" || !h.ThreadPrivate || !h.NeedsLocal() {
+		t.Errorf("head: %q private=%v", h.ThreadText, h.ThreadPrivate)
+	}
+	for id, want := range map[string]string{"c1": ExcludedThread, "c2": ExcludedThread, "cf": ExcludedThread, "cw": Included, "other": Included,
+		"lowh": Included, "lowc": ExcludedThread, "privh": ExcludedPrivate, "pubc": Included} {
+		if dec[id] != want {
+			t.Errorf("%s: %q want %q", id, dec[id], want)
+		}
+	}
+	if !strings.Contains(Line(h), "その2") {
+		t.Errorf("line uses thread text: %s", Line(h))
+	}
+	// re-running is idempotent
+	dec2 := map[string]string{"h": Included, "c1": Included, "c2": Included, "cf": Included, "cw": Included, "other": Included,
+		"lowh": ExcludedLow, "lowc": Included, "privh": ExcludedPrivate, "pubc": Included}
+	if again := MergeThreads(out, dec2); again[0].ThreadText != h.ThreadText {
+		t.Errorf("not idempotent: %q", again[0].ThreadText)
+	}
+	// cap
+	var long []NormNote
+	dl := map[string]string{}
+	prev := ""
+	for i := 0; i < 10; i++ {
+		id := string(rune('A' + i))
+		long = append(long, NormNote{ID: id, AuthorID: "x", Vis: "public", Text: strings.Repeat("字", 150), ReplyID: prev, CreatedMs: int64(i)})
+		dl[id] = Included
+		prev = id
+	}
+	if r := MergeThreads(long, dl); len([]rune(r[0].ThreadText)) != MaxThreadRunes {
+		t.Errorf("cap: %d", len([]rune(r[0].ThreadText)))
+	}
+}

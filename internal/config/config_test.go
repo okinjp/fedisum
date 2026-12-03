@@ -1,0 +1,186 @@
+package config
+
+import (
+	"encoding/base64"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func write(t *testing.T, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "c.json")
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+const minimal = `{"base_url":"https://sum.example","providers":[{"name":"l","base_url":"http://127.0.0.1:1/v1","model":"m","local":true}]`
+
+func setSecret(t *testing.T) {
+	t.Setenv("FEDISUM_SECRET", base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32))))
+}
+
+func TestLoadDefaults(t *testing.T) {
+	setSecret(t)
+	t.Setenv("BOTTOK", "x")
+	c, err := Load(write(t, minimal+`,"allowed_hosts":["Misskey.IO "],"bot":{"host":"Bot.Example","token_env":"BOTTOK"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Listen != "127.0.0.1:8080" || c.DB != "fedisum.db" || c.AppName != "fedisum" || c.MaxNotes != 2000 || c.MaxPeriodDays != 7 ||
+		c.RunsPerDay != 3 || !*c.IncludeHome || c.SessionDays != 30 || len(c.MasterKey) != 32 {
+		t.Errorf("defaults: %+v", c)
+	}
+	if w := c.Web.Recommended; len(w) != 1 || w[0].URL != "https://notestock.osa-p.net/" || w[0].Name != "notestock" || w[0].Description == "" {
+		t.Errorf("web.recommended default: %+v", w)
+	}
+	if r := c.Retention; r.ResultDays != 7 || r.RunMetaDays != 30 || r.ExcerptChars != 40 {
+		t.Errorf("retention defaults: %+v", r)
+	}
+	b := c.Bot
+	if b.Host != "bot.example" || c.AllowedHosts[0] != "misskey.io" {
+		t.Errorf("hosts must be lowercased: %q %q", b.Host, c.AllowedHosts)
+	}
+	if b.PollSec != 30 || !*b.Passive || b.MaxFollowing != 500 || b.MentionAge != 24*time.Hour || b.PassiveLang != "ja" || b.Token != "x" {
+		t.Errorf("bot defaults: %+v", b)
+	}
+	if _, err := c.Chain(); err != nil {
+		t.Errorf("chain: %v", err)
+	}
+}
+
+func TestLoadValidation(t *testing.T) {
+	setSecret(t)
+	t.Setenv("BOTTOK", "x")
+	for name, body := range map[string]string{
+		"no base_url":   `{"providers":[{"name":"l","base_url":"http://x/v1","model":"m"}]}`,
+		"no provider":   `{"base_url":"https://s"}`,
+		"bad provider":  `{"base_url":"https://s","providers":[{"name":"","base_url":"","model":""}]}`,
+		"bad json":      `{`,
+		"negative":      minimal + `,"runs_per_day":-1}`,
+		"bot no token":  minimal + `,"bot":{"host":"b"}}`,
+		"bot env empty": minimal + `,"bot":{"host":"b","token_env":"NOPE_EMPTY"}}`,
+		"bad age":       minimal + `,"bot":{"host":"b","token_env":"BOTTOK","max_mention_age":"soon"}}`,
+		"bad lang":      minimal + `,"bot":{"host":"b","token_env":"BOTTOK","passive_lang":"fr"}}`,
+		"excerpt > 100": minimal + `,"retention":{"excerpt_chars":101}}`,
+		"excerpt < 0":   minimal + `,"retention":{"excerpt_chars":-1}}`,
+		"result < 0":    minimal + `,"retention":{"result_days":-1}}`,
+		"meta < result": minimal + `,"retention":{"result_days":10,"run_meta_days":5}}`,
+		"max run < 0":   minimal + `,"retention":{"max_run_hours":-1}}`,
+		"dup provider":  `{"base_url":"https://s","providers":[{"name":"a","base_url":"http://x/v1","model":"m"},{"name":"a","base_url":"http://y/v1","model":"m"}]}`,
+	} {
+		if _, err := Load(write(t, body)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if _, err := Load(filepath.Join(t.TempDir(), "missing.json")); err == nil {
+		t.Error("missing file accepted")
+	}
+	// keep_raw_days (removed 2026-11-28) is accepted and ignored
+	c, err := Load(write(t, minimal+`,"keep_raw_days":3,"retention":{"result_days":1,"run_meta_days":2,"excerpt_chars":100}}`))
+	if err != nil || c.Retention != (Retention{ResultDays: 1, RunMetaDays: 2, ExcerptChars: 100, MaxRunHours: 24}) {
+		t.Errorf("retention values: %v %+v", err, c)
+	}
+	c, err = Load(write(t, minimal+`,"include_home":false,"bot":{"host":"b","token_env":"BOTTOK","max_mention_age":"0s","passive_lang":"en"}}`))
+	if err != nil || *c.IncludeHome || c.Bot.MentionAge != 0 || c.Bot.PassiveLang != "en" {
+		t.Errorf("explicit values: %v %+v", err, c)
+	}
+}
+
+func TestLoadSecret(t *testing.T) {
+	p := write(t, minimal+`}`)
+	t.Setenv("FEDISUM_SECRET", "")
+	if _, err := Load(p); err == nil {
+		t.Error("missing FEDISUM_SECRET accepted")
+	}
+	t.Setenv("FEDISUM_SECRET", base64.StdEncoding.EncodeToString([]byte("short")))
+	if _, err := Load(p); err == nil {
+		t.Error("short FEDISUM_SECRET accepted")
+	}
+	t.Setenv("FEDISUM_SECRET", "%%%")
+	if _, err := Load(p); err == nil {
+		t.Error("non-base64 FEDISUM_SECRET accepted")
+	}
+}
+
+func TestChainNeedsKeys(t *testing.T) {
+	setSecret(t)
+	c, err := Load(write(t, `{"base_url":"https://s","providers":[{"name":"r","base_url":"https://api.example/v1","model":"m","api_key_env":"NO_SUCH_KEY_ENV"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Chain(); err == nil {
+		t.Error("empty key env accepted")
+	}
+}
+
+func TestLocalWarnings(t *testing.T) {
+	setSecret(t)
+	c, err := Load(write(t, `{"base_url":"https://s","providers":[
+	 {"name":"loop","base_url":"http://127.0.0.1:11434/v1","model":"m","local":true},
+	 {"name":"lan","base_url":"http://192.168.1.5/v1","model":"m","local":true},
+	 {"name":"name","base_url":"http://localhost:8000/v1","model":"m","local":true},
+	 {"name":"resolves-private","base_url":"http://ollama:11434/v1","model":"m","local":true},
+	 {"name":"public","base_url":"https://api.example.com/v1","model":"m","local":true},
+	 {"name":"remote","base_url":"https://api.example.com/v1","model":"m"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lookup := func(h string) ([]net.IP, error) {
+		switch h {
+		case "ollama":
+			return []net.IP{net.ParseIP("172.18.0.2")}, nil
+		case "api.example.com":
+			return []net.IP{net.ParseIP("203.0.113.9")}, nil
+		}
+		return nil, errors.New("nxdomain")
+	}
+	w := c.LocalWarnings(lookup)
+	if len(w) != 1 || !strings.Contains(w[0], "public") {
+		t.Errorf("warnings: %v", w)
+	}
+	if w := c.LocalWarnings(nil); len(w) != 2 { // without lookup a bare name is reported
+		t.Errorf("no lookup: %v", w)
+	}
+}
+
+// The shipped example loads.
+func TestExampleConfig(t *testing.T) {
+	setSecret(t)
+	t.Setenv("FEDISUM_BOT_TOKEN", "x")
+	c, err := Load("../../fedisum.example.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Bot.MentionAge != 24*time.Hour || c.SessionDays != 30 || len(c.Providers) < 2 || len(c.Web.Recommended) != 1 || c.Web.Recommended[0] != DefaultRecommended()[0] {
+		t.Errorf("example: %+v", c)
+	}
+}
+
+// web.recommended: [] hides the section, a link replaces the default, and
+// a link that is not http(s) stops the start.
+func TestLoadRecommended(t *testing.T) {
+	setSecret(t)
+	c, err := Load(write(t, minimal+`,"web":{"recommended":[]}}`))
+	if err != nil || c.Web.Recommended == nil || len(c.Web.Recommended) != 0 {
+		t.Errorf("empty: %+v %v", c, err)
+	}
+	c, err = Load(write(t, minimal+`,"web":{"recommended":[{"name":"x","url":"http://x.example/a"}]}}`))
+	if err != nil || len(c.Web.Recommended) != 1 || c.Web.Recommended[0].Name != "x" {
+		t.Errorf("custom: %+v %v", c, err)
+	}
+	for _, u := range []string{"javascript:alert(1)", "ftp://x.example/", "//x.example/", "https://", "x.example", "", "https://u:p@x.example/", "https://x.example/%zz"} {
+		if _, err := Load(write(t, minimal+`,"web":{"recommended":[{"name":"x","url":"`+u+`"}]}}`)); err == nil || !strings.Contains(err.Error(), "web.recommended[0]") {
+			t.Errorf("%q accepted: %v", u, err)
+		}
+	}
+	if _, err := Load(write(t, minimal+`,"web":{"recommended":[{"name":" ","url":"https://x.example/"}]}}`)); err == nil {
+		t.Error("empty name accepted")
+	}
+}

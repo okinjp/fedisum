@@ -1,0 +1,338 @@
+// Command fedisum summarizes a Misskey home timeline for the time you were away.
+//
+//	fedisum genkey                    print a new FEDISUM_SECRET
+//	fedisum migrate  -config c.json   create/upgrade the database
+//	fedisum serve    -config c.json   web UI + background worker
+//	                 (SIGHUP re-reads max_period_days / runs_per_day)
+//	fedisum work     -config c.json   process due steps for -for, then exit (cron)
+//	fedisum addtoken -config c.json -host example.com
+//	                 register an account from a personal access token in
+//	                 $FEDISUM_USER_TOKEN (for setups where MiAuth's callback
+//	                 cannot be reached, e.g. testing). Needs read:account
+//	                 (plus write:notifications when no bot is configured).
+//	fedisum reduce   -config c.json -run ID
+//	                 re-run only the reduce step of a stored run and print the
+//	                 result as JSON without saving it (prompt tuning). With
+//	                 -save, store it and re-deliver on the next work tick.
+//	                 Only for unfinished runs: a run's notes and map results
+//	                 are deleted when it ends.
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"gitlab.com/okin-jp-group/fedisum/internal/bot"
+	"gitlab.com/okin-jp-group/fedisum/internal/config"
+	"gitlab.com/okin-jp-group/fedisum/internal/misskey"
+	"gitlab.com/okin-jp-group/fedisum/internal/norm"
+	"gitlab.com/okin-jp-group/fedisum/internal/pipeline"
+	"gitlab.com/okin-jp-group/fedisum/internal/secret"
+	"gitlab.com/okin-jp-group/fedisum/internal/store"
+	"gitlab.com/okin-jp-group/fedisum/internal/web"
+)
+
+var version = "dev"
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+	}
+	cmd := os.Args[1]
+	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
+	cfgPath := fs.String("config", "fedisum.json", "config file")
+	dur := fs.Duration("for", 50*time.Second, "work: how long to run")
+	tokHost := fs.String("host", "", "addtoken: Misskey host")
+	runID := fs.String("run", "", "reduce: run id")
+	save := fs.Bool("save", false, "reduce: save the result and re-deliver it on the next work tick")
+	startRun := fs.Bool("start", false, "addtoken: also queue a summary run (delivered as a notification)")
+	_ = fs.Parse(os.Args[2:])
+
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	switch cmd {
+	case "genkey":
+		b := make([]byte, 32)
+		if _, err := rand.Read(b); err != nil {
+			fatal(log, err)
+		}
+		fmt.Println(base64.StdEncoding.EncodeToString(b))
+		return
+	case "version":
+		fmt.Println(version)
+		return
+	case "migrate", "serve", "work", "addtoken", "reduce":
+	default:
+		usage()
+	}
+
+	cfg, err := config.Load(*cfgPath)
+	if err != nil {
+		fatal(log, err)
+	}
+	// live holds the settings a SIGHUP reloads (serve only); every run start
+	// reads its limits through limits().
+	live := config.NewLive(cfg)
+	limits := func() pipeline.Limits { return pipelineLimits(live.Limits()) }
+	if cmd == "serve" || cmd == "work" {
+		for _, w := range cfg.LocalWarnings(lookupIP) {
+			log.Warn(w)
+		}
+	}
+	st, err := store.Open(cfg.DB)
+	if err != nil {
+		fatal(log, err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := st.Migrate(ctx); err != nil {
+		fatal(log, err)
+	}
+	// results saved before 2026-11-28 kept note texts: rewrite them as
+	// URL + excerpt (or delete the unreadable ones)
+	if ms, err := pipeline.MigrateResults(ctx, st, cfg.Retention.ExcerptChars); err != nil {
+		fatal(log, err)
+	} else if ms.Converted+ms.Deleted > 0 {
+		log.Info("results migrated", "converted", ms.Converted, "deleted", ms.Deleted)
+	}
+	if cmd == "migrate" {
+		return
+	}
+	box, err := secret.New(cfg.MasterKey)
+	if err != nil {
+		fatal(log, err)
+	}
+	if cmd == "addtoken" {
+		if err := addToken(ctx, st, box, cfg, limits(), *tokHost, *startRun); err != nil {
+			fatal(log, err)
+		}
+		return
+	}
+	chain, err := cfg.Chain()
+	if err != nil {
+		fatal(log, err)
+	}
+	chain.UseState(st) // provider rate-limit state survives restarts and is shared with cron "work"
+	chain.Log = log
+	eng := &pipeline.Engine{Store: st, Box: box, LLM: chain, Log: log, Opt: pipeline.Options{
+		MaxNotes:     cfg.MaxNotes,
+		ChunkNotes:   cfg.ChunkNotes,
+		BaseURL:      cfg.BaseURL,
+		ExcerptChars: cfg.Retention.ExcerptChars,
+		Policy:       norm.Policy{IncludeHome: *cfg.IncludeHome, IncludeFollowers: cfg.IncludeFollowers},
+	}}
+	if cfg.Bot != nil {
+		eng.Opt.PassiveLang = cfg.Bot.PassiveLang
+	}
+
+	if cmd == "reduce" && *save {
+		if err := eng.Redo(ctx, *runID); err != nil {
+			fatal(log, err)
+		}
+		fmt.Println("saved; run `fedisum work` to deliver")
+		return
+	}
+	if cmd == "reduce" {
+		out, err := eng.Reduce(ctx, *runID)
+		if err != nil {
+			fatal(log, err)
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", " ")
+		_ = enc.Encode(out)
+		return
+	}
+
+	var b *bot.Bot
+	if cfg.Bot != nil {
+		bc := misskey.New(cfg.Bot.Host, cfg.Bot.Token)
+		eng.Bot = bc
+		eng.Opt.MaxFollowing = cfg.Bot.MaxFollowing
+		b = &bot.Bot{Client: bc, Host: cfg.Bot.Host, Store: st, BaseURL: cfg.BaseURL, AllowedHosts: cfg.AllowedHosts, Log: log,
+			Passive: *cfg.Bot.Passive, PassiveLang: cfg.Bot.PassiveLang, MaxMentionAge: cfg.Bot.MentionAge, ResultDays: cfg.Retention.ResultDays,
+			LimitsFunc: limits}
+	}
+
+	if cmd == "work" {
+		wctx, cancel := context.WithTimeout(ctx, *dur)
+		defer cancel()
+		if b != nil {
+			if err := b.Init(wctx); err != nil {
+				log.Error("bot init", "err", err)
+			} else if _, err := b.Poll(wctx); err != nil {
+				log.Warn("bot poll", "err", err)
+			}
+		}
+		workLoop(wctx, eng, st, cfg, log)
+		return
+	}
+
+	srv := &web.Server{Cfg: cfg, Store: st, Box: box, Log: log, LimitsFunc: limits}
+	// SIGHUP: re-read the config file; only config.ReloadableKeys take
+	// effect (runs already started keep their period), changed keys that
+	// need a restart are named in a warning, and a file that fails to load
+	// or validate leaves the current settings in place.
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	go reloadOnSignal(ctx, hup, live, *cfgPath, log)
+	hs := &http.Server{Addr: cfg.Listen, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	go workLoop(ctx, eng, st, cfg, log)
+	if b != nil {
+		go b.Run(ctx, time.Duration(cfg.Bot.PollSec)*time.Second)
+		log.Info("bot mode on", "host", cfg.Bot.Host)
+	}
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = hs.Shutdown(sctx)
+	}()
+	log.Info("listening", "addr", cfg.Listen, "version", version)
+	if err := hs.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		fatal(log, err)
+	}
+}
+
+// cleanupEvery: retention runs at the first tick of serve / work and then
+// this often.
+const cleanupEvery = 10 * time.Minute
+
+// Retention turns the config's retention days into store.Retention.
+func Retention(cfg *config.Config) store.Retention {
+	return store.Retention{
+		Result:  time.Duration(cfg.Retention.ResultDays) * 24 * time.Hour,
+		RunMeta: time.Duration(cfg.Retention.RunMetaDays) * 24 * time.Hour,
+		MaxRun:  time.Duration(cfg.Retention.MaxRunHours) * time.Hour,
+	}
+}
+
+func workLoop(ctx context.Context, eng *pipeline.Engine, st *store.Store, cfg *config.Config, log *slog.Logger) {
+	t := time.NewTicker(500 * time.Millisecond)
+	defer t.Stop()
+	lastClean := time.Time{}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		for ctx.Err() == nil {
+			did, err := eng.Tick(ctx)
+			if err != nil {
+				log.Error("tick", "err", err)
+				break
+			}
+			if !did {
+				break
+			}
+		}
+		if time.Since(lastClean) > cleanupEvery {
+			keep := Retention(cfg)
+			if cs, err := st.Cleanup(ctx, keep); err != nil {
+				log.Error("cleanup", "err", err)
+			} else if cs != (store.CleanupStats{}) {
+				log.Info("cleanup", "runs_cancelled", cs.RunsExpired, "results_expired", cs.ResultsExpired, "runs_deleted", cs.RunsDeleted, "passive_users", cs.PassiveUsers, "orphans", cs.Orphans)
+			}
+			lastClean = time.Now()
+		}
+	}
+}
+
+// addToken registers an account from a personal access token. The token is
+// read only from the environment so it never appears in shell history or ps.
+func addToken(ctx context.Context, st *store.Store, box *secret.Box, cfg *config.Config, lim pipeline.Limits, rawHost string, start bool) error {
+	tok := os.Getenv("FEDISUM_USER_TOKEN")
+	if tok == "" {
+		return fmt.Errorf("FEDISUM_USER_TOKEN is empty")
+	}
+	host, err := misskey.NormalizeHost(rawHost)
+	if err != nil {
+		return err
+	}
+	if len(cfg.AllowedHosts) > 0 && !slices.Contains(cfg.AllowedHosts, strings.ToLower(host)) {
+		return fmt.Errorf("host %s is not in allowed_hosts", host)
+	}
+	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	me, err := misskey.New(host, tok).Me(cctx)
+	if err != nil {
+		return fmt.Errorf("i: %w", err)
+	}
+	enc, err := box.Seal(tok)
+	if err != nil {
+		return err
+	}
+	id, err := st.UpsertAccount(ctx, store.Account{ID: secret.RandomID(12), Host: host, RemoteUserID: me.ID, Username: me.Username, TokenEnc: enc})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("registered @%s@%s (account %s)\n", me.Username, host, id)
+	if !start {
+		return nil
+	}
+	acc, err := st.GetAccount(ctx, id)
+	if err != nil {
+		return err
+	}
+	run, err := pipeline.StartRun(ctx, st, acc, lim, nil)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("queued run %s\n", run.ID)
+	return nil
+}
+
+// reloadOnSignal re-reads the config at path each time sig delivers (SIGHUP
+// in serve), until ctx ends. See config.Live.ReloadLogged.
+func reloadOnSignal(ctx context.Context, sig <-chan os.Signal, live *config.Live, path string, log *slog.Logger) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-sig:
+			live.ReloadLogged(path, log)
+		}
+	}
+}
+
+// pipelineLimits converts the reloadable config limits for the pipeline.
+func pipelineLimits(l config.Limits) pipeline.Limits {
+	return pipeline.Limits{MaxPeriodDays: l.MaxPeriodDays, RunsPerDay: l.RunsPerDay}
+}
+
+// lookupIP resolves a local provider's host for the startup warning (2 s).
+func lookupIP(host string) ([]net.IP, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	ips := make([]net.IP, len(addrs))
+	for i, a := range addrs {
+		ips[i] = a.IP
+	}
+	return ips, nil
+}
+
+func usage() {
+	fmt.Fprintln(os.Stderr, "usage: fedisum {genkey|migrate|serve|work|addtoken|reduce|version} [-config fedisum.json]")
+	os.Exit(2)
+}
+
+func fatal(log *slog.Logger, err error) {
+	log.Error("fatal", "err", err)
+	os.Exit(1)
+}

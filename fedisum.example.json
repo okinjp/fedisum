@@ -1,0 +1,71 @@
+{
+  "listen": "127.0.0.1:8080",
+  "base_url": "https://sum.example.org",
+  "db": "fedisum.db",
+  "app_name": "fedisum",
+  "allowed_hosts": [],
+  "max_notes": 2000,
+  "chunk_notes": 60,
+  "max_period_days": 7,
+  "runs_per_day": 3,
+  "include_home": false,
+  "include_followers": false,
+  "session_days": 30,
+  "retention": { "result_days": 7, "run_meta_days": 30, "excerpt_chars": 40, "max_run_hours": 24 },
+  "web": {
+    "recommended": [
+      { "name": "notestock", "url": "https://notestock.osa-p.net/", "description": "過去の投稿をさかのぼって見られます" }
+    ]
+  },
+  "providers": [
+    {
+      "name": "local",
+      "base_url": "http://127.0.0.1:11434/v1",
+      "model": "qwen3:30b-a3b",
+      "local": true,
+      "json_mode": true,
+      "max_input_tokens": 12000,
+      "timeout_sec": 600
+    },
+    {
+      "name": "mistral-free",
+      "base_url": "https://api.mistral.ai/v1",
+      "model": "ministral-14b-latest",
+      "api_key_env": "MISTRAL_API_KEY",
+      "json_mode": true,
+      "rpm": 2,
+      "max_input_tokens": 12000,
+      "max_output_tokens": 2000,
+      "timeout_sec": 120
+    },
+    {
+      "name": "workers-ai",
+      "base_url": "https://api.cloudflare.com/client/v4/accounts/YOUR_ACCOUNT_ID/ai/v1",
+      "model": "@cf/qwen/qwen3-30b-a3b-fp8",
+      "api_key_env": "CF_API_TOKEN",
+      "json_mode": false,
+      "rpm": 60,
+      "max_input_tokens": 8000
+    },
+    {
+      "name": "groq-free",
+      "base_url": "https://api.groq.com/openai/v1",
+      "model": "openai/gpt-oss-20b",
+      "api_key_env": "GROQ_API_KEY",
+      "json_mode": true,
+      "rpm": 30,
+      "tpm": 8000,
+      "max_input_tokens": 5500,
+      "max_output_tokens": 1500
+    }
+  ],
+  "bot": {
+    "host": "sum.example.org",
+    "token_env": "FEDISUM_BOT_TOKEN",
+    "poll_sec": 30,
+    "passive": true,
+    "max_following": 500,
+    "max_mention_age": "24h",
+    "passive_lang": "ja"
+  }
+}

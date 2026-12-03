@@ -1,0 +1,14 @@
+{{define "head"}}<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<style>
+body{font-family:system-ui,-apple-system,"Hiragino Sans",sans-serif;max-width:42rem;margin:2rem auto;padding:0 1rem;line-height:1.7;color:#222;background:#fafaf7}
+h1{font-size:1.4rem}h2{font-size:1.1rem;margin-top:2rem}
+.card{background:#fff;border:1px solid #e5e5e0;border-radius:10px;padding:1rem 1.2rem;margin:1rem 0}
+.muted{color:#777;font-size:.9rem}.imp{color:#c77d00;font-size:.8rem;letter-spacing:1px}
+a{color:#3b6ea5}input,button{font:inherit;padding:.4rem .7rem}button{cursor:pointer}
+ul.refs{padding-left:1.1rem;margin:.4rem 0}
+h2.rec{font-size:.95rem;margin:0}
+@media (prefers-color-scheme:dark){body{background:#1b1b1d;color:#ddd}.card{background:#242427;border-color:#333}a{color:#8ab4f8}}
+</style>{{end}}
+{{define "excerpt"}}{{if .Excerpt}} <span class="muted">{{if .CW}}[CW] {{end}}{{.Excerpt}}</span>{{end}}{{end}}
+{{define "foot"}}{{with recommended}}<footer class="card"><h2 class="rec">おすすめのサービス</h2><ul class="refs">{{range .}}<li><a href="{{.URL}}" rel="noopener">{{.Name}}</a>{{if .Description}} <span class="muted">{{.Description}}</span>{{end}}</li>{{end}}</ul></footer>{{end}}
+<p class="muted">fedisum · <a href="https://gitlab.com/okin-jp-group/fedisum">source</a></p></body></html>{{end}}

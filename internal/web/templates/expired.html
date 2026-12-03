@@ -1,0 +1,8 @@
+{{template "head"}}<title>削除済みのまとめ</title></head><body>
+<h1>不在中のまとめ</h1>
+<div class="card">
+<p>このまとめは保存期間({{.Days}}日)を過ぎたため削除しました。</p>
+<p class="muted">要約・元ノートの URL・各ノートの抜粋は、まとめを作ってから {{.Days}}日で削除します。必要ならもう一度まとめを作ってください。</p>
+<p><a href="/">トップへ</a></p>
+</div>
+{{template "foot"}}

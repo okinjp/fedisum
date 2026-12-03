@@ -1,0 +1,8 @@
+{{template "head"}}<title>登録を解除しました</title></head><body>
+<h1>{{.AppName}}</h1>
+<div class="card">
+<p>登録を解除し、アクセストークン・ミュート設定・まとめ(実行中のものを含む)を削除しました。</p>
+<p class="muted">bot から届いたダイレクト投稿は Misskey 側に残ります。不要ならご自身で削除してください。アクセストークンは {{.Host}} の「設定 → API」からも取り消せます。</p>
+<p><a href="/">トップへ</a></p>
+</div>
+{{template "foot"}}

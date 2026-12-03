@@ -1,13 +1,47 @@
-# You can override the included template(s) by including variable overrides
-# SAST customization: https://docs.gitlab.com/user/application_security/sast/#available-cicd-variables
-# Secret Detection customization: https://docs.gitlab.com/user/application_security/secret_detection/pipeline/configure/
-# Dependency Scanning customization: https://docs.gitlab.com/user/application_security/dependency_scanning/dependency_scanning_sbom/#customizing-analyzer-behavior
-# Container Scanning customization: https://docs.gitlab.com/user/application_security/container_scanning/#customizing-analyzer-behavior
-# Note that environment variables can be set in several places
-# See https://docs.gitlab.com/ci/variables/#cicd-variable-precedence
-stages:
-- test
-sast:
-  stage: test
+# fedisum CI: checks + static builds for linux/amd64 and linux/arm64.
+# Image pinned by digest (SUPPLY_CHAIN.md). Update tag and digest together.
+default:
+  image: golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34
+
+variables:
+  GOFLAGS: "-mod=readonly"
+  GOPATH: "$CI_PROJECT_DIR/.go"
+  GOCACHE: "$CI_PROJECT_DIR/.cache/go-build"
+
+cache:
+  key:
+    files: [go.sum]
+  paths: [.go/pkg/mod, .cache/go-build]
+
+stages: [check, test, build]
+
+# GitLab SAST (kept from the repository's initial commit).
 include:
-- template: Security/SAST.gitlab-ci.yml
+  - template: Security/SAST.gitlab-ci.yml
+
+check:
+  stage: check
+  script:
+    - go mod verify
+    - test -z "$(gofmt -l $(git ls-files '*.go'))" || { gofmt -l .; exit 1; }
+    - go vet ./...
+    - go test -race ./...
+    - go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
+build:
+  stage: build
+  needs: [check]
+  parallel:
+    matrix:
+      - GOARCH: [amd64, arm64]
+  variables:
+    CGO_ENABLED: "0"
+    GOOS: linux
+  script:
+    - mkdir -p dist
+    - go build -trimpath -ldflags="-s -w" -o dist/fedisum-linux-$GOARCH ./cmd/fedisum
+    - cd dist && sha256sum fedisum-linux-$GOARCH > fedisum-linux-$GOARCH.sha256 && cat fedisum-linux-$GOARCH.sha256
+  artifacts:
+    name: fedisum-linux-$GOARCH-$CI_COMMIT_SHORT_SHA
+    paths: [dist/]
+    expire_in: 30 days

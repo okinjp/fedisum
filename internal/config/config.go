@@ -1,0 +1,333 @@
+// Package config loads fedisum.json. Secrets come only from the environment.
+package config
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	"gitlab.com/okin-jp-group/fedisum/internal/llm"
+)
+
+type Config struct {
+	Listen           string   `json:"listen"`   // ":8080"
+	BaseURL          string   `json:"base_url"` // "https://sum.example.org"
+	DB               string   `json:"db"`       // "fedisum.db"
+	AppName          string   `json:"app_name"` // shown on MiAuth screen
+	IconURL          string   `json:"icon_url"`
+	AllowedHosts     []string `json:"allowed_hosts"`     // empty = any Misskey server
+	MaxNotes         int      `json:"max_notes"`         // default 2000
+	ChunkNotes       int      `json:"chunk_notes"`       // notes per map chunk, default 60
+	MaxPeriodDays    int      `json:"max_period_days"`   // default 7
+	RunsPerDay       int      `json:"runs_per_day"`      // per account, default 3
+	IncludeHome      *bool    `json:"include_home"`      // default true (Misskey "home" is public on profiles)
+	IncludeFollowers bool     `json:"include_followers"` // honored only with a local provider
+	SessionDays      int      `json:"session_days"`      // web login lifetime, default 30
+	// Retention: how long results and run records are kept (spec "保持").
+	// The 2026-11-27 key keep_raw_days is gone (intermediate data is deleted
+	// when a run ends); an old config that still has it is accepted and the
+	// value ignored.
+	Retention Retention            `json:"retention"`
+	Web       Web                  `json:"web"`
+	Providers []llm.ProviderConfig `json:"providers"`
+	Bot       *BotConfig           `json:"bot,omitempty"`
+
+	// From environment
+	MasterKey []byte `json:"-"` // FEDISUM_SECRET, base64, >= 32 bytes
+}
+
+func Load(path string) (*Config, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var c Config
+	if err := json.Unmarshal(b, &c); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if c.Listen == "" {
+		c.Listen = "127.0.0.1:8080"
+	}
+	if c.DB == "" {
+		c.DB = "fedisum.db"
+	}
+	if c.AppName == "" {
+		c.AppName = "fedisum"
+	}
+	if c.MaxNotes == 0 {
+		c.MaxNotes = 2000
+	}
+	if c.MaxPeriodDays == 0 {
+		c.MaxPeriodDays = 7
+	}
+	if c.RunsPerDay == 0 {
+		c.RunsPerDay = 3
+	}
+	if c.IncludeHome == nil {
+		t := true
+		c.IncludeHome = &t
+	}
+	if err := c.Retention.defaults(); err != nil {
+		return nil, err
+	}
+	if err := c.Web.defaults(); err != nil {
+		return nil, err
+	}
+	if c.SessionDays == 0 {
+		c.SessionDays = 30
+	}
+	if c.SessionDays < 0 || c.MaxNotes < 0 || c.MaxPeriodDays < 0 || c.RunsPerDay < 0 || c.ChunkNotes < 0 {
+		return nil, errors.New("config: numeric settings must not be negative")
+	}
+	// host names are compared lowercase everywhere
+	for i, h := range c.AllowedHosts {
+		c.AllowedHosts[i] = strings.ToLower(strings.TrimSpace(h))
+	}
+	if c.BaseURL == "" {
+		return nil, errors.New("config: base_url is required")
+	}
+	if len(c.Providers) == 0 {
+		return nil, errors.New("config: at least one provider is required")
+	}
+	names := map[string]bool{}
+	for _, p := range c.Providers {
+		if err := llm.ValidateConfig(p); err != nil {
+			return nil, fmt.Errorf("config: %w", err)
+		}
+		if names[p.Name] { // the name keys the provider's rate-limit state
+			return nil, fmt.Errorf("config: provider name %q used twice", p.Name)
+		}
+		names[p.Name] = true
+	}
+	raw := os.Getenv("FEDISUM_SECRET")
+	if raw == "" {
+		return nil, errors.New("FEDISUM_SECRET is not set (generate with: fedisum genkey)")
+	}
+	key, err := base64.StdEncoding.DecodeString(raw)
+	if err != nil || len(key) < 32 {
+		return nil, errors.New("FEDISUM_SECRET must be base64 of at least 32 bytes")
+	}
+	c.MasterKey = key
+	if c.Bot != nil {
+		if c.Bot.Host == "" || c.Bot.TokenEnv == "" {
+			return nil, errors.New("config: bot.host and bot.token_env are required")
+		}
+		c.Bot.Token = os.Getenv(c.Bot.TokenEnv)
+		if c.Bot.Token == "" {
+			return nil, fmt.Errorf("config: env %s is empty", c.Bot.TokenEnv)
+		}
+		if c.Bot.PollSec == 0 {
+			c.Bot.PollSec = 30
+		}
+		if c.Bot.Passive == nil {
+			t := true
+			c.Bot.Passive = &t
+		}
+		if c.Bot.MaxFollowing == 0 {
+			c.Bot.MaxFollowing = 500
+		}
+		c.Bot.Host = strings.ToLower(strings.TrimSpace(c.Bot.Host))
+		if c.Bot.MaxMentionAge == "" {
+			c.Bot.MaxMentionAge = "24h"
+		}
+		d, err := time.ParseDuration(c.Bot.MaxMentionAge)
+		if err != nil || d < 0 {
+			return nil, fmt.Errorf("config: bot.max_mention_age %q is not a duration like \"24h\"", c.Bot.MaxMentionAge)
+		}
+		c.Bot.MentionAge = d
+		switch c.Bot.PassiveLang {
+		case "":
+			c.Bot.PassiveLang = "ja"
+		case "ja", "en":
+		default:
+			return nil, fmt.Errorf("config: bot.passive_lang must be \"ja\" or \"en\"")
+		}
+	}
+	return &c, nil
+}
+
+// LocalWarnings lists providers marked local whose base_url host is not a
+// loopback or private address. "local": true is the operator's claim that
+// data stays on this host (followers-only notes may then be summarized);
+// fedisum cannot verify it, so it only warns at startup. lookup resolves
+// host names (net.LookupIP; nil = no lookup, names other than localhost
+// are reported).
+func (c *Config) LocalWarnings(lookup func(string) ([]net.IP, error)) []string {
+	var out []string
+	for _, p := range c.Providers {
+		if !p.Local {
+			continue
+		}
+		u, err := url.Parse(p.BaseURL)
+		if err != nil || u.Hostname() == "" {
+			out = append(out, fmt.Sprintf("provider %s: local, but base_url has no host", p.Name))
+			continue
+		}
+		if !privateHost(u.Hostname(), lookup) {
+			out = append(out, fmt.Sprintf("provider %s: \"local\": true but %s is not a loopback/private address; followers-only notes may leave this host", p.Name, u.Hostname()))
+		}
+	}
+	return out
+}
+
+func privateHost(h string, lookup func(string) ([]net.IP, error)) bool {
+	if strings.EqualFold(h, "localhost") {
+		return true
+	}
+	ips := []net.IP{net.ParseIP(h)}
+	if ips[0] == nil {
+		if lookup == nil {
+			return false
+		}
+		var err error
+		if ips, err = lookup(h); err != nil || len(ips) == 0 {
+			return false
+		}
+	}
+	for _, ip := range ips {
+		if !(ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()) {
+			return false
+		}
+	}
+	return true
+}
+
+// Retention limits how long fedisum keeps what it made (spec "保持").
+type Retention struct {
+	// ResultDays: a summary (its text, the note URLs and excerpts) is
+	// deleted this many days after its run ended; the page then answers 410.
+	// Default 7.
+	ResultDays int `json:"result_days"`
+	// RunMetaDays: the body-less run record (state, period, counts, owner)
+	// is deleted this many days after the run ended; passive requesters
+	// with no run left go with it. Default 30.
+	RunMetaDays int `json:"run_meta_days"`
+	// ExcerptChars: how many characters of each note's text a result keeps
+	// (1-100). Default 40.
+	ExcerptChars int `json:"excerpt_chars"`
+	// MaxRunHours: a run still unfinished this many hours after it was
+	// created (deferred again and again: every LLM stopped, rate limits)
+	// is cancelled (no DM; the /run page says so).
+	// Default 24.
+	MaxRunHours int `json:"max_run_hours"`
+}
+
+// MaxExcerptChars caps retention.excerpt_chars.
+const MaxExcerptChars = 100
+
+func (r *Retention) defaults() error {
+	if r.ResultDays == 0 {
+		r.ResultDays = 7
+	}
+	if r.RunMetaDays == 0 {
+		r.RunMetaDays = 30
+	}
+	if r.ExcerptChars == 0 {
+		r.ExcerptChars = 40
+	}
+	if r.MaxRunHours == 0 {
+		r.MaxRunHours = 24
+	}
+	if r.ResultDays < 0 || r.RunMetaDays < 0 {
+		return errors.New("config: retention days must not be negative")
+	}
+	if r.MaxRunHours < 0 {
+		return errors.New("config: retention.max_run_hours must not be negative")
+	}
+	if r.ExcerptChars < 0 || r.ExcerptChars > MaxExcerptChars {
+		return fmt.Errorf("config: retention.excerpt_chars must be 1-%d", MaxExcerptChars)
+	}
+	if r.RunMetaDays < r.ResultDays {
+		return errors.New("config: retention.run_meta_days must not be shorter than retention.result_days")
+	}
+	return nil
+}
+
+// BotConfig enables Bot mode. The bot account's token needs read:account and
+// write:notes (users/following and users/notes need no extra permission); it is read from the environment variable named in TokenEnv.
+type BotConfig struct {
+	Host     string `json:"host"`      // the bot account's server
+	TokenEnv string `json:"token_env"` // e.g. FEDISUM_BOT_TOKEN
+	PollSec  int    `json:"poll_sec"`  // default 30
+	// Passive: unregistered requesters get a summary built from their follow
+	// list and their followees' notes as seen on the bot's server (no token).
+	// Default true; false = only reply with the registration link.
+	Passive *bool `json:"passive,omitempty"`
+	// MaxFollowing caps followees read per passive run (newest follows first). Default 500.
+	MaxFollowing int `json:"max_following"`
+	// MaxMentionAge: mentions older than this (Go duration, by the
+	// mention's createdAt) are skipped, e.g. after a long stop. Default "24h".
+	MaxMentionAge string `json:"max_mention_age,omitempty"`
+	// PassiveLang is the summary language of passive runs: "ja" (default) or "en".
+	PassiveLang string `json:"passive_lang,omitempty"`
+
+	Token      string        `json:"-"`
+	MentionAge time.Duration `json:"-"`
+}
+
+// Chain builds the provider chain, reading API keys from the environment.
+func (c *Config) Chain() (*llm.Chain, error) {
+	ch := &llm.Chain{}
+	for _, p := range c.Providers {
+		key := ""
+		if p.APIKeyEnv != "" {
+			key = os.Getenv(p.APIKeyEnv)
+			if key == "" {
+				return nil, fmt.Errorf("provider %s: env %s is empty", p.Name, p.APIKeyEnv)
+			}
+		}
+		ch.Providers = append(ch.Providers, llm.NewProvider(p, key))
+	}
+	return ch, nil
+}
+
+// Web is what the web pages show besides fedisum itself.
+type Web struct {
+	// Recommended: the "おすすめのサービス" links in every page's footer.
+	// Absent (or null) = DefaultRecommended; [] = no such section.
+	Recommended []Link `json:"recommended"`
+}
+
+// Link is one recommended service: Name is the link text, URL its target
+// (http / https only), Description an optional line after it.
+type Link struct {
+	Name        string `json:"name"`
+	URL         string `json:"url"`
+	Description string `json:"description"`
+}
+
+// DefaultRecommended is web.recommended when the config does not set it:
+// notestock keeps a Misskey / Mastodon user's posts for reading back
+// further than fedisum's summaries go.
+func DefaultRecommended() []Link {
+	return []Link{{Name: "notestock", URL: "https://notestock.osa-p.net/", Description: "過去の投稿をさかのぼって見られます"}}
+}
+
+func (w *Web) defaults() error {
+	if w.Recommended == nil {
+		w.Recommended = DefaultRecommended()
+	}
+	for i, l := range w.Recommended {
+		if err := l.validate(); err != nil {
+			return fmt.Errorf("config: web.recommended[%d]: %w", i, err)
+		}
+	}
+	return nil
+}
+
+func (l Link) validate() error {
+	if strings.TrimSpace(l.Name) == "" {
+		return errors.New("name is required")
+	}
+	u, err := url.Parse(l.URL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+		return fmt.Errorf("url %q must be an http(s) URL with a host", l.URL)
+	}
+	return nil
+}
