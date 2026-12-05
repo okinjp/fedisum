@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -437,5 +438,35 @@ func TestNthNewestTies(t *testing.T) {
 	got, _ := s.Notes(ctx, "r", "tl")
 	if len(got) != 2 || got[0].NoteID+got[1].NoteID != "dc" && got[0].NoteID+got[1].NoteID != "cd" {
 		t.Errorf("kept %+v", got)
+	}
+}
+
+func TestRecentResults(t *testing.T) {
+	s, _ := openTest(t)
+	ctx := context.Background()
+	id, _ := s.UpsertAccount(ctx, Account{ID: "a", Host: "h.example", RemoteUserID: "u", Username: "Alice", TokenEnc: "e"})
+	for _, q := range []string{
+		`INSERT INTO passive_users(id,host,username,bot_user_id,created_ms) VALUES('p1','H.example','alice','u',1)`,
+		`INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,public_id,result_json) VALUES('r1','` + id + `',0,1,'done',0,0,1,1,'P1','{}')`,
+		`INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,public_id,result_json,mode) VALUES('r2','p1',0,1,'done',0,0,2,2,'P2','{}','passive')`,
+		`INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,public_id) VALUES('r3','` + id + `',0,1,'done',0,0,3,3,'P3')`,
+		`INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,public_id,result_json) VALUES('r4','other',0,1,'done',0,0,4,4,'P4','{}')`,
+		`INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms) VALUES('r5','` + id + `',0,1,'mapping',0,0,5,5)`,
+	} {
+		if _, err := s.DB.Exec(q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	a, _ := s.GetAccount(ctx, id)
+	rs, err := s.RecentResults(ctx, a, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range rs {
+		got = append(got, r.ID)
+	}
+	if strings.Join(got, ",") != "r2,r1" {
+		t.Errorf("recent = %v (want the kept results, passive included, newest first)", got)
 	}
 }

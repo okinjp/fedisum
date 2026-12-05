@@ -109,6 +109,7 @@ bot トークンの権限は `read:account`, `write:notes`(passive の `users/fo
 |---|---|---|
 | `runs_per_day` | 3 | 1人あたり直近24時間の上限(SIGHUP で再読み込み可) |
 | `max_period_days` | 7 | 期間の上限(日、SIGHUP で再読み込み可) |
+| `chunk_notes` | 0(自動) | map 1回あたりのノート上限。0 ならチェーン内で最小の `max_output_tokens` から決める(1500→75、2000→106、3000→168、10〜200)。出力が `max_output_tokens` で切れたチャンクは半分に分けて再実行する |
 | `session_days` | 30 | ログインの有効日数 |
 | `retention.result_days` | 7 | まとめ(要約・元ノートの URL・抜粋)を、run の終了から何日で削除するか。過ぎたページは 410 |
 | `retention.run_meta_days` | 30 | 本文なしの run 記録(状態・期間・件数・依頼者キー)を何日で削除するか。`result_days` 以上 |

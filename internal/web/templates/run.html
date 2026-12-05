@@ -3,5 +3,5 @@
 <div class="card"><p>状態: <b>{{.State}}</b></p>
 {{if .Expired}}<p>{{.Notice}}</p>
 {{else if .Error.Valid}}<p class="muted">{{errlabel .Error.String}}</p>{{end}}
-{{if eq .State "failed"}}<p><a href="/">トップへ戻る</a></p>{{else}}<p class="muted">このページは5秒ごとに更新されます。終わったら Misskey にも通知が届きます。</p>{{end}}</div>
+{{if eq .State "failed"}}<p><a href="/">トップへ戻る</a></p>{{else}}<p>このページを閉じても大丈夫です。できあがったら、まとめとページへのリンクを{{if .BotDM}} Misskey のダイレクト投稿{{else}} Misskey の通知{{end}}でお送りします。</p><p class="muted">このページは5秒ごとに更新されます。</p>{{end}}</div>
 {{template "foot"}}

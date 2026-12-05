@@ -205,8 +205,36 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 		if run, err := s.Store.ActiveRun(r.Context(), a.ID); err == nil {
 			data["Active"] = run
 		}
+		data["Recent"] = s.recent(r, a)
 	}
 	s.render(w, "index.html", data)
+}
+
+// recentItem is one line of the top page's list of kept summaries.
+type recentItem struct {
+	URL, Headline    string
+	SinceMs, UntilMs int64
+	Passive          bool
+}
+
+// recentLimit is how many kept summaries the top page lists.
+const recentLimit = 30
+
+func (s *Server) recent(r *http.Request, a *store.Account) []recentItem {
+	runs, err := s.Store.RecentResults(r.Context(), a, recentLimit)
+	if err != nil {
+		return nil
+	}
+	out := make([]recentItem, 0, len(runs))
+	for _, run := range runs {
+		var res pipeline.Result
+		if json.Unmarshal([]byte(run.ResultJSON.String), &res) != nil {
+			continue
+		}
+		out = append(out, recentItem{URL: "/s/" + run.PublicID.String, Headline: res.Headline,
+			SinceMs: run.SinceMs, UntilMs: run.UntilMs, Passive: run.Mode == store.ModePassive})
+	}
+	return out
 }
 
 func (s *Server) allowed(host string) bool {
@@ -411,13 +439,14 @@ func (s *Server) runStatus(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/s/"+run.PublicID.String, http.StatusSeeOther)
 		return
 	}
-	s.render(w, "run.html", runView{Run: run, Notice: expiredNotice(s.maxRun())})
+	s.render(w, "run.html", runView{Run: run, Notice: expiredNotice(s.maxRun()), BotDM: s.Cfg.Bot != nil})
 }
 
 // runView is /run/{id}: the run, and for a run cancelled for taking too
 // long (store.ErrExpired) a notice saying so. Nobody is messaged about
 // the cancellation; the recommended services are in the footer.
 type runView struct {
+	BotDM bool // delivered by bot DM (else a Misskey notification)
 	*store.Run
 	Notice string
 }

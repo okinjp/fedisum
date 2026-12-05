@@ -247,6 +247,26 @@ func (s *Store) RunByTrigger(ctx context.Context, noteID string) (*Run, error) {
 }
 
 // ActiveRun returns an unfinished run of the account (or passive user) id, if any.
+// RecentResults lists the account's finished runs whose result is still
+// kept (newest first, at most limit): its web/bot runs, and the passive
+// runs of the same host and username.
+func (s *Store) RecentResults(ctx context.Context, a *Account, limit int) ([]*Run, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+runCols+` FROM runs WHERE state='done' AND public_id IS NOT NULL AND result_json IS NOT NULL AND (account_id=? OR account_id IN (SELECT id FROM passive_users WHERE LOWER(host)=LOWER(?) AND LOWER(username)=LOWER(?))) ORDER BY created_ms DESC LIMIT ?`, a.ID, a.Host, a.Username, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Run
+	for rows.Next() {
+		r, err := scanRun(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) ActiveRun(ctx context.Context, accountID string) (*Run, error) {
 	return scanRun(s.DB.QueryRowContext(ctx, `SELECT `+runCols+` FROM runs WHERE account_id=? AND state NOT IN ('done','failed') ORDER BY created_ms DESC LIMIT 1`, accountID))
 }
