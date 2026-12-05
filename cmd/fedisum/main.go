@@ -248,6 +248,9 @@ func main() {
 	}
 
 	srv := &web.Server{Cfg: cfg, Store: st, Box: box, Log: log, LimitsFunc: limits}
+	if b != nil {
+		srv.BotUsername = b.Username
+	}
 	// SIGHUP: re-read the config file; only config.ReloadableKeys take
 	// effect (runs already started keep their period), changed keys that
 	// need a restart are named in a warning, and a file that fails to load

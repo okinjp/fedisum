@@ -19,6 +19,11 @@
   "web": {
     "source_url": "",
     "rel_me": [],
+    "about": {
+      "operator": "",
+      "links": [],
+      "bot": true
+    },
     "recommended": [
       {
         "name": "notestock",

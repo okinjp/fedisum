@@ -129,6 +129,10 @@ bot トークンの権限は `read:account`, `write:notes`(passive の `users/fo
 | `retention.max_run_hours` | 24 | 作成からこの時間を過ぎても終わらない run(LLM 停止などで延期が続いたもの)を取り消す。DM は送らず、実行状況ページに表示 |
 | `web.recommended` | notestock 1件 | 各ページのフッター「おすすめのサービス」に出すリンク(`name` / `url` / `description` の配列)。`[]` で非表示。URL は http / https のみ(起動時に検証) |
 | `web.rel_me` | `[]` | 全ページの head に非表示の `<link rel="me">` として出す URL(https のみ、最大 8)。bot のプロフィール URL(例 `https://misskey.example/@fedisum`)を書くと、bot の補足情報に載せたこのサイトの URL が Misskey で認証済みになる(プロフィールを保存し直したときに検証。href は完全一致) |
+| `web.about.text` | 組み込みの説明 | `/about`(全ページのフッターから「about」でリンク)の説明文を差し替える段落の配列。省略で組み込みの説明(1日の回数・最長期間・対象の公開範囲・外部 AI に送るか・保存日数を設定から作る)、`[]` で説明なし。プレーンテキストで、http(s) の URL はリンク、段落内の改行は改行になる。合計 4000 字まで |
+| `web.about.operator` | `""` | `/about` の「運営者」に出す名前(1行、100 字まで) |
+| `web.about.links` | `[]` | 「運営者」に並べるリンク(`name` / `url` / `description`、http(s)、最大 8)。operator も links もなければ「運営者」欄は出ない |
+| `web.about.bot` | `true` | bot モードのとき `/about` に bot アカウント(`https://{bot.host}/@{username}`)へのリンクと使い方を出す。username は起動時に bot のトークンで読む |
 | `web.source_url` | 空 | フッターの「source」リンク先(http / https)。空ならリンクを出さない。リポジトリを公開したら設定する |
 | `web.access_log` | `true` | HTTP リクエストごとに1行ログ(`msg=access` method / route / path / status / bytes / ms / ip)。`false` で出さない。クエリ文字列(MiAuth の session を含む)は出さず、パス中の ID は先頭4文字に縮める |
 | `web.client_ip_header` | `""` | プロキシ越しのとき、クライアント IP を取るヘッダー(`CF-Connecting-IP`、`X-Real-IP`、`X-Forwarded-For` は先頭)。空なら TCP の接続元。すべてのリクエストがそのプロキシを通る場合だけ設定する(偽装できるため) |

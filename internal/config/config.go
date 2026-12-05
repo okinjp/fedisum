@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"gitlab.com/okin-jp-group/fedisum/internal/llm"
 )
@@ -335,6 +336,65 @@ type Web struct {
 	// "https://misskey.example/@fedisum" (Misskey compares the href with
 	// the profile URL exactly). https only, at most MaxRelMe.
 	RelMe []string `json:"rel_me"`
+	// About: the /about page (linked from every page's footer).
+	About About `json:"about"`
+}
+
+// About is what the /about page shows besides fedisum's built-in
+// explanation.
+type About struct {
+	// Text: paragraphs replacing the built-in explanation of what this
+	// instance does with notes. Absent (or null) = the built-in one, made
+	// from this config (runs_per_day, max_period_days, include_home,
+	// retention.result_days, whether every provider is local); [] = no
+	// explanation. Plain text: http(s) URLs become links and a newline
+	// inside a paragraph is a line break. At most MaxAboutText characters
+	// in all.
+	Text []string `json:"text"`
+	// Operator: who runs this instance (plain text, at most
+	// MaxAboutOperator characters). Empty = no name.
+	Operator string `json:"operator"`
+	// Links: the operator's pages and contacts (http / https), at most
+	// MaxAboutLinks. With neither Operator nor Links there is no
+	// "運営者" section.
+	Links []Link `json:"links"`
+	// Bot: link the bot account (bot mode only). Absent = true.
+	Bot *bool `json:"bot"`
+}
+
+// Limits of web.about.
+const (
+	MaxAboutText     = 4000
+	MaxAboutOperator = 100
+	MaxAboutLinks    = 8
+)
+
+// ShowBot reports whether /about links the bot account.
+func (a About) ShowBot() bool { return a.Bot == nil || *a.Bot }
+
+func (a About) validate() error {
+	n := 0
+	for i, t := range a.Text {
+		if !utf8.ValidString(t) {
+			return fmt.Errorf("config: web.about.text[%d]: not valid UTF-8", i)
+		}
+		n += utf8.RuneCountInString(t)
+	}
+	if n > MaxAboutText {
+		return fmt.Errorf("config: web.about.text: at most %d characters in all (got %d)", MaxAboutText, n)
+	}
+	if utf8.RuneCountInString(a.Operator) > MaxAboutOperator || strings.ContainsAny(a.Operator, "\r\n") {
+		return fmt.Errorf("config: web.about.operator: one line of at most %d characters", MaxAboutOperator)
+	}
+	if len(a.Links) > MaxAboutLinks {
+		return fmt.Errorf("config: web.about.links: at most %d links", MaxAboutLinks)
+	}
+	for i, l := range a.Links {
+		if err := l.validate(); err != nil {
+			return fmt.Errorf("config: web.about.links[%d]: %w", i, err)
+		}
+	}
+	return nil
 }
 
 // MaxRelMe caps web.rel_me.
@@ -382,7 +442,7 @@ func (w *Web) defaults() error {
 			return fmt.Errorf("config: web.rel_me[%d]: %q must be an https URL with a host", i, r)
 		}
 	}
-	return nil
+	return w.About.validate()
 }
 
 func (l Link) validate() error {

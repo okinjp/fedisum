@@ -1,0 +1,20 @@
+{{template "head"}}<title>{{.AppName}} について</title></head><body>
+<h1>{{.AppName}} について</h1>
+{{if .Custom}}{{with .Text}}<div class="card">{{range .}}<p>{{.}}</p>{{end}}</div>{{end}}
+{{else}}<div class="card">
+<p>{{.AppName}} は、留守のあいだの Misskey のホームタイムラインを、AI が話題ごとにまとめるサービスです。前回以降、または指定した期間(最長{{.MaxDays}}日)をまとめられます。使えるのは1日{{.RunsPerDay}}回までです。</p>
+<p>まとめるのは公開{{if .Home}}・ホーム{{end}}のノートだけです。{{if .Followers}}フォロワー限定のノートは、このサーバー内で動く AI だけでまとめます。ダイレクトのノートは件数だけ数えます。{{else}}それ以外のノートは件数だけ数えます。{{end}}bot と、プロフィールに #nobot がある人のノートは使いません。</p>
+<p>{{if .AllLocal}}要約はこのサーバー内で動く AI で行い、ノートの本文を外部のサービスには送りません。{{else}}要約のため、ノートの本文を外部の AI サービスに送ります。{{end}}ノートの本文は保存せず、まとめ(要約・元ノートの URL・各ノートの先頭数十文字)は{{.ResultDays}}日で削除します。登録の解除はトップページからいつでもでき、データはすぐに削除します。</p>
+</div>{{end}}
+{{with .Bot}}<div class="card">
+<h2>bot</h2>
+<p><a href="{{.URL}}" rel="noopener">{{.Acct}}</a></p>
+<p class="muted">「{{.At}} まとめ」とメンションすると、まとめをあなただけに返信します。「{{.At}} help」で使い方を返します。</p>
+</div>{{end}}
+{{if or .Operator .Links}}<div class="card">
+<h2>運営者</h2>
+{{with .Operator}}<p>{{.}}</p>{{end}}
+{{with .Links}}<ul class="refs">{{range .}}<li><a href="{{.URL}}" rel="noopener">{{.Name}}</a>{{if .Description}} <span class="muted">{{.Description}}</span>{{end}}</li>{{end}}</ul>{{end}}
+</div>{{end}}
+<p><a href="/">トップへ</a></p>
+{{template "foot"}}

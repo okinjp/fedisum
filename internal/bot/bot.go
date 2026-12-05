@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"gitlab.com/okin-jp-group/fedisum/internal/mfm"
@@ -53,6 +54,9 @@ type Bot struct {
 	ResultDays int
 
 	selfID string
+	// selfName is the bot's username once Init has run (read by the web
+	// server's /about page from another goroutine).
+	selfName atomic.Pointer[string]
 	// hook, when set (tests), runs at "claim" (after the freeze check,
 	// before a mention is claimed) and "start" (before a run is created).
 	hook func(point string)
@@ -133,6 +137,14 @@ func commandText(text string) string {
 	return reFiller.ReplaceAllString(t, "")
 }
 
+// Username returns the bot account's username, "" until Init has read it.
+func (b *Bot) Username() string {
+	if p := b.selfName.Load(); p != nil {
+		return *p
+	}
+	return ""
+}
+
 // Init remembers the bot's own id and, on first start, skips the backlog.
 func (b *Bot) Init(ctx context.Context) error {
 	me, err := b.Client.Me(ctx)
@@ -140,6 +152,8 @@ func (b *Bot) Init(ctx context.Context) error {
 		return fmt.Errorf("bot: /api/i: %w", err)
 	}
 	b.selfID = me.ID
+	name := me.Username
+	b.selfName.Store(&name)
 	cur, err := b.Store.GetKV(ctx, cursorKey)
 	if err != nil || cur != "" {
 		return err

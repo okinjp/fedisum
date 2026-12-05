@@ -100,7 +100,10 @@ type Server struct {
 	// LimitsFunc returns the current run limits (serve: reloaded on
 	// SIGHUP); nil = Cfg's values.
 	LimitsFunc func() pipeline.Limits
-	tmpl       *template.Template
+	// BotUsername returns the bot account's username for /about ("" until
+	// the bot has read it); nil = no bot link.
+	BotUsername func() string
+	tmpl        *template.Template
 	// tmplFrozen is tmpl with "frozen" true: pages rendered while the
 	// server is frozen disable the buttons that change data.
 	tmplFrozen *template.Template
@@ -159,6 +162,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /theme", s.setTheme)
 	mux.HandleFunc("GET /run/{id}", s.runStatus)
 	mux.HandleFunc("GET /s/{pid}", s.summary)
+	mux.HandleFunc("GET /about", s.about)
 	mux.HandleFunc("POST /s/{pid}/delete", s.deleteSummary)
 	for path := range staticFiles {
 		mux.HandleFunc("GET "+path, serveStatic)

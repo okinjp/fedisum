@@ -242,3 +242,26 @@ func TestLoadRelMe(t *testing.T) {
 		t.Error("too many accepted")
 	}
 }
+
+func TestAboutValidate(t *testing.T) {
+	long := strings.Repeat("あ", MaxAboutText+1)
+	links := make([]Link, MaxAboutLinks+1)
+	for i := range links {
+		links[i] = Link{Name: "a", URL: "https://a.example/"}
+	}
+	for _, c := range []struct {
+		a  About
+		ok bool
+	}{
+		{About{}, true},
+		{About{Text: []string{"x"}, Operator: "op", Links: links[:MaxAboutLinks]}, true},
+		{About{Text: []string{long}}, false},
+		{About{Operator: "a\nb"}, false},
+		{About{Links: links}, false},
+		{About{Links: []Link{{Name: "x", URL: "javascript:alert(1)"}}}, false},
+	} {
+		if err := c.a.validate(); (err == nil) != c.ok {
+			t.Errorf("%+v: err=%v", c.a, err)
+		}
+	}
+}
