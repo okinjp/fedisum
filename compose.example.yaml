@@ -1,15 +1,18 @@
-# cp compose.example.yaml compose.yaml; put fedisum.json and fedisum.env next to it.
+# cp compose.example.yaml compose.yaml; put fedisum.json and fedisum.env in ./config/.
+# The directory (not each file) is mounted, so edits made by editors that
+# replace the file (vim, sed -i) are seen: SIGHUP or a restart picks them up.
+# fedisum.env changes need a recreate: docker compose up -d --force-recreate
 # fedisum.json: "listen": "0.0.0.0:8080", "db": "/data/fedisum.db"
 services:
   fedisum:
     build: .
     image: fedisum:local
     restart: unless-stopped
-    env_file: fedisum.env          # FEDISUM_SECRET, FEDISUM_BOT_TOKEN, MISTRAL_API_KEY ...
+    env_file: config/fedisum.env          # FEDISUM_SECRET, FEDISUM_BOT_TOKEN, MISTRAL_API_KEY ...
     environment:
       TZ: Asia/Tokyo               # times on the pages
     volumes:
-      - ./fedisum.json:/etc/fedisum/fedisum.json:ro
+      - ./config:/etc/fedisum:ro
       - fedisum-data:/data
     ports:
       - "127.0.0.1:8080:8080"      # behind Caddy / nginx
