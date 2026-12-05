@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -37,6 +38,9 @@ func ScheduleDaily(ctx context.Context, st *store.Store, now time.Time, allowed 
 			continue
 		}
 		_, created, err := StartDaily(ctx, st, a, now.UnixMilli())
+		if errors.Is(err, store.ErrFrozen) {
+			return n, nil // frozen meanwhile: the server taking over starts the rest
+		}
 		if err != nil {
 			if log != nil {
 				log.Error("daily: start", "account", a.ID, "err", err)

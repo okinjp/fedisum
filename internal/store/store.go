@@ -792,6 +792,14 @@ func (s *Store) setKVSQL() string {
 	return d.Upsert("bot_state", []string{"k", "v"}, []string{"k"}, "v="+d.New("v"))
 }
 
+// claimMentionSQL inserts the claim only while the server is not frozen,
+// in the same statement (see notFrozenCond).
 func (s *Store) claimMentionSQL() string {
-	return s.Dialect.Upsert("bot_seen", []string{"note_id", "created_ms", "done", "lease_ms"}, []string{"note_id"})
+	return s.Dialect.UpsertWhere("bot_seen", []string{"note_id", "created_ms", "done", "lease_ms"}, []string{"note_id"}, notFrozenCond)
+}
+
+// insertRunSQL inserts a queued run only while the server is not frozen.
+func (s *Store) insertRunSQL() string {
+	return s.Dialect.InsertWhere("runs", []string{"id", "account_id", "since_ms", "until_ms", "state", "next_ms", "attempts=0", "created_ms", "updated_ms",
+		"trigger_kind", "reply_note_id", "reply_user_id", "reply_acct", "mode", "owner_key", "active_key", "lang", "period_kind"}, notFrozenCond)
 }

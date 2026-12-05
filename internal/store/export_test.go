@@ -37,6 +37,20 @@ func TestExportCoversEveryTable(t *testing.T) {
 			t.Errorf("table %s: columns %v pk %v", tb, d.cols, d.pk)
 		}
 	}
+	// the per-server bot_state keys: each listed with a reason and skipped
+	if len(localKeys) != len(notExportedKeys) {
+		t.Errorf("localKeys %v vs notExportedKeys %v", localKeys, notExportedKeys)
+	}
+	for _, k := range localKeys {
+		if notExportedKeys[k.(string)] == "" {
+			t.Errorf("bot_state key %v skipped without a reason", k)
+		}
+	}
+	for _, k := range []string{MaintenanceKey, MaintenanceMessageKey} {
+		if _, ok := notExportedKeys[k]; !ok {
+			t.Errorf("bot_state key %s would be exported", k)
+		}
+	}
 	if c := defs["runs"].cols; c[5].name != "cursor" || !isIntType(defs["runs"].cols[6].typ) {
 		t.Errorf("runs columns: %v", c)
 	}
@@ -69,7 +83,7 @@ func fillSource(t *testing.T, s *Store) {
 		fmt.Sprintf(`INSERT INTO run_quota(run_id,owner_key,created_ms,counted) VALUES('r1','a1',%d,1),('r0','a1',%d,1)`, now, old),
 		`INSERT INTO run_chunks(run_id,idx,note_ids,state) VALUES('r1',0,'["n"]','pending')`,
 		`INSERT INTO run_followees(run_id,user_id,acct,is_local,state,notes,`+"`cursor`"+`) VALUES('r1','f1','@f',1,'pending',0,'cur')`,
-		`INSERT INTO bot_state(k,v) VALUES('mentions_cursor','9z'),('maintenance','1')`,
+		`INSERT INTO bot_state(k,v) VALUES('mentions_cursor','9z'),('maintenance','1'),('maintenance_message','old server')`,
 		fmt.Sprintf(`INSERT INTO bot_seen(note_id,created_ms,done) VALUES('m1',%d,1),('m0',%d,1)`, now, old),
 		fmt.Sprintf(`INSERT INTO author_cache(host,user_id,nobot,fetched_ms) VALUES('h','u',1,%d),('h','v',0,%d)`, now, old),
 		`INSERT INTO llm_state(provider,state) VALUES('mistral','{"until":5}')`,
@@ -199,7 +213,7 @@ func TestExportImportRoundTrip(t *testing.T) {
 	if _, err := dst.Import(ctx, bytes.NewReader(file), ImportOptions{}); !errors.Is(err, ErrNotEmpty) {
 		t.Errorf("non-empty: %v", err)
 	}
-	exec(t, dst, `INSERT INTO web_sessions(id,account_id,created_ms,expires_ms) VALUES('s9','a1',1,2)`, `INSERT INTO bot_state(k,v) VALUES('maintenance','1')`)
+	exec(t, dst, `INSERT INTO web_sessions(id,account_id,created_ms,expires_ms) VALUES('s9','a1',1,2)`, `INSERT INTO bot_state(k,v) VALUES('maintenance','1'),('maintenance_message','m')`)
 	st, err = dst.Import(ctx, bytes.NewReader(file), ImportOptions{Replace: true, DropActive: true})
 	if err != nil || st.Dropped != 1 {
 		t.Fatalf("replace: %v %+v", err, st)
@@ -217,8 +231,8 @@ func TestExportImportRoundTrip(t *testing.T) {
 	if n := count(t, dst, `SELECT counted FROM run_quota WHERE run_id='r1'`); n != 0 {
 		t.Error("dropped run still counted")
 	}
-	if n := count(t, dst, `SELECT COUNT(*) FROM bot_state WHERE k='maintenance'`); n != 1 {
-		t.Error("replace removed this server's freeze flag")
+	if n := count(t, dst, `SELECT COUNT(*) FROM bot_state WHERE k IN ('maintenance','maintenance_message')`); n != 2 {
+		t.Error("replace removed this server's freeze flag or message")
 	}
 }
 

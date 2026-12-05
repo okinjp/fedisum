@@ -119,18 +119,30 @@ type execer interface {
 	ExecContext(ctx context.Context, q string, args ...any) (sql.Result, error)
 }
 
-func insertRun(ctx context.Context, x execer, r Run, activeKey any) error {
+// insertRun inserts r as queued. The INSERT itself checks the freeze flag
+// (spec §22.2), so no run is created after fedisum freeze, even by a
+// request that passed an earlier check: ErrFrozen then.
+func (s *Store) insertRun(ctx context.Context, x execer, r Run, activeKey any) error {
 	now := Now()
-	_, err := x.ExecContext(ctx, `INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,trigger_kind,reply_note_id,reply_user_id,reply_acct,mode,owner_key,active_key,lang,period_kind) VALUES(?,?,?,?,?,?,0,?,?,?,?,?,?,?,?,?,?,?)`,
+	res, err := x.ExecContext(ctx, s.insertRunSQL(),
 		r.ID, r.AccountID, r.SinceMs, r.UntilMs, StateQueued, now, now, now, r.TriggerKind, r.ReplyNoteID, r.ReplyUserID, r.ReplyAcct, r.Mode, nullStr(r.OwnerKey), activeKey, nullStr(r.Lang), nullStr(r.PeriodKind))
-	return err
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return ErrFrozen
+	}
+	return nil
 }
 
 // CreateRun inserts a queued run as is: no per-user uniqueness and no daily
-// limit (tests and tools). Requests go through CreateRunOnce.
+// limit (tests and tools). Requests go through CreateRunOnce. ErrFrozen
+// while the server is frozen.
 func (s *Store) CreateRun(ctx context.Context, r Run) error {
 	r.defaults()
-	return insertRun(ctx, s.DB, r, nil)
+	return s.insertRun(ctx, s.DB, r, nil)
 }
 
 // ErrLimit is returned when a user's daily run cap is reached.
@@ -163,7 +175,9 @@ const quotaKeep = 48 * time.Hour
 //     did not fail, a *LimitError (errors.Is ErrLimit) is returned;
 //   - otherwise r is inserted with active_key = owner key (a UNIQUE index
 //     makes a concurrent second insert fail; the loser returns the winner's
-//     run) and recorded in run_quota.
+//     run) and recorded in run_quota;
+//   - while the server is frozen (fedisum freeze), nothing is inserted and
+//     ErrFrozen is returned (checked by the INSERT itself).
 //
 // The daily count lives in run_quota, not in runs, so deleting runs (or
 // the account) does not reset it. limit <= 0 means no cap.
@@ -219,7 +233,7 @@ func (s *Store) createRunOnce(ctx context.Context, r Run, limit int) (*Run, bool
 			return nil, false, &LimitError{NextMs: oldest + QuotaWindow.Milliseconds(), Limit: limit}
 		}
 	}
-	if err := insertRun(ctx, tx, r, r.OwnerKey); err != nil {
+	if err := s.insertRun(ctx, tx, r, r.OwnerKey); err != nil {
 		return nil, false, err
 	}
 	counted := 1
@@ -566,6 +580,7 @@ const (
 	MentionClaimed = iota // the caller handles it now
 	MentionDone           // handled before
 	MentionBusy           // another process is handling it
+	MentionFrozen         // the server is frozen: leave it (and the cursor) for later
 )
 
 // ClaimMention takes a mention for handling. A mention is marked done only
@@ -573,7 +588,10 @@ const (
 // released (ReleaseMention) and retried on the next poll. The claim itself
 // is a lease, so serve and a cron "work" polling at the same time never
 // handle one mention twice, and a process that dies mid-way leaves the
-// mention to be retried once the lease expires.
+// mention to be retried once the lease expires. Both statements that can
+// take the lease check the freeze flag themselves, so a mention is never
+// claimed after fedisum freeze, even by a poll that checked the flag just
+// before (MentionFrozen).
 func (s *Store) ClaimMention(ctx context.Context, noteID string, lease time.Duration) (int, error) {
 	now := Now()
 	res, err := s.DB.ExecContext(ctx, s.claimMentionSQL(), noteID, now, 0, now+lease.Milliseconds())
@@ -585,18 +603,27 @@ func (s *Store) ClaimMention(ctx context.Context, noteID string, lease time.Dura
 	}
 	var done int
 	var leaseMs sql.NullInt64
-	if err := s.DB.QueryRowContext(ctx, `SELECT done, lease_ms FROM bot_seen WHERE note_id=?`, noteID).Scan(&done, &leaseMs); err != nil {
+	err = s.DB.QueryRowContext(ctx, `SELECT done, lease_ms FROM bot_seen WHERE note_id=?`, noteID).Scan(&done, &leaseMs)
+	if errors.Is(err, sql.ErrNoRows) {
+		return MentionFrozen, nil // no row and none inserted: the flag stopped the insert
+	}
+	if err != nil {
 		return 0, err
 	}
 	if done == 1 {
 		return MentionDone, nil
 	}
-	res, err = s.DB.ExecContext(ctx, `UPDATE bot_seen SET lease_ms=? WHERE note_id=? AND done=0 AND (lease_ms IS NULL OR lease_ms<?)`, now+lease.Milliseconds(), noteID, now)
+	res, err = s.DB.ExecContext(ctx, `UPDATE bot_seen SET lease_ms=? WHERE note_id=? AND done=0 AND (lease_ms IS NULL OR lease_ms<?)`+notFrozen, now+lease.Milliseconds(), noteID, now)
 	if err != nil {
 		return 0, err
 	}
 	if n, _ := res.RowsAffected(); n == 1 {
 		return MentionClaimed, nil
+	}
+	if frozen, err := s.Maintenance(ctx); err != nil {
+		return 0, err
+	} else if frozen {
+		return MentionFrozen, nil
 	}
 	return MentionBusy, nil
 }

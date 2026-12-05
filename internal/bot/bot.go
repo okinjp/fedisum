@@ -53,6 +53,15 @@ type Bot struct {
 	ResultDays int
 
 	selfID string
+	// hook, when set (tests), runs at "claim" (after the freeze check,
+	// before a mention is claimed) and "start" (before a run is created).
+	hook func(point string)
+}
+
+func (b *Bot) at(point string) {
+	if b.hook != nil {
+		b.hook(point)
+	}
 }
 
 // limits is the current run limits (one snapshot per call).
@@ -158,7 +167,11 @@ const mentionLease = 5 * time.Minute
 // given up. Each mention is claimed first (store.ClaimMention), so serve
 // and a cron "work" polling at once never handle one twice. Mentions older
 // than MaxMentionAge (by createdAt) are skipped and logged. While the
-// server is frozen (fedisum freeze) no mention is read or handled.
+// server is frozen (fedisum freeze) no mention is read or handled: the
+// claim itself checks the flag (store.MentionFrozen), and a mention whose
+// run cannot be created because the server froze meanwhile
+// (store.ErrFrozen) is released without a reply. Either way the poll ends
+// without moving the cursor.
 func (b *Bot) Poll(ctx context.Context) (int, error) {
 	if frozen, err := b.Store.Maintenance(ctx); err != nil || frozen {
 		return 0, err // fedisum freeze: mentions wait for the server that takes over
@@ -179,6 +192,7 @@ func (b *Bot) Poll(ctx context.Context) (int, error) {
 		if frozen, err := b.Store.Maintenance(ctx); err != nil || frozen {
 			return handled, err // frozen meanwhile: leave the rest
 		}
+		b.at("claim")
 		st, err := b.Store.ClaimMention(ctx, n.ID, mentionLease)
 		if err != nil {
 			return handled, err
@@ -186,10 +200,20 @@ func (b *Bot) Poll(ctx context.Context) (int, error) {
 		switch st {
 		case store.MentionBusy:
 			return handled, nil // another poller has it; continue from here next time
+		case store.MentionFrozen:
+			return handled, nil // frozen since the check above: the server taking over handles it
 		case store.MentionClaimed:
 			if b.MaxMentionAge > 0 && !n.CreatedAt.IsZero() && b.now().Sub(n.CreatedAt) > b.MaxMentionAge {
 				b.Log.Info("bot: mention too old, ignored", "note", n.ID, "created", n.CreatedAt.UTC().Format(time.RFC3339), "max_age", b.MaxMentionAge.String())
 			} else if err := b.handle(ctx, n); err != nil {
+				if errors.Is(err, store.ErrFrozen) {
+					// frozen before its run was created: nothing was replied;
+					// give it back for the server taking over
+					if rerr := b.Store.ReleaseMention(ctx, n.ID); rerr != nil {
+						return handled, rerr
+					}
+					return handled, nil
+				}
 				if !misskey.IsClientError(err) {
 					if rerr := b.Store.ReleaseMention(ctx, n.ID); rerr != nil {
 						b.Log.Warn("bot: release mention", "note", n.ID, "err", rerr)
@@ -292,6 +316,7 @@ func (b *Bot) handle(ctx context.Context, n misskey.Note) error {
 	// An explicit period in the mention ("3時間") overrides "since the last
 	// summary", as in passive mode. The period ends at the mention's time.
 	d, _ := ParsePeriod(deref(n.Text))
+	b.at("start")
 	run, p, created, err := pipeline.StartActive(ctx, b.Store, acc, b.limits(), trig, d, b.mentionTime(n).UnixMilli())
 	if errors.Is(err, pipeline.ErrLimit) {
 		return b.reply(ctx, trig, pipeline.LimitMessage(err))
@@ -373,6 +398,7 @@ func (b *Bot) startPassive(ctx context.Context, n misskey.Note, home string, tri
 	if lang == "" {
 		lang = "ja"
 	}
+	b.at("start")
 	_, created, err := pipeline.StartPassiveRun(ctx, b.Store, u, lim, trig, now.Add(-d).UnixMilli(), now.UnixMilli(), lang)
 	if errors.Is(err, pipeline.ErrLimit) {
 		return b.reply(ctx, trig, pipeline.LimitMessage(err))

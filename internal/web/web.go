@@ -101,6 +101,10 @@ type Server struct {
 	// SIGHUP); nil = Cfg's values.
 	LimitsFunc func() pipeline.Limits
 	tmpl       *template.Template
+	// tmplFrozen is tmpl with "frozen" true: pages rendered while the
+	// server is frozen disable the buttons that change data.
+	tmplFrozen *template.Template
+	maint      maintCache
 }
 
 func (s *Server) Handler() http.Handler {
@@ -119,8 +123,15 @@ func (s *Server) Handler() http.Handler {
 		// drops comments written in templates, so they come from funcs.
 		"emailoff": func() template.HTML { return "<!--email_off-->" },
 		"emailon":  func() template.HTML { return "<!--/email_off-->" },
+		// linkify: the maintenance message with its http(s) URLs as links
+		"linkify": linkify,
+		// frozen: whether the page is rendered while the server is frozen
+		// (true only in tmplFrozen)
+		"frozen": func() bool { return false },
 	}
 	s.tmpl = template.Must(template.New("").Funcs(funcs).ParseFS(tmplFS, "templates/*.html"))
+	funcs["frozen"] = func() bool { return true }
+	s.tmplFrozen = template.Must(template.New("").Funcs(funcs).ParseFS(tmplFS, "templates/*.html"))
 	if s.NewClient == nil {
 		s.NewClient = misskey.New
 	}
@@ -183,20 +194,27 @@ func secure(h http.Handler, origin string) http.Handler {
 
 // frozen answers requests that would change data with a 503 maintenance
 // page while the server is frozen (fedisum freeze, spec §22.2): every POST
-// except /theme (a cookie only) and the MiAuth callback, which stores the
-// account and a session. Pages can still be read.
+// except /theme (a cookie only) and /logout (deletes this server's login
+// session, which export leaves behind anyway), and the MiAuth callback,
+// which stores the account and a session. Pages can still be read. The
+// flag is read from the database on every such request (no cache).
 func (s *Server) frozen(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		writes := (r.Method != http.MethodGet && r.Method != http.MethodHead && r.URL.Path != "/theme") || r.URL.Path == "/callback"
+		writes := (r.Method != http.MethodGet && r.Method != http.MethodHead && r.URL.Path != "/theme" && r.URL.Path != "/logout") || r.URL.Path == "/callback"
 		if writes {
-			if on, err := s.Store.Maintenance(r.Context()); err == nil && on {
-				w.Header().Set("Retry-After", "600")
-				s.renderStatus(w, r, http.StatusServiceUnavailable, "maintenance.html", nil)
+			if m, err := s.readMaintenance(r.Context()); err == nil && m.On {
+				s.maintenancePage(w, r)
 				return
 			}
 		}
 		h.ServeHTTP(w, r)
 	})
+}
+
+// maintenancePage is the 503 answer to a change while frozen.
+func (s *Server) maintenancePage(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Retry-After", "600")
+	s.renderStatus(w, r, http.StatusServiceUnavailable, "maintenance.html", nil)
 }
 
 func originOf(base string) string {
@@ -541,6 +559,10 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	run, _, _, err := pipeline.StartActive(r.Context(), s.Store, a, lim, nil, d, until)
+	if errors.Is(err, store.ErrFrozen) { // frozen after the middleware's check
+		s.maintenancePage(w, r)
+		return
+	}
 	if errors.Is(err, pipeline.ErrLimit) {
 		http.Error(w, pipeline.LimitMessage(err), http.StatusTooManyRequests)
 		return
@@ -828,15 +850,24 @@ func (s *Server) privateResult(res *pipeline.Result) bool {
 // renderStatus renders a page with the visitor's theme on <html
 // data-theme>. The pages share one head template that takes no data, so the
 // attribute is put in after rendering rather than threaded through every
-// page's view.
+// page's view. While the server is frozen the page comes from tmplFrozen
+// (change buttons disabled) and carries the maintenance banner.
 func (s *Server) renderStatus(w http.ResponseWriter, r *http.Request, status int, name string, data any) {
 	var buf bytes.Buffer
-	if err := s.tmpl.ExecuteTemplate(&buf, name, data); err != nil {
+	m := s.maintenance(r)
+	t := s.tmpl
+	if m.On {
+		t = s.tmplFrozen
+	}
+	if err := t.ExecuteTemplate(&buf, name, data); err != nil {
 		s.Log.Error("template", "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 	page := bytes.Replace(buf.Bytes(), []byte(htmlOpen), []byte(`<html lang="ja" data-theme="`+themeOf(r)+`">`), 1)
+	if m.On {
+		page = s.withBanner(page, m)
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	w.Write(page)

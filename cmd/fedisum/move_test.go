@@ -95,7 +95,7 @@ func TestFreezeCommand(t *testing.T) {
 	if _, err := st.ClaimDueRun(ctx, store.ClaimOptions{Owner: "w", Lease: time.Minute}); err != nil {
 		t.Fatal(err)
 	}
-	if err := freeze(ctx, st, true, 10*time.Millisecond, log); err == nil || !strings.Contains(err.Error(), "1 run steps") {
+	if err := freeze(ctx, st, true, 10*time.Millisecond, nil, log); err == nil || !strings.Contains(err.Error(), "1 run steps") {
 		t.Errorf("busy freeze: %v", err)
 	}
 	if on, _ := st.Maintenance(ctx); !on {
@@ -104,13 +104,38 @@ func TestFreezeCommand(t *testing.T) {
 	if err := st.Release(ctx, "r1", "w"); err != nil {
 		t.Fatal(err)
 	}
-	if err := freeze(ctx, st, true, time.Second, log); err != nil {
+	msg := "21時に再開します https://status.example/"
+	if err := freeze(ctx, st, true, time.Second, &msg, log); err != nil {
 		t.Errorf("idle freeze: %v", err)
 	}
-	if err := freeze(ctx, st, false, 0, log); err != nil {
+	if err := freeze(ctx, st, true, time.Second, nil, log); err != nil { // again without -message: kept
+		t.Fatal(err)
+	}
+	if m, _ := st.MaintenanceInfo(ctx); m.Message != msg {
+		t.Errorf("message %q", m.Message)
+	}
+	long := strings.Repeat("長", store.MaxMaintenanceMessage+1)
+	if err := freeze(ctx, st, true, time.Second, &long, log); err == nil {
+		t.Error("201-character message accepted")
+	}
+	if m, _ := st.MaintenanceInfo(ctx); m.Message != msg {
+		t.Errorf("a refused message changed the stored one: %q", m.Message)
+	}
+	empty := ""
+	if err := freeze(ctx, st, true, time.Second, &empty, log); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := st.MaintenanceInfo(ctx); !m.On || m.Message != "" {
+		t.Errorf("-message \"\" should delete it: %+v", m)
+	}
+	_ = freeze(ctx, st, true, time.Second, &msg, log)
+	if err := freeze(ctx, st, false, 0, nil, log); err != nil {
 		t.Fatal(err)
 	}
 	if on, _ := st.Maintenance(ctx); on {
 		t.Error("still frozen")
+	}
+	if v, _ := st.GetKV(ctx, store.MaintenanceMessageKey); v != "" {
+		t.Error("unfreeze kept the message")
 	}
 }

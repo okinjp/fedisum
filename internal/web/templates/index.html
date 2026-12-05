@@ -7,7 +7,7 @@
 <p>@{{.Account.Username}}@{{.Account.Host}} でログイン中</p>
 {{if .Active}}<p>実行中のまとめがあります。 <a href="/run/{{.Active.ID}}">進行状況を見る</a></p>
 <form method="post" action="/logout"><button>ログアウト</button></form>
-{{else}}<div class="row"><form method="post" action="/run"><button class="pri"{{if .Quota}}{{if not .Quota.Left}} disabled{{end}}{{end}}>前回以降をまとめる</button></form>
+{{else}}<div class="row"><form method="post" action="/run"><button class="pri"{{if frozen}} disabled{{else if .Quota}}{{if not .Quota.Left}} disabled{{end}}{{end}}>前回以降をまとめる</button></form>
 <form method="post" action="/logout" class="end"><button>ログアウト</button></form></div>{{end}}
 {{with .Quota}}<p class="muted">{{if .Left}}直近24時間で {{.Used}}/{{.Limit}}回使いました(あと{{.Left}}回)。{{else}}直近24時間の上限({{.Limit}}回)に達しました。次は {{ms .NextMs}} から使えます。{{end}}失敗した回と毎日のまとめは数えません。</p>{{end}}
 </div>
@@ -16,7 +16,7 @@
 <form method="post" action="/run">
 <div class="row"><label>開始 <input type="datetime-local" name="since" required></label>
 <label>終了 <input type="datetime-local" name="until"></label>
-<button class="pri end"{{if .Quota}}{{if not .Quota.Left}} disabled{{end}}{{end}}>まとめる</button></div>
+<button class="pri end"{{if frozen}} disabled{{else if .Quota}}{{if not .Quota.Left}} disabled{{end}}{{end}}>まとめる</button></div>
 </form>
 <p class="muted">終了を空にすると今までです({{.TZ}}{{if .MaxDays}}、最長{{.MaxDays}}日{{end}})。「前回以降」の起点は動かしませんが、1日の実行回数には数えます。</p>
 </div>{{end}}
@@ -28,7 +28,7 @@
 <option value="off"{{if eq .DailyHour -1}} selected{{end}}>オフ</option>
 {{$cur := .DailyHour}}{{range .Hours}}<option value="{{.}}"{{if eq . $cur}} selected{{end}}>{{.}}時台</option>{{end}}
 </select></label>
-<button>保存</button>
+<button{{if frozen}} disabled{{end}}>保存</button>
 </form>
 <p class="muted">読んだかどうかに関わらず、毎日この時間帯に直近24時間をまとめて{{if .BotDM}}ダイレクト投稿{{else}}通知{{end}}でお送りします({{.TZ}})。混み具合や API の制限で、届くのが時間帯の終わりより遅れることがあります。「前回以降」の起点は動かさず、1日の実行回数にも数えません。</p>
 </div>
@@ -45,7 +45,7 @@
 <p class="muted">まとめ(要約・元ノートの URL・各ノートの先頭数十文字)は {{.ResultDays}}日で削除します。ノートの本文そのものは保存しません。</p>
 <form method="post" action="/unregister">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
-<button class="danger">登録を解除してデータを削除</button>
+<button class="danger"{{if frozen}} disabled{{end}}>登録を解除してデータを削除</button>
 </form>
 <p class="muted">アクセストークン・ミュート設定・まとめ・実行中のまとめをすぐに削除します。bot から届いたダイレクト投稿は Misskey 側に残るので、不要ならご自身で削除してください。トークンはサーバーの「設定 → API」からも取り消せます。</p>
 </div>
@@ -55,7 +55,7 @@
 <form method="post" action="/login">
 <label>Misskey サーバー <input name="host" placeholder="misskey.io" value="{{.Host}}" required autocomplete="off"></label>
 {{if .Next}}<input type="hidden" name="next" value="{{.Next}}">{{end}}
-<button class="pri">ログイン</button>
+<button class="pri"{{if frozen}} disabled{{end}}>ログイン</button>
 </form>
 <p class="muted">{{if .Passive}}求める権限は「アカウントの情報を見る」「ミュートを見る」「ブロックを見る」「チャンネルを見る」だけです(ミュート・ブロック・チャンネルミュートは、簡易モードのまとめの投稿リストに反映するために使います)。{{else}}求める権限は読み取り(「アカウントの情報を見る」)と、bot を使わない構成では「通知を送る」だけです。{{end}}</p>
 </div>

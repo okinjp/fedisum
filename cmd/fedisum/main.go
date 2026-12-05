@@ -32,13 +32,15 @@
 //	                 load an export into an empty database (-replace: wipe
 //	                 it first); all or nothing. -drop-active fails the
 //	                 unfinished runs instead of resuming them here.
-//	fedisum freeze   -config c.json [-wait 20m]
+//	fedisum freeze   -config c.json [-wait 20m] [-message "…"]
 //	                 maintenance before a move: workers take no run, the
-//	                 bot reads no mention, the web refuses changes (503).
-//	                 Waits until the steps in progress end (at most -wait;
-//	                 exit 1 if some are still running).
+//	                 bot reads no mention, the web refuses changes (503)
+//	                 and every page shows a maintenance banner, with the
+//	                 -message (up to 200 characters, http(s) URLs linked)
+//	                 if given. Waits until the steps in progress end (at
+//	                 most -wait; exit 1 if some are still running).
 //	fedisum unfreeze -config c.json
-//	                 end the maintenance.
+//	                 end the maintenance (the message is deleted too).
 package main
 
 import (
@@ -88,6 +90,7 @@ func main() {
 	inPath := fs.String("i", "", "import: input file, - for stdin")
 	replace := fs.Bool("replace", false, "import: delete everything in the database first")
 	wait := fs.Duration("wait", 20*time.Minute, "freeze: how long to wait for steps in progress")
+	message := fs.String("message", "", "freeze: a note from the administrator on every page's maintenance banner (up to 200 characters; \"\" deletes it)")
 	dropActive := fs.Bool("drop-active", false, "import: fail unfinished runs (not counted) instead of resuming them")
 	_ = fs.Parse(os.Args[2:])
 
@@ -141,7 +144,13 @@ func main() {
 		return
 	}
 	if cmd == "freeze" || cmd == "unfreeze" {
-		if err := freeze(ctx, st, cmd == "freeze", *wait, log); err != nil {
+		var msg *string // nil: -message not given, keep the one set before
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "message" {
+				msg = message
+			}
+		})
+		if err := freeze(ctx, st, cmd == "freeze", *wait, msg, log); err != nil {
 			fatal(log, err)
 		}
 		return

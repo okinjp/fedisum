@@ -82,17 +82,52 @@ func (d Dialect) snapshotBegin() []string {
 // unless the driver sets CLIENT_FOUND_ROWS).
 func (d Dialect) Upsert(table string, cols, key []string, set ...string) string {
 	ph := strings.TrimSuffix(strings.Repeat("?,", len(cols)), ",")
-	q := "INSERT INTO " + table + "(" + strings.Join(cols, ",") + ") VALUES(" + ph + ")"
+	return "INSERT INTO " + table + "(" + strings.Join(cols, ",") + ") VALUES(" + ph + ")" + d.onConflict(key, set)
+}
+
+// UpsertWhere is Upsert whose row is inserted only when cond (an SQL
+// condition, e.g. NOT EXISTS (...)) holds, checked in the same statement:
+//
+//	SQLite: INSERT INTO t(cols) SELECT ?,... WHERE cond ON CONFLICT(key) ...
+//	MySQL:  INSERT INTO t(cols) SELECT ?,... FROM DUAL WHERE cond ON DUPLICATE KEY UPDATE ...
+//
+// (SQLite needs the WHERE for an upsert on INSERT ... SELECT anyway: it
+// tells the ON CONFLICT clause from a join's ON.) A row skipped by cond is
+// RowsAffected 0, like a conflict left alone.
+func (d Dialect) UpsertWhere(table string, cols, key []string, cond string, set ...string) string {
+	return d.InsertWhere(table, cols, cond) + d.onConflict(key, set)
+}
+
+// InsertWhere builds "INSERT INTO table(cols) SELECT ?,... WHERE cond"
+// (MySQL: FROM DUAL before WHERE). cols may carry a literal instead of a
+// placeholder as "col=literal" (e.g. "attempts=0").
+func (d Dialect) InsertWhere(table string, cols []string, cond string) string {
+	names := make([]string, len(cols))
+	vals := make([]string, len(cols))
+	for i, c := range cols {
+		names[i], vals[i] = c, "?"
+		if n, v, ok := strings.Cut(c, "="); ok {
+			names[i], vals[i] = n, v
+		}
+	}
+	from := ""
+	if d == MySQL {
+		from = " FROM DUAL"
+	}
+	return "INSERT INTO " + table + "(" + strings.Join(names, ",") + ") SELECT " + strings.Join(vals, ",") + from + " WHERE " + cond
+}
+
+func (d Dialect) onConflict(key, set []string) string {
 	if d == MySQL {
 		if len(set) == 0 {
 			set = []string{key[0] + "=" + key[0]}
 		}
-		return q + " ON DUPLICATE KEY UPDATE " + strings.Join(set, ", ")
+		return " ON DUPLICATE KEY UPDATE " + strings.Join(set, ", ")
 	}
 	if len(set) == 0 {
-		return q + " ON CONFLICT(" + strings.Join(key, ",") + ") DO NOTHING"
+		return " ON CONFLICT(" + strings.Join(key, ",") + ") DO NOTHING"
 	}
-	return q + " ON CONFLICT(" + strings.Join(key, ",") + ") DO UPDATE SET " + strings.Join(set, ", ")
+	return " ON CONFLICT(" + strings.Join(key, ",") + ") DO UPDATE SET " + strings.Join(set, ", ")
 }
 
 // index is a secondary index created by Migrate.

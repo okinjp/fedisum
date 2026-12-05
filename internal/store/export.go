@@ -43,6 +43,26 @@ const (
 // belongs to one server and is never exported.
 const MaintenanceKey = "maintenance"
 
+// MaintenanceMessageKey is the bot_state key of the administrator's message
+// shown while frozen (fedisum freeze -message). Like the flag it belongs
+// to one server and is never exported.
+const MaintenanceMessageKey = "maintenance_message"
+
+// notExportedKeys lists the bot_state keys that belong to one server, with
+// the reason: export leaves them out, and import neither counts them (an
+// empty database may be frozen) nor deletes them with -replace.
+var notExportedKeys = map[string]string{
+	MaintenanceKey:        "the freeze flag of the old server",
+	MaintenanceMessageKey: "the old server's maintenance message",
+}
+
+// localKeysCond is the WHERE that skips notExportedKeys; localKeys are its
+// arguments (in a fixed order).
+var (
+	localKeys     = []any{MaintenanceKey, MaintenanceMessageKey}
+	localKeysCond = ` WHERE k NOT IN (` + strings.TrimSuffix(strings.Repeat("?,", len(localKeys)), ",") + `)`
+)
+
 // ErrMoved is runs.error of an unfinished run dropped by import --drop-active.
 const ErrMoved = "moved: dropped while moving servers"
 
@@ -173,7 +193,7 @@ func exportFilter(table string, now int64, keep Retention) (string, []any) {
 	case "author_cache":
 		return ` WHERE fetched_ms >= ?`, []any{now - AuthorCacheKeep.Milliseconds()}
 	case "bot_state":
-		return ` WHERE k <> ?`, []any{MaintenanceKey}
+		return localKeysCond, append([]any(nil), localKeys...)
 	}
 	return "", nil
 }
@@ -426,8 +446,8 @@ func (s *Store) Import(ctx context.Context, r io.Reader, opt ImportOptions) (Imp
 			qq := `DELETE FROM ` + t
 			var args []any
 			if t == "bot_state" {
-				qq += ` WHERE k <> ?`
-				args = append(args, MaintenanceKey)
+				qq += localKeysCond
+				args = append(args, localKeys...)
 			}
 			if _, err := tx.ExecContext(ctx, qq, args...); err != nil {
 				return st, err
@@ -438,8 +458,8 @@ func (s *Store) Import(ctx context.Context, r io.Reader, opt ImportOptions) (Imp
 			qq := `SELECT COUNT(*) FROM ` + t
 			var args []any
 			if t == "bot_state" {
-				qq += ` WHERE k <> ?`
-				args = append(args, MaintenanceKey)
+				qq += localKeysCond
+				args = append(args, localKeys...)
 			}
 			var n int
 			if err := tx.QueryRowContext(ctx, qq, args...).Scan(&n); err != nil {

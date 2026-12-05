@@ -166,7 +166,7 @@ ssh old 'cd fedisum && docker compose exec -T fedisum /usr/local/bin/fedisum exp
 ```
 
 - **export のファイルには利用者のハンドル・まとめ・ノートの URL と抜粋・暗号化したトークンが入る。** `-o FILE` は 0600 で作る。運び終えたら消す
-- 運ばないもの: ログインセッション(移行先でログインし直し)、MiAuth の途中、保持期限を過ぎた行、freeze の印。実行中の run は中間データごと運んで移行先で続きから(`import -drop-active` なら失敗扱い・回数外。配信待ちの run は除く)。bot のメンション位置・処理済みメンション・DM の送信状態も運ぶので、二重返信・二重 DM はしない
+- 運ばないもの: ログインセッション(移行先でログインし直し)、MiAuth の途中、保持期限を過ぎた行、freeze の印とメッセージ。実行中の run は中間データごと運んで移行先で続きから(`import -drop-active` なら失敗扱い・回数外。配信待ちの run は除く)。bot のメンション位置・処理済みメンション・DM の送信状態も運ぶので、二重返信・二重 DM はしない
 - import は既定で空の DB だけ(`-replace` で全部消してから)。ファイルが途中で切れていたり壊れていたりしたら何も書かない。新しい版の export(知らない列・表)は拒否
 - 移行先の `FEDISUM_SECRET` / `FEDISUM_SECRET_PREVIOUS` に、ファイルの暗号の鍵がすべて無ければ拒否。鍵も変えるなら、旧い鍵を `FEDISUM_SECRET_PREVIOUS` に入れて import → `fedisum rekey`
 - `base_url` が旧サーバーと違うと警告(送信済み DM のまとめ URL が切れる)。同じドメインのまま移す前提
@@ -175,12 +175,13 @@ ssh old 'cd fedisum && docker compose exec -T fedisum /usr/local/bin/fedisum exp
 ### 切り替え手順(freeze)
 
 1. 移行先を用意する(同じ `base_url` のドメインで。`serve` はまだ起動しない)
-2. 旧で `fedisum freeze`: ワーカーは run を取らず、bot はメンションを読まず、Web は閲覧だけ(POST とログインは 503 のメンテナンス画面)。実行中のステップが終わるまで最大 `-wait`(既定 20分)待ち、終わらなければ終了コード 1(凍結は続く)
+2. 旧で `fedisum freeze`: ワーカーは run を取らず、bot はメンションを読まず、Web は閲覧だけ(POST とログインは 503 のメンテナンス画面。テーマ切替とログアウトは可)。全ページのロゴの下に「メンテナンス中」の帯が出て、変更系のボタンは押せなくなる。実行中のステップが終わるまで最大 `-wait`(既定 20分)待ち、終わらなければ終了コード 1(凍結は続く)
+   - `-message "21時ごろ再開予定です。経過は https://… で"` で帯に管理者からのメッセージを出せる(200字まで。http/https の URL はリンクになる)。`-message` なしで freeze をやり直すとメッセージは残り、`-message ""` で消える。unfreeze で消える。export には入らない
 3. export | import(上の例)
 4. DNS / リバースプロキシを移行先に切り替え、移行先で `serve` を起動
 5. 旧を停止。中止するときは旧で `fedisum unfreeze`
 
-Docker: `docker compose exec fedisum /usr/local/bin/fedisum freeze -config /etc/fedisum/fedisum.json`
+Docker: `docker compose exec fedisum /usr/local/bin/fedisum freeze -config /etc/fedisum/fedisum.json -message "21時ごろ再開予定です"`
 
 ## 鍵のローテーション(spec/v1.md §22.3)
 

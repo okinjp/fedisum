@@ -121,8 +121,20 @@ func checkImportHeader(h store.Header, box *secret.Box, baseURL string, log *slo
 }
 
 // freeze sets (or clears) the maintenance flag, spec §22.2, and waits up to
-// wait for the run steps and mentions in progress to end.
-func freeze(ctx context.Context, st *store.Store, on bool, wait time.Duration, log *slog.Logger) error {
+// wait for the run steps and mentions in progress to end. message, when not
+// nil (-message given), replaces the administrator's message shown on every
+// page ("" deletes it); without it a message set earlier stays. unfreeze
+// deletes the flag and the message.
+func freeze(ctx context.Context, st *store.Store, on bool, wait time.Duration, message *string, log *slog.Logger) error {
+	if on && message != nil {
+		// checked before the flag is set, so a bad message changes nothing
+		if err := store.CheckMaintenanceMessage(*message); err != nil {
+			return err
+		}
+		if err := st.SetMaintenanceMessage(ctx, *message); err != nil {
+			return err
+		}
+	}
 	if err := st.SetMaintenance(ctx, on); err != nil {
 		return err
 	}
