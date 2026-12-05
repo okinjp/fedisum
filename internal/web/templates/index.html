@@ -1,13 +1,24 @@
 {{template "head"}}<title>{{.AppName}}</title></head><body>
 <h1>{{.AppName}} — 不在中のタイムラインまとめ</h1>
 {{if .Account}}
+{{if .Deleted}}<div class="card"><p>まとめを削除しました。</p></div>{{end}}
 <div class="card">
 <p>@{{.Account.Username}}@{{.Account.Host}} でログイン中</p>
 {{if .Active}}<p>実行中のまとめがあります。 <a href="/run/{{.Active.ID}}">進行状況を見る</a></p>
 <form method="post" action="/logout"><button>ログアウト</button></form>
-{{else}}<div class="row"><form method="post" action="/run"><button>前回以降をまとめる</button></form>
+{{else}}<div class="row"><form method="post" action="/run"><button{{if .Quota}}{{if not .Quota.Left}} disabled{{end}}{{end}}>前回以降をまとめる</button></form>
 <form method="post" action="/logout"><button>ログアウト</button></form></div>{{end}}
+{{with .Quota}}<p class="muted">{{if .Left}}直近24時間で {{.Used}}/{{.Limit}}回使いました(あと{{.Left}}回)。{{else}}直近24時間の上限({{.Limit}}回)に達しました。次は {{ms .NextMs}} から使えます。{{end}}失敗した回と毎日のまとめは数えません。</p>{{end}}
 </div>
+{{if not .Active}}<div class="card">
+<h2>期間を指定してまとめる</h2>
+<form method="post" action="/run">
+<div class="row"><label>開始 <input type="datetime-local" name="since" required></label>
+<label>終了 <input type="datetime-local" name="until"></label>
+<button{{if .Quota}}{{if not .Quota.Left}} disabled{{end}}{{end}}>まとめる</button></div>
+</form>
+<p class="muted">終了を空にすると今までです({{.TZ}}{{if .MaxDays}}、最長{{.MaxDays}}日{{end}})。「前回以降」の起点は動かしませんが、1日の実行回数には数えます。</p>
+</div>{{end}}
 <div class="card">
 <h2>毎日のまとめ</h2>
 <form method="post" action="/daily">
@@ -25,7 +36,7 @@
 <ul class="recent">{{range .Recent}}
 <li><a href="{{.URL}}">{{ms .SinceMs}} 〜 {{ms .UntilMs}}</a>{{if .Passive}} <span class="muted">(簡易)</span>{{end}}<br><span class="muted">{{.Headline}}</span></li>{{end}}
 </ul>
-<p class="muted">{{.ResultDays}}日より前のまとめは削除済みです。</p>
+<p class="muted">まとめは{{.ResultDays}}日保存されます。</p>
 </div>{{end}}
 <div class="card">
 <p class="muted">まとめ(要約・元ノートの URL・各ノートの先頭数十文字)は {{.ResultDays}}日で削除します。ノートの本文そのものは保存しません。</p>

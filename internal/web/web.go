@@ -142,6 +142,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /daily", s.setDaily)
 	mux.HandleFunc("GET /run/{id}", s.runStatus)
 	mux.HandleFunc("GET /s/{pid}", s.summary)
+	mux.HandleFunc("POST /s/{pid}/delete", s.deleteSummary)
 	for path := range staticFiles {
 		mux.HandleFunc("GET "+path, serveStatic)
 	}
@@ -237,7 +238,7 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 	if !validNext(next) {
 		next = ""
 	}
-	data := map[string]any{"Account": nil, "AppName": s.Cfg.AppName, "Host": r.URL.Query().Get("host"), "Next": next, "Passive": s.passive(),
+	data := map[string]any{"Deleted": r.URL.Query().Get("deleted") == "1", "Account": nil, "AppName": s.Cfg.AppName, "Host": r.URL.Query().Get("host"), "Next": next, "Passive": s.passive(),
 		"ResultDays": s.resultDays()}
 	if a := s.account(r); a != nil {
 		if next != "" {
@@ -257,6 +258,17 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 		}
 		data["TZ"] = time.Now().Format("MST")
 		data["BotDM"] = s.Cfg.Bot != nil
+		lim := s.Limits()
+		data["MaxDays"] = lim.MaxPeriodDays
+		data["Now"] = time.Now().Format("2006-01-02T15:04")
+		if lim.RunsPerDay > 0 {
+			used, next, err := s.Store.QuotaUsage(r.Context(), store.OwnerKey(a.Host, a.RemoteUserID), lim.RunsPerDay)
+			if err == nil {
+				q := quotaView{Limit: lim.RunsPerDay, Used: min(used, lim.RunsPerDay), NextMs: next}
+				q.Left = q.Limit - q.Used
+				data["Quota"] = q
+			}
+		}
 	}
 	s.render(w, "index.html", data)
 }
@@ -503,7 +515,13 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "このインスタンスでは、あなたのサーバーは許可されていません", http.StatusForbidden)
 		return
 	}
-	run, err := pipeline.StartRun(r.Context(), s.Store, a, s.Limits(), nil)
+	lim := s.Limits()
+	d, until, msg := parsePeriodForm(r.FormValue("since"), r.FormValue("until"), lim.MaxPeriodDays, time.Now())
+	if msg != "" {
+		http.Error(w, msg, http.StatusBadRequest)
+		return
+	}
+	run, _, _, err := pipeline.StartActive(r.Context(), s.Store, a, lim, nil, d, until)
 	if errors.Is(err, pipeline.ErrLimit) {
 		http.Error(w, pipeline.LimitMessage(err), http.StatusTooManyRequests)
 		return
@@ -513,6 +531,90 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/run/"+run.ID, http.StatusSeeOther)
+}
+
+// quotaView is the top page's line on the daily run cap.
+type quotaView struct {
+	Limit, Used, Left int
+	NextMs            int64 // when a run is accepted again, at the cap
+}
+
+// periodLayout is the value format of <input type="datetime-local">.
+const periodLayout = "2006-01-02T15:04"
+
+// parsePeriodForm reads the top page's "summarize a period" form: since and
+// until in the server's time zone, until empty meaning now. Both empty is
+// the plain "since the last summary" button (d = 0, until = 0). It returns
+// the period length and end (Unix ms), or a message for the user.
+func parsePeriodForm(sinceS, untilS string, maxDays int, now time.Time) (time.Duration, int64, string) {
+	if sinceS == "" && untilS == "" {
+		return 0, 0, ""
+	}
+	if sinceS == "" {
+		return 0, 0, "開始日時を入れてください"
+	}
+	since, err := time.ParseInLocation(periodLayout, sinceS, time.Local)
+	if err != nil {
+		return 0, 0, "開始日時の形式が不正です"
+	}
+	until := now
+	if untilS != "" {
+		if until, err = time.ParseInLocation(periodLayout, untilS, time.Local); err != nil {
+			return 0, 0, "終了日時の形式が不正です"
+		}
+		if until.After(now) {
+			until = now
+		}
+	}
+	if !since.Before(until) {
+		return 0, 0, "開始日時は終了日時より前にしてください"
+	}
+	d := until.Sub(since)
+	if maxDays > 0 && d > time.Duration(maxDays)*24*time.Hour {
+		return 0, 0, fmt.Sprintf("期間は最長%d日です", maxDays)
+	}
+	return d, until.UnixMilli(), ""
+}
+
+// deleteSummary deletes one finished summary of the logged-in user at once
+// (the run with its result). The bot's DM stays on the Misskey server, and
+// the run still counts toward the daily cap.
+func (s *Server) deleteSummary(w http.ResponseWriter, r *http.Request) {
+	a := s.account(r)
+	if a == nil {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	v, ok := s.Box.Verify(r.FormValue("csrf"))
+	if !ok || v != "unregister:"+s.sessionID(r) {
+		http.Error(w, "フォームが古いか不正です。トップページから操作し直してください", http.StatusForbidden)
+		return
+	}
+	run, err := s.Store.GetRunByPublicID(r.Context(), r.PathValue("pid"))
+	if err != nil || !s.owns(r.Context(), a, run) {
+		http.NotFound(w, r)
+		return
+	}
+	if run.State != store.StateDone && run.State != store.StateFailed {
+		http.Error(w, "送信中のまとめは削除できません。少し待ってからやり直してください", http.StatusConflict)
+		return
+	}
+	if err := s.Store.DeleteRun(r.Context(), run.ID); err != nil {
+		s.Log.Error("delete summary", "run", run.ID, "err", err)
+		http.Error(w, "internal error", 500)
+		return
+	}
+	http.Redirect(w, r, "/?deleted=1", http.StatusSeeOther)
+}
+
+// owns reports whether a is the user a run's summary belongs to: the
+// account itself for an active run, the same @user@host for a passive one.
+func (s *Server) owns(ctx context.Context, a *store.Account, run *store.Run) bool {
+	if run.Mode == store.ModePassive {
+		u, err := s.Store.GetPassiveUser(ctx, run.AccountID)
+		return err == nil && strings.EqualFold(a.Host, u.Host) && strings.EqualFold(a.Username, u.Username)
+	}
+	return run.AccountID == a.ID
 }
 
 func (s *Server) runStatus(w http.ResponseWriter, r *http.Request) {
@@ -565,7 +667,9 @@ type summaryView struct {
 	CoverageLine string
 	HiddenNotes  int
 	HiddenTopics int
-	ExpiresMs    int64 // when retention deletes this result
+	ExpiresMs    int64  // when retention deletes this result
+	DeleteURL    string // set when the viewer owns it and may delete it
+	CSRF         string
 }
 
 type gateView struct {
@@ -671,6 +775,10 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 		view.HiddenNotes, view.HiddenTopics = view.Result.FilterNotes(func(n pipeline.NoteRef) bool {
 			return f.HidesNote(n.MuteNote())
 		})
+	}
+	if a := s.account(r); a != nil && (run.State == store.StateDone || run.State == store.StateFailed) && s.owns(r.Context(), a, run) {
+		view.DeleteURL = "/s/" + pid + "/delete"
+		view.CSRF = s.csrfToken(r)
 	}
 	s.render(w, "summary.html", view)
 }
