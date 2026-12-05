@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"gitlab.com/okin-jp-group/fedisum/internal/fedi"
 	"gitlab.com/okin-jp-group/fedisum/internal/llm"
 	"gitlab.com/okin-jp-group/fedisum/internal/mfm"
 	"gitlab.com/okin-jp-group/fedisum/internal/misskey"
@@ -230,12 +231,12 @@ func (e *BotError) Error() string { return "bot: " + e.Err.Error() }
 func (e *BotError) Unwrap() error { return e.Err }
 
 func (e *Engine) handleErr(ctx context.Context, r *store.Run, src Source, err error) error {
-	var rl *misskey.RateLimitError
 	var bud *llm.ErrBudget
 	var be *BotError
+	wait, limited := fedi.RetryAfter(err)
 	switch {
-	case errors.As(err, &rl):
-		return e.Store.Defer(ctx, r.ID, time.Now().Add(rl.RetryAfter).UnixMilli(), "misskey rate limited")
+	case limited:
+		return e.Store.Defer(ctx, r.ID, time.Now().Add(wait).UnixMilli(), "server rate limited")
 	case errors.As(err, &bud):
 		if derr := e.Store.Defer(ctx, r.ID, bud.RetryAt.UnixMilli(), errLLMBudget); derr != nil {
 			return derr
@@ -244,12 +245,12 @@ func (e *Engine) handleErr(ctx context.Context, r *store.Run, src Source, err er
 			e.noticeDelayed(ctx, r, src)
 		}
 		return nil
-	case misskey.IsAuthError(err) && (errors.As(err, &be) || src.Mode() == store.ModePassive):
+	case fedi.IsAuthError(err) && (errors.As(err, &be) || src.Mode() == store.ModePassive):
 		// the bot account's token was refused: nobody can be told by DM
 		e.Log.Error("bot token rejected by its server (revoked?); run failed", "run", r.ID)
 		_, ferr := e.Store.Fail(ctx, r.ID, "bot token rejected by server", store.Now(), 1)
 		return ferr
-	case misskey.IsAuthError(err):
+	case fedi.IsAuthError(err):
 		failed, ferr := e.Store.Fail(ctx, r.ID, "user token rejected by server (revoked?)", store.Now(), 1)
 		if ferr != nil {
 			return ferr
@@ -262,7 +263,7 @@ func (e *Engine) handleErr(ctx context.Context, r *store.Run, src Source, err er
 		if failed {
 			e.notifyFailed(ctx, r.ID, msgReauth+RegisterURL(e.Opt.BaseURL, host, ""))
 		}
-		if misskey.IsTokenRevoked(err) && hs != nil {
+		if fedi.IsTokenRevoked(err) && hs != nil {
 			// a revoked token (401) ends the registration: the account, its
 			// results, intermediate data and login sessions go now (after
 			// the notice, which needs the account to find the recipient)
@@ -302,13 +303,10 @@ func (e *Engine) noticeDelayed(ctx context.Context, r *store.Run, src Source) {
 	if err != nil || !ok {
 		return
 	}
-	switch {
-	case e.Bot != nil:
-		err = e.botDM(ctx, r, msgDelayed)
-	case src.Mode() == store.ModeActive:
-		err = src.Reader().NotificationsCreate(ctx, e.Opt.NotifyHeader, msgDelayed, "")
+	if e.Bot == nil {
+		return // without a bot account nobody is notified
 	}
-	if err != nil {
+	if err := e.botDM(ctx, r, msgDelayed); err != nil {
 		e.Log.Warn("delay notice", "run", r.ID, "err", err)
 	}
 }
@@ -337,12 +335,12 @@ func (e *Engine) dmOnce(ctx context.Context, r *store.Run, text string) error {
 
 // ---- fetching ----
 
-func (e *Engine) stepFetch(ctx context.Context, c *misskey.Client, r *store.Run) error {
+func (e *Engine) stepFetch(ctx context.Context, c fedi.Reader, r *store.Run) error {
 	cursor := ""
 	if r.Cursor.Valid {
 		cursor = r.Cursor.String
 	}
-	notes, err := c.Timeline(ctx, cursor, 100)
+	page, err := c.Home(ctx, cursor)
 	if err != nil {
 		return err
 	}
@@ -351,9 +349,9 @@ func (e *Engine) stepFetch(ctx context.Context, c *misskey.Client, r *store.Run)
 		return err
 	}
 	var batch []tlNote
-	reachedSince := lastPage(notes, cursor)
-	for _, n := range notes { // the period is [since, until)
-		ms := n.CreatedAt.UnixMilli()
+	reachedSince := page.Last
+	for _, it := range page.Items { // the period is [since, until)
+		ms := it.CreatedMs
 		if ms < r.SinceMs {
 			reachedSince = true
 			break
@@ -365,11 +363,10 @@ func (e *Engine) stepFetch(ctx context.Context, c *misskey.Client, r *store.Run)
 			reachedSince = true
 			break
 		}
-		nn, ok := norm.FromNote(c, n)
-		if !ok {
+		if it.Note == nil {
 			continue
 		}
-		batch = append(batch, tlNote{nn, ms})
+		batch = append(batch, tlNote{*it.Note, ms})
 	}
 	if err := e.putTL(ctx, r.ID, batch); err != nil {
 		return err
@@ -377,16 +374,16 @@ func (e *Engine) stepFetch(ctx context.Context, c *misskey.Client, r *store.Run)
 	if reachedSince {
 		return e.Store.Advance(ctx, r.ID, store.StateMentions, nil, time.Now().Add(e.Opt.PageDelay).UnixMilli())
 	}
-	last := notes[len(notes)-1].ID
+	last := page.Next
 	return e.Store.Advance(ctx, r.ID, store.StateFetching, &last, time.Now().Add(e.Opt.PageDelay).UnixMilli())
 }
 
-func (e *Engine) stepMentions(ctx context.Context, c *misskey.Client, r *store.Run) error {
+func (e *Engine) stepMentions(ctx context.Context, c fedi.Reader, r *store.Run) error {
 	cursor := ""
 	if r.Cursor.Valid {
 		cursor = r.Cursor.String
 	}
-	notes, err := c.Mentions(ctx, cursor, 100)
+	page, err := c.Mentions(ctx, cursor)
 	if err != nil {
 		return err
 	}
@@ -395,20 +392,17 @@ func (e *Engine) stepMentions(ctx context.Context, c *misskey.Client, r *store.R
 		return err
 	}
 	var batch []store.RunNote
-	done := lastPage(notes, cursor)
-	for _, n := range notes {
-		ms := n.CreatedAt.UnixMilli()
+	done := page.Last
+	for _, it := range page.Items {
+		ms := it.CreatedMs
 		if ms < r.SinceMs || have+len(batch) >= e.Opt.MaxMentions {
 			done = true
 			break
 		}
-		if ms >= r.UntilMs {
+		if ms >= r.UntilMs || it.Note == nil {
 			continue
 		}
-		nn, ok := norm.FromNote(c, n)
-		if !ok {
-			continue
-		}
+		nn := *it.Note
 		j, _ := json.Marshal(nn)
 		batch = append(batch, store.RunNote{NoteID: nn.ID, Kind: "mention", CreatedMs: nn.CreatedMs, AuthorID: nn.AuthorID, NormJSON: string(j)})
 	}
@@ -418,25 +412,8 @@ func (e *Engine) stepMentions(ctx context.Context, c *misskey.Client, r *store.R
 	if done {
 		return e.Store.Advance(ctx, r.ID, store.StateScreening, nil, 0)
 	}
-	last := notes[len(notes)-1].ID
+	last := page.Next
 	return e.Store.Advance(ctx, r.ID, store.StateMentions, &last, time.Now().Add(e.Opt.PageDelay).UnixMilli())
-}
-
-// lastPage reports whether a page (requested with limit 100, older than
-// cursor) is the last one: it is short, or it did not move past the cursor
-// (defensive: a server that ignores untilId would otherwise loop).
-//
-// "Short means last" holds only with allowPartial:false. Misskey 2026.10.1
-// fills a page up to limit whenever more notes match in notes/mentions (no
-// allowPartial) and in notes/timeline / users/notes when allowPartial is
-// false; with allowPartial:true FanoutTimelineEndpointService may return a
-// partial page from Redis. The misskey client sends allowPartial:false
-// explicitly on those endpoints (tested in misskey.TestPageRequestsAllowPartialFalse).
-func lastPage(notes []misskey.Note, cursor string) bool {
-	if len(notes) < 100 {
-		return true
-	}
-	return cursor != "" && notes[len(notes)-1].ID >= cursor
 }
 
 // tlNote is a normalized note with the time it entered the timeline (the
@@ -536,14 +513,14 @@ func (e *Engine) stepScreen(ctx context.Context, src Source, r *store.Run) error
 		if len(missing) > 100 {
 			missing = missing[:100]
 		}
-		users, err := c.UsersShow(ctx, missing)
+		users, err := c.Authors(ctx, missing)
 		if err != nil {
 			return err
 		}
 		seen := map[string]bool{}
 		for _, u := range users {
 			seen[u.ID] = true
-			if err := e.Store.PutAuthor(ctx, src.CacheHost(), u.ID, norm.HasNoBot(u.Description)); err != nil {
+			if err := e.Store.PutAuthor(ctx, src.CacheHost(), u.ID, u.NoBot); err != nil {
 				return err
 			}
 		}

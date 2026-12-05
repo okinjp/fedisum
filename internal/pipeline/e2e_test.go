@@ -264,8 +264,9 @@ func TestEndToEnd(t *testing.T) {
 	if s.Mentions != 2 || s.MentionsHidden != 1 || len(res.Mentions) != 1 {
 		t.Errorf("mentions: %+v %+v", s, res.Mentions)
 	}
-	if len(mk.notified) != 1 || !strings.Contains(mk.notified[0], "https://sum.example/s/") {
-		t.Errorf("notification: %v", mk.notified)
+	// without a bot nobody is notified (no app notification any more)
+	if len(mk.notified) != 0 {
+		t.Errorf("must not send app notifications: %v", mk.notified)
 	}
 	acc, _ := st.GetAccount(ctx, accID)
 	if !acc.LastUntilMs.Valid || acc.LastUntilMs.Int64 != r.UntilMs {

@@ -70,16 +70,14 @@ const (
 // reads them again with the user's token.
 const filterTTL = 10 * time.Minute
 
-// Permissions asked through MiAuth. With a bot account the summary arrives as
-// a direct note from the bot, so the user's token only needs to read. With
+// Permissions asked through MiAuth. The user's token only reads: the summary
+// arrives as a direct note from the bot (without a bot nobody is notified,
+// and the summary is on the web page). With
 // passive mode, the summary pages of passive runs are filtered by the user's
 // own mutes and blocks, which need read:mutes (mutes and renote mutes),
 // read:blocks and read:channels (channel mutes).
 func Permissions(withBot, passive bool) []string {
-	if !withBot {
-		return []string{"read:account", "write:notifications"}
-	}
-	if passive {
+	if withBot && passive {
 		return []string{"read:account", "read:mutes", "read:blocks", "read:channels"}
 	}
 	return []string{"read:account"}

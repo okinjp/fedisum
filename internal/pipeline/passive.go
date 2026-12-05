@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"gitlab.com/okin-jp-group/fedisum/internal/fedi"
+	"gitlab.com/okin-jp-group/fedisum/internal/fedi/mkreader"
 	"gitlab.com/okin-jp-group/fedisum/internal/misskey"
 	"gitlab.com/okin-jp-group/fedisum/internal/norm"
 	"gitlab.com/okin-jp-group/fedisum/internal/store"
@@ -24,11 +26,11 @@ type followSource struct {
 	c *misskey.Client // the bot account
 }
 
-func (s *followSource) Mode() string            { return store.ModePassive }
-func (s *followSource) Reader() *misskey.Client { return s.c }
-func (s *followSource) CacheHost() string       { return s.c.Host }
-func (s *followSource) Owner() string           { return "@" + s.u.Username + "@" + s.u.Host }
-func (s *followSource) FirstState() string      { return store.StateFollowing }
+func (s *followSource) Mode() string        { return store.ModePassive }
+func (s *followSource) Reader() fedi.Reader { return mkreader.New(s.c) }
+func (s *followSource) CacheHost() string   { return s.c.Host }
+func (s *followSource) Owner() string       { return "@" + s.u.Username + "@" + s.u.Host }
+func (s *followSource) FirstState() string  { return store.StateFollowing }
 
 // Lang: passive runs have no user token to read i.lang; the operator's
 // passive language is used.
@@ -162,7 +164,7 @@ func (s *followSource) stepFolloweeNotes(ctx context.Context, r *store.Run) erro
 		return err
 	}
 	var batch []tlNote
-	done := lastPage(notes, f.Cursor.String)
+	done := mkreader.LastPage(notes, f.Cursor.String)
 	for _, n := range notes { // newest first; the period is [since, until)
 		ms := n.CreatedAt.UnixMilli()
 		if ms < r.SinceMs {

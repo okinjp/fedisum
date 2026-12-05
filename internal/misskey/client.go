@@ -56,12 +56,18 @@ type RateLimitError struct{ RetryAfter time.Duration }
 
 func (e *RateLimitError) Error() string { return "rate limited, retry after " + e.RetryAfter.String() }
 
+// RetryAfterDuration implements fedi's rate-limit classification.
+func (e *RateLimitError) RetryAfterDuration() time.Duration { return e.RetryAfter }
+
 // APIError is a non-2xx response other than 429.
 type APIError struct {
 	Status int
 	Code   string
 	Msg    string
 }
+
+// HTTPStatus implements fedi's error classification.
+func (e *APIError) HTTPStatus() int { return e.Status }
 
 func (e *APIError) Error() string {
 	return fmt.Sprintf("misskey api %d %s: %s", e.Status, e.Code, e.Msg)
@@ -96,11 +102,10 @@ func IsReplyTargetGone(err error) bool {
 	return errors.As(err, &ae) && (ae.Code == "NO_SUCH_REPLY_TARGET" || ae.Code == "CANNOT_REPLY_TO_AN_INVISIBLE_NOTE")
 }
 
-// SendUnknown reports whether a failed write (notes/create,
-// notifications/create) may still have taken effect, so it must not be
-// sent again: a gateway error (502/503/504, the server may have done the
-// work behind the proxy) or a transport error after the connection was made
-// (timeout, reset). A refusal with a reply (4xx, 429, 500) or a failure to
+// SendUnknown reports whether a failed write (notes/create) may still have
+// taken effect, so it must not be sent again: a gateway error (502/503/504,
+// the server may have done the work behind the proxy) or a transport error
+// after the connection was made (timeout, reset). A refusal with a reply (4xx, 429, 500) or a failure to
 // connect at all (dial error) means it was not done.
 func SendUnknown(err error) bool {
 	if err == nil {
@@ -332,18 +337,6 @@ func (c *Client) UserByName(ctx context.Context, username, host string) (*User, 
 		return nil, err
 	}
 	return &u, nil
-}
-
-// NotificationsCreate sends an app notification to the token owner.
-func (c *Client) NotificationsCreate(ctx context.Context, header, body, icon string) error {
-	b := map[string]any{"body": body}
-	if header != "" {
-		b["header"] = header
-	}
-	if icon != "" {
-		b["icon"] = icon
-	}
-	return c.post(ctx, "/api/notifications/create", b, nil)
 }
 
 // NoteURL returns a browsable URL for a note.

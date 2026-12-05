@@ -8,7 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/misskey"
+	"gitlab.com/okin-jp-group/fedisum/internal/fedi"
+	"gitlab.com/okin-jp-group/fedisum/internal/fedi/mkreader"
 	"gitlab.com/okin-jp-group/fedisum/internal/mute"
 	"gitlab.com/okin-jp-group/fedisum/internal/norm"
 	"gitlab.com/okin-jp-group/fedisum/internal/store"
@@ -22,9 +23,9 @@ import (
 //	passive (followSource): queued → following → followee_notes → screening → …
 type Source interface {
 	Mode() string
-	// Reader is the API client the notes were read with; screening looks
-	// authors up through it and note URLs are relative to its server.
-	Reader() *misskey.Client
+	// Reader is what the notes were read with; screening looks authors up
+	// through it.
+	Reader() fedi.Reader
 	// CacheHost is the server user ids belong to (author_cache namespace).
 	CacheHost() string
 	// Owner labels the result: "@user@host".
@@ -93,7 +94,7 @@ func (e *Engine) source(ctx context.Context, r *store.Run) (Source, error) {
 	if err != nil {
 		return nil, setupErr("token decrypt failed")
 	}
-	return &htlSource{e: e, acc: acc, c: e.NewClient(acc.Host, tok)}, nil
+	return &htlSource{e: e, acc: acc, c: mkreader.New(e.NewClient(acc.Host, tok))}, nil
 }
 
 // ---- active: the user's own home timeline ----
@@ -101,11 +102,11 @@ func (e *Engine) source(ctx context.Context, r *store.Run) (Source, error) {
 type htlSource struct {
 	e   *Engine
 	acc *store.Account
-	c   *misskey.Client
+	c   fedi.Reader
 }
 
 func (s *htlSource) Mode() string                        { return store.ModeActive }
-func (s *htlSource) Reader() *misskey.Client             { return s.c }
+func (s *htlSource) Reader() fedi.Reader                 { return s.c }
 func (s *htlSource) CacheHost() string                   { return s.acc.Host }
 func (s *htlSource) Owner() string                       { return "@" + s.acc.Username + "@" + s.acc.Host }
 func (s *htlSource) FirstState() string                  { return store.StateFetching }
@@ -117,7 +118,7 @@ func (s *htlSource) Lang(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return LangOf(me.Lang), nil
+	return LangOf(&me.Lang), nil
 }
 
 func (s *htlSource) Fetch(ctx context.Context, r *store.Run) (bool, error) {
@@ -138,17 +139,14 @@ func (s *htlSource) Deliver(ctx context.Context, r *store.Run, res *Result, link
 	if r.PeriodKind == store.PeriodDaily {
 		header = DailyHeader
 	}
-	if e.Bot != nil {
-		// Delivery is a direct (specified) note from the bot: only the
-		// requester can see it. The user's own token is used for reading only.
-		return e.botDM(ctx, r, header+": "+body)
+	if e.Bot == nil {
+		// Without a bot account nobody is notified: the summary is on the
+		// web page and in the history.
+		return nil
 	}
-	if err := s.c.NotificationsCreate(ctx, header, body, ""); err != nil && !misskey.IsAuthError(err) {
-		// Without a bot account, fall back to an app notification
-		// (needs write:notifications on the user's token).
-		return err
-	}
-	return nil
+	// Delivery is a direct (specified) note from the bot: only the requester
+	// can see it. The user's own token is used for reading only.
+	return e.botDM(ctx, r, header+": "+body)
 }
 
 // ---- helpers shared with web and bot ----

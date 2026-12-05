@@ -69,7 +69,7 @@ passive は期間内の全フォロー先を通して新しい順に最大 `max_
 
 ## 処理の流れ
 
-- active: `queued → fetching(timeline を100件ずつ遡る) → mentions → screening(users/show で #nobot 確認) → chunking → mapping(チャンクごとに LLM) → reducing → delivering(bot からのダイレクト投稿。bot 未設定時のみ notifications/create) → done`
+- active: `queued → fetching(timeline を100件ずつ遡る) → mentions → screening(users/show で #nobot 確認) → chunking → mapping(チャンクごとに LLM) → reducing → delivering(bot からのダイレクト投稿) → done`
 - passive: `queued → following(users/following を100件ずつ) → followee_notes(フォロー先1人の users/notes 1ページずつ。進捗はフォロー先ごとに DB) → screening → …(以降 active と共通) → delivering(メンションへの specified 返信 + 登録リンク) → done`。フォロー一覧が非公開なら説明と登録リンクを返して終了
 
 各ステップは短く冪等で、状態は DB にある。LLM の予算切れや 429 は失敗に数えず、再開時刻まで待つ。期間は [開始, 終了) の半開区間。
@@ -82,13 +82,13 @@ passive は期間内の全フォロー先を通して新しい順に最大 `max_
 
 ## 権限
 
-MiAuth で求める権限は構成で変わります(いずれも書き込みなし、bot なし構成の通知を除く)。
+MiAuth で求める権限は構成で変わります(いずれも読み取りのみ)。利用者への通知には bot の設定が必要です。
 
 | 構成 | MiAuth の permission | 用途 |
 |---|---|---|
 | bot あり・passive 有効(既定) | `read:account`, `read:mutes`, `read:blocks`, `read:channels` | HTL の取得 / passive まとめのページにミュート・リノートミュート・ブロック・チャンネルミュートを反映 |
 | bot あり・passive 無効 | `read:account` | HTL の取得 |
-| bot なし | `read:account`, `write:notifications` | HTL の取得 / 完了のアプリ通知 |
+| bot なし | `read:account` | HTL の取得(通知なし。まとめは Web で見る) |
 
 まとめは bot アカウントから本人だけに見えるダイレクト投稿(`specified`)で届く。2026-11-26 より前に登録したトークンには `read:mutes` / `read:blocks` が無いので、passive のまとめページを開くと再ログインを求めます。2026-11-27 より前のトークンには `read:channels` が無く、その場合はチャンネルミュートだけ反映せずにページに注記します(ログインし直すと反映)。
 
@@ -96,7 +96,7 @@ bot トークンの権限は `read:account`, `write:notes`(passive の `users/fo
 
 ## 毎日のまとめ
 
-ログイン後のトップで「○時台」(1時間単位、サーバーの TZ)を選ぶと、読んだかどうかに関わらず毎日その時間帯に直近24時間をまとめ、DM(bot なしなら通知)で送ります。
+ログイン後のトップで「○時台」(1時間単位、サーバーの TZ)を選ぶと、読んだかどうかに関わらず毎日その時間帯に直近24時間をまとめ、DM で送ります(bot なしなら Web の履歴に残るだけ)。
 
 - 時間帯の始まりから1分ごとに確認して開始する。到着時刻は保証しない(LLM のレート制限待ちがあるため)
 - 実行中の run があればその時間帯のうちは待って再試行し、時間帯を過ぎたらその日は飛ばす

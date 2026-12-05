@@ -34,8 +34,11 @@ func TestPermissions(t *testing.T) {
 	if p := Permissions(true, false); len(p) != 1 || p[0] != "read:account" {
 		t.Errorf("bot without passive: %v", p)
 	}
-	if p := Permissions(false, false); !slices.Contains(p, "write:notifications") {
-		t.Errorf("no bot: %v", p)
+	// without a bot nobody is notified, so the token never needs to write
+	for _, p := range [][]string{Permissions(false, false), Permissions(false, true)} {
+		if len(p) != 1 || p[0] != "read:account" {
+			t.Errorf("no bot: %v", p)
+		}
 	}
 }
 

@@ -8,8 +8,7 @@
 //	fedisum addtoken -config c.json -host example.com
 //	                 register an account from a personal access token in
 //	                 $FEDISUM_USER_TOKEN (for setups where MiAuth's callback
-//	                 cannot be reached, e.g. testing). Needs read:account
-//	                 (plus write:notifications when no bot is configured).
+//	                 cannot be reached, e.g. testing). Needs read:account.
 //	fedisum reduce   -config c.json -run ID
 //	                 re-run only the reduce step of a stored run and print the
 //	                 result as JSON without saving it (prompt tuning). With
