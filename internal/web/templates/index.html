@@ -4,8 +4,9 @@
 <div class="card">
 <p>@{{.Account.Username}}@{{.Account.Host}} でログイン中</p>
 {{if .Active}}<p>実行中のまとめがあります。 <a href="/run/{{.Active.ID}}">進行状況を見る</a></p>
-{{else}}<form method="post" action="/run"><button>前回以降をまとめる</button></form>{{end}}
 <form method="post" action="/logout"><button>ログアウト</button></form>
+{{else}}<div class="row"><form method="post" action="/run"><button>前回以降をまとめる</button></form>
+<form method="post" action="/logout"><button>ログアウト</button></form></div>{{end}}
 </div>
 <div class="card">
 <h2>毎日のまとめ</h2>
