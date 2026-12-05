@@ -1,11 +1,12 @@
-{{template "head"}}<title>不在中のまとめ</title></head><body>
+{{template "head"}}<title>不在中のまとめ</title></head><body class="wide">
 <h1>不在中のまとめ{{if .Passive}}(簡易モード){{end}}</h1>
-<p class="muted">{{.Account}} · {{ms .Period.SinceMs}} 〜 {{ms .Period.UntilMs}}<br>
+<div class="cols sum"><aside class="side card"><p class="muted">{{.Account}} · {{ms .Period.SinceMs}} 〜 {{ms .Period.UntilMs}}<br>
 {{.Stats.Fetched}}件中 {{.Stats.Summarized}}件を要約(非公開 {{.Stats.ExcludedPrivate}} / bot・#nobot {{.Stats.ExcludedBot}} / 短文 {{.Stats.ExcludedLow}}){{if .Stats.Truncated}} · 上限に達したため一部を省略{{end}}</p>
 {{if .Passive}}<p class="muted">{{.CoverageLine}}<br>
 フォロー一覧と各フォロー先のノートから作った擬似タイムラインです。チャンネル・リスト・あなた自身の投稿は含みません。{{if or .HiddenNotes .HiddenTopics}}<br>あなたのミュート・ブロック・ミュートワード・リノートミュート・チャンネルミュートにより、ノート {{.HiddenNotes}}件{{if .HiddenTopics}}・話題 {{.HiddenTopics}}件{{end}}を非表示にしました。{{end}}
 {{if .NoChannels}}チャンネルミュートは、登録時に「チャンネルを見る」権限がなかったため反映していません(ログインし直すと反映されます)。<br>{{end}}要約文(見出しと各話題の説明)はミュート設定を読む前に作ったため、ミュート対象の話題に触れていることがあります。</p>{{end}}
-<div class="card"><p>{{md .Headline}}</p></div>
+</aside>
+<div class="main"><div class="card"><p>{{md .Headline}}</p></div>
 {{range .Topics}}<div class="card">
 <h2>{{md .Title}} <span class="imp">{{stars .Importance}}</span></h2>
 <p>{{md .Summary}}</p>
@@ -15,9 +16,11 @@
 {{if .Passive}}<p class="muted">簡易モードでは、あなた宛てのメンションは取得しません。</p>
 {{else}}<h2>あなた宛てのメンション({{.Stats.Mentions}}件{{if .Stats.MentionsHidden}}、うち非公開 {{.Stats.MentionsHidden}}件は非表示{{end}})</h2>
 {{range .Mentions}}<div class="card"><a href="{{.URL}}" rel="noopener noreferrer" target="_blank">{{.Author}}</a>{{template "excerpt" .}}</div>{{else}}<p class="muted">ありません</p>{{end}}{{end}}
-<p class="muted">このまとめ(要約・元ノートの URL・抜粋)は {{ms .ExpiresMs}} ごろに削除します。ノートの本文は保存していません(抜粋は先頭の数十文字、注意書き〔CW〕付きのノートは注意書きだけ)。</p>
+</div>
+<aside class="side2"><p class="muted">このまとめ(要約・元ノートの URL・抜粋)は {{ms .ExpiresMs}} ごろに削除します。ノートの本文は保存していません(抜粋は先頭の数十文字、注意書き〔CW〕付きのノートは注意書きだけ)。</p>
 {{if .DeleteURL}}<form method="post" action="{{.DeleteURL}}" class="card"><input type="hidden" name="csrf" value="{{.CSRF}}">
 <p><strong>このまとめを削除しますか？</strong>元に戻せません。削除しても<strong>1日の実行回数は戻りません</strong>。bot から届いたダイレクト投稿は Misskey 側に残ります。</p>
 <label><input type="checkbox" name="confirm" value="1" required> 実行回数が戻らないことを確認しました</label>
 <p><button class="danger">このまとめを今すぐ削除</button></p></form>{{end}}
+</aside></div>
 {{template "foot"}}

@@ -21,7 +21,8 @@ h2.rec{font-size:.95rem;margin:0}
 .theme{display:flex;gap:.5rem;align-items:center;margin:0}.seg{display:inline-flex;border:1px solid var(--ib);border-radius:6px;padding:1px}
 .seg button{border:0;border-radius:5px;background:none;font-size:.75rem;line-height:1.2;padding:.2rem 0;width:3.2rem}
 [data-theme=auto] .seg [value=auto],[data-theme=light] .seg [value=light],[data-theme=dark] .seg [value=dark]{background:var(--pu);color:var(--on)}
-@media (min-width:900px){body.wide{max-width:64rem}.cols{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:0 1.5rem;align-items:start}}
+.side p{margin:.4rem 0}
+@media (min-width:900px){body.wide{max-width:64rem}.cols{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:0 1.5rem;align-items:start}.cols.sum{grid-template-columns:minmax(0,7fr) minmax(0,4fr);grid-template-rows:auto 1fr}.sum>.main{grid-column:1;grid-row:1/span 2}.sum>.side{grid-column:2;grid-row:1}.sum>.side2{grid-column:2;grid-row:2}}
 @media (max-width:599px){button.pri{width:100%;min-height:44px}.row .end{margin-left:0}}
 </style>{{emailoff}}{{end}}
 {{define "excerpt"}}{{if .Excerpt}} <span class="muted">{{if .CW}}[CW] {{end}}{{.Excerpt}}</span>{{end}}{{end}}
