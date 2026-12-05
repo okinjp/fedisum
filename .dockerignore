@@ -1,0 +1,9 @@
+.git
+.go
+.cache
+dist
+*.db*
+fedisum.json
+*.env
+Dockerfile
+.dockerignore

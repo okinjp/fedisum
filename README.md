@@ -28,6 +28,23 @@ cron だけで動かす場合は `serve` の代わりに Web を別に立て、`
 
 定時実行(決まった時刻に自動でまとめる)は v1 にはありません。
 
+### Docker
+
+```sh
+docker build -t fedisum --build-arg VERSION=$(git describe --always) .
+docker run --rm fedisum genkey                       # FEDISUM_SECRET を作る
+cp compose.example.yaml compose.yaml                 # fedisum.json と fedisum.env を同じ場所に
+docker compose up -d --build
+docker compose kill -s HUP fedisum                   # 設定の再読み込み(SIGHUP)
+```
+
+- イメージは scratch に静的バイナリ・CA 証明書・タイムゾーンだけ。非 root(UID 65532)で動き、データは `/data`。
+- コンテナでは `fedisum.json` を `"listen": "0.0.0.0:8080"`、`"db": "/data/fedisum.db"` にする。公開はホスト側の 127.0.0.1 だけにして、HTTPS はリバースプロキシで終端する。
+- ページの時刻はプロセスのタイムゾーンで出るので `TZ=Asia/Tokyo` などを渡す。
+- `serve` は起動時に migrate するので、別に `migrate` を流す必要はない。
+- `/data` をホストのディレクトリにバインドするときは、UID 65532 に書き込み権限を与える(`chown 65532:65532 dir`)。
+- 複数アーキテクチャ: `docker buildx build --platform linux/amd64,linux/arm64 .`(ビルドはホストのアーキテクチャで行い、Go のクロスコンパイルを使うのでエミュレーション不要)。
+
 ## モード
 
 | モード | 使う人 | ノートの取り方 | トークン |

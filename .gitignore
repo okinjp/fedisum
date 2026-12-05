@@ -3,3 +3,5 @@ dist/
 fedisum.json
 .go/
 .cache/
+compose.yaml
+*.env

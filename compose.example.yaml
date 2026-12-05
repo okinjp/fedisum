@@ -1,0 +1,21 @@
+# cp compose.example.yaml compose.yaml; put fedisum.json and fedisum.env next to it.
+# fedisum.json: "listen": "0.0.0.0:8080", "db": "/data/fedisum.db"
+services:
+  fedisum:
+    build: .
+    image: fedisum:local
+    restart: unless-stopped
+    env_file: fedisum.env          # FEDISUM_SECRET, FEDISUM_BOT_TOKEN, MISTRAL_API_KEY ...
+    environment:
+      TZ: Asia/Tokyo               # times on the pages
+    volumes:
+      - ./fedisum.json:/etc/fedisum/fedisum.json:ro
+      - fedisum-data:/data
+    ports:
+      - "127.0.0.1:8080:8080"      # behind Caddy / nginx
+    read_only: true
+    tmpfs: [/tmp]                  # SQLite temp files
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+volumes:
+  fedisum-data:
