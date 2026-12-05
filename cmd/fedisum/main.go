@@ -23,6 +23,15 @@
 //	                 to resume. -check only counts values per key id and
 //	                 exits 1 while any value is not on the current key.
 //	                 -logout-all also deletes every login session.
+//	fedisum export   -config c.json -o FILE|-
+//	                 write the whole database (gzip JSON lines, one read
+//	                 snapshot; the server keeps running). FILE is created
+//	                 0600: it holds user handles, summaries, note URLs and
+//	                 excerpts, and the encrypted tokens.
+//	fedisum import   -config c.json -i FILE|- [-replace] [-drop-active]
+//	                 load an export into an empty database (-replace: wipe
+//	                 it first); all or nothing. -drop-active fails the
+//	                 unfinished runs instead of resuming them here.
 package main
 
 import (
@@ -68,6 +77,10 @@ func main() {
 	startRun := fs.Bool("start", false, "addtoken: also queue a summary run (delivered as a notification)")
 	check := fs.Bool("check", false, "rekey: only count stored values per key id")
 	logoutAll := fs.Bool("logout-all", false, "rekey: also delete every login session")
+	outPath := fs.String("o", "", "export: output file, - for stdout")
+	inPath := fs.String("i", "", "import: input file, - for stdin")
+	replace := fs.Bool("replace", false, "import: delete everything in the database first")
+	dropActive := fs.Bool("drop-active", false, "import: fail unfinished runs (not counted) instead of resuming them")
 	_ = fs.Parse(os.Args[2:])
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
@@ -82,7 +95,7 @@ func main() {
 	case "version":
 		fmt.Println(version)
 		return
-	case "migrate", "serve", "work", "addtoken", "reduce", "rekey":
+	case "migrate", "serve", "work", "addtoken", "reduce", "rekey", "export", "import":
 	default:
 		usage()
 	}
@@ -122,6 +135,18 @@ func main() {
 	box, err := secret.New(cfg.MasterKey, cfg.PreviousKeys...)
 	if err != nil {
 		fatal(log, err)
+	}
+	if cmd == "export" {
+		if err := export(ctx, st, box, cfg, *outPath, log); err != nil {
+			fatal(log, err)
+		}
+		return
+	}
+	if cmd == "import" {
+		if err := importDB(ctx, st, box, cfg, *inPath, store.ImportOptions{Replace: *replace, DropActive: *dropActive}, log); err != nil {
+			fatal(log, err)
+		}
+		return
 	}
 	if cmd == "rekey" {
 		left, err := rekey(ctx, st, box, os.Stdout, *check, *logoutAll)
@@ -378,7 +403,7 @@ func lookupIP(host string) ([]net.IP, error) {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: fedisum {genkey|migrate|serve|work|addtoken|reduce|rekey|version} [-config fedisum.json]")
+	fmt.Fprintln(os.Stderr, "usage: fedisum {genkey|migrate|serve|work|addtoken|reduce|rekey|export|import|version} [-config fedisum.json]")
 	os.Exit(2)
 }
 

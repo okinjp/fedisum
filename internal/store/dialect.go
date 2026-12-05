@@ -60,6 +60,20 @@ func (d Dialect) ForUpdate() string {
 	return ""
 }
 
+// snapshotBegin starts the read transaction of an export on one
+// connection. SQLite: a deferred BEGIN reads one snapshot from its first
+// SELECT on (WAL: writers are not blocked). MySQL: a consistent snapshot
+// needs REPEATABLE READ, which a server may not default to.
+func (d Dialect) snapshotBegin() []string {
+	if d == MySQL {
+		return []string{
+			`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ`,
+			`START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY`,
+		}
+	}
+	return []string{`BEGIN`}
+}
+
 // Upsert builds "INSERT INTO table(cols) VALUES(?,...)" that, when a row with
 // the same key (the table's primary key or a unique key) exists, applies the
 // assignments in set instead ("col=expr", see New). With no assignments the

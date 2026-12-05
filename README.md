@@ -153,6 +153,25 @@ bot トークンの権限は `read:account`, `write:notes`(passive の `users/fo
 - 掃除は `serve` / `work` の起動時と以後 10分ごと(`store.Cleanup`)。2026-11-28 より前のまとめは起動時に新形式へ変換(本文・`match` は捨てる)、読めないものは削除
 - 旧設定の `keep_raw_days` は無視(廃止)。`fedisum reduce` は終わった run には使えない(中間データが無いため)
 
+## サーバーの引っ越し(export / import、spec/v1.md §22.1)
+
+```sh
+fedisum export -config fedisum.json -o dump.jsonl.gz      # 稼働中でよい(1つの読み取りスナップショット)
+fedisum import -config fedisum.json -i dump.jsonl.gz      # 空の DB に投入。全部入るか何も入らないか
+# ssh で直接運ぶ
+ssh old 'fedisum export -config /etc/fedisum.json -o -' | ssh new 'fedisum import -config /etc/fedisum.json -i -'
+# Docker: 旧は稼働中のコンテナで exec(scratch イメージなのでフルパス)、新は起動前に run で import(-T でバイナリを壊さない)
+ssh old 'cd fedisum && docker compose exec -T fedisum /usr/local/bin/fedisum export -config /etc/fedisum/fedisum.json -o -' \
+  | ssh new 'cd fedisum && docker compose run --rm -T fedisum import -config /etc/fedisum/fedisum.json -i -'
+```
+
+- **export のファイルには利用者のハンドル・まとめ・ノートの URL と抜粋・暗号化したトークンが入る。** `-o FILE` は 0600 で作る。運び終えたら消す
+- 運ばないもの: ログインセッション(移行先でログインし直し)、MiAuth の途中、保持期限を過ぎた行、freeze の印。実行中の run は中間データごと運んで移行先で続きから(`import -drop-active` なら失敗扱い・回数外。配信待ちの run は除く)。bot のメンション位置・処理済みメンション・DM の送信状態も運ぶので、二重返信・二重 DM はしない
+- import は既定で空の DB だけ(`-replace` で全部消してから)。ファイルが途中で切れていたり壊れていたりしたら何も書かない。新しい版の export(知らない列・表)は拒否
+- 移行先の `FEDISUM_SECRET` / `FEDISUM_SECRET_PREVIOUS` に、ファイルの暗号の鍵がすべて無ければ拒否。鍵も変えるなら、旧い鍵を `FEDISUM_SECRET_PREVIOUS` に入れて import → `fedisum rekey`
+- `base_url` が旧サーバーと違うと警告(送信済み DM のまとめ URL が切れる)。同じドメインのまま移す前提
+- 移行先は `serve` を起動する前に import する(bot が起動時にメンション位置を書くと空の DB でなくなる)
+
 ## 鍵のローテーション(spec/v1.md §22.3)
 
 `FEDISUM_SECRET` は現行の鍵(暗号化と署名)。引退させる鍵は `FEDISUM_SECRET_PREVIOUS`(カンマ区切り)に入れると、復号とクッキーの検証にだけ使われる。
