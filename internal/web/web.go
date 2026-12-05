@@ -2,6 +2,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"encoding/json"
@@ -140,6 +141,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /unregister", s.unregister)
 	mux.HandleFunc("POST /run", s.startRun)
 	mux.HandleFunc("POST /daily", s.setDaily)
+	mux.HandleFunc("POST /theme", s.setTheme)
 	mux.HandleFunc("GET /run/{id}", s.runStatus)
 	mux.HandleFunc("GET /s/{pid}", s.summary)
 	mux.HandleFunc("POST /s/{pid}/delete", s.deleteSummary)
@@ -187,11 +189,8 @@ func originOf(base string) string {
 	return u.Scheme + "://" + u.Host
 }
 
-func (s *Server) render(w http.ResponseWriter, name string, data any) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := s.tmpl.ExecuteTemplate(w, name, data); err != nil {
-		s.Log.Error("template", "err", err)
-	}
+func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, data any) {
+	s.renderStatus(w, r, http.StatusOK, name, data)
 }
 
 // account returns the logged-in account: the cookie carries a signed
@@ -270,7 +269,7 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	s.render(w, "index.html", data)
+	s.render(w, r, "index.html", data)
 }
 
 // hours are the choices of the daily summary's time slot.
@@ -460,7 +459,7 @@ func (s *Server) unregister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1})
-	s.render(w, "unregistered.html", map[string]any{"AppName": s.Cfg.AppName, "Host": a.Host})
+	s.render(w, r, "unregistered.html", map[string]any{"AppName": s.Cfg.AppName, "Host": a.Host})
 }
 
 func (s *Server) resultDays() int {
@@ -635,7 +634,7 @@ func (s *Server) runStatus(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/s/"+run.PublicID.String, http.StatusSeeOther)
 		return
 	}
-	s.render(w, "run.html", runView{Run: run, Notice: expiredNotice(s.maxRun()), BotDM: s.Cfg.Bot != nil})
+	s.render(w, r, "run.html", runView{Run: run, Notice: expiredNotice(s.maxRun()), BotDM: s.Cfg.Bot != nil})
 }
 
 // runView is /run/{id}: the run, and for a run cancelled for taking too
@@ -701,7 +700,7 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 	run, err := s.Store.GetRunByPublicID(r.Context(), pid)
 	if err == nil && run.ResultExpired() {
 		// the result's retention term passed: it is gone, say so (410)
-		s.renderStatus(w, http.StatusGone, "expired.html", map[string]any{"AppName": s.Cfg.AppName, "Days": s.resultDays()})
+		s.renderStatus(w, r, http.StatusGone, "expired.html", map[string]any{"AppName": s.Cfg.AppName, "Days": s.resultDays()})
 		return
 	}
 	if err != nil || !run.ResultJSON.Valid {
@@ -732,7 +731,7 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 				gate.Other = "@" + a.Username + "@" + a.Host
 				status = http.StatusForbidden
 			}
-			s.renderStatus(w, status, "gate.html", gate)
+			s.renderStatus(w, r, status, "gate.html", gate)
 			return
 		}
 	}
@@ -750,7 +749,7 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 				gate.Other = "@" + a.Username + "@" + a.Host
 				status = http.StatusForbidden
 			}
-			s.renderStatus(w, status, "gate.html", gate)
+			s.renderStatus(w, r, status, "gate.html", gate)
 			return
 		}
 		f, err := s.filters(r.Context(), a)
@@ -763,12 +762,12 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 				}
 				http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1})
 				gate.Revoked = true
-				s.renderStatus(w, http.StatusUnauthorized, "gate.html", gate)
+				s.renderStatus(w, r, http.StatusUnauthorized, "gate.html", gate)
 				return
 			}
 			if misskey.IsAuthError(err) {
 				gate.Reauth = true
-				s.renderStatus(w, http.StatusForbidden, "gate.html", gate)
+				s.renderStatus(w, r, http.StatusForbidden, "gate.html", gate)
 				return
 			}
 			s.Log.Warn("filters", "account", a.ID, "err", err)
@@ -786,7 +785,7 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 		view.DeleteURL = "/s/" + pid + "/delete"
 		view.CSRF = s.csrfToken(r)
 	}
-	s.render(w, "summary.html", view)
+	s.render(w, r, "summary.html", view)
 }
 
 // privateResult reports whether an active result contains followers-only
@@ -808,12 +807,21 @@ func (s *Server) privateResult(res *pipeline.Result) bool {
 	return false
 }
 
-func (s *Server) renderStatus(w http.ResponseWriter, status int, name string, data any) {
+// renderStatus renders a page with the visitor's theme on <html
+// data-theme>. The pages share one head template that takes no data, so the
+// attribute is put in after rendering rather than threaded through every
+// page's view.
+func (s *Server) renderStatus(w http.ResponseWriter, r *http.Request, status int, name string, data any) {
+	var buf bytes.Buffer
+	if err := s.tmpl.ExecuteTemplate(&buf, name, data); err != nil {
+		s.Log.Error("template", "err", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	page := bytes.Replace(buf.Bytes(), []byte(htmlOpen), []byte(`<html lang="ja" data-theme="`+themeOf(r)+`">`), 1)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	if err := s.tmpl.ExecuteTemplate(w, name, data); err != nil {
-		s.Log.Error("template", "err", err)
-	}
+	w.Write(page)
 }
 
 // filters returns the account's mute/block filters, re-reading them with the
