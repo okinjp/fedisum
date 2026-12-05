@@ -13,6 +13,18 @@ cache:
     files: [go.sum]
   paths: [.go/pkg/mod, .cache/go-build]
 
+# SAST(semgrep 等)は MR と既定ブランチ・タグだけで回す。他のブランチ push では止めて CI 時間を節約。
+# MR が開いているブランチは MR パイプラインだけにして二重実行を防ぐ。
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_TAG
+    - when: always
+      variables:
+        SAST_DISABLED: "true"
+
 stages: [check, test, build]
 
 # GitLab SAST (kept from the repository's initial commit).
