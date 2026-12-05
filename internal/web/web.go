@@ -107,10 +107,16 @@ func secure(h http.Handler, origin string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https:; base-uri 'none'; frame-ancestors 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Referrer-Policy", "no-referrer")
+		// same-origin, not no-referrer: under no-referrer browsers send
+		// "Origin: null" on POST (Fetch spec, serializing a request origin),
+		// which the check below rejects. Other sites still get no referrer.
+		w.Header().Set("Referrer-Policy", "same-origin")
 		if r.Method == http.MethodPost { // CSRF: same-origin POSTs only
-			if o := r.Header.Get("Origin"); o != "" && o != origin {
-				http.Error(w, "bad origin", http.StatusForbidden)
+			if o := r.Header.Get("Origin"); o != "" && !strings.EqualFold(o, origin) {
+				// says what was expected: a base_url that does not match the
+				// URL in the browser (behind a proxy, or a local test) is the
+				// usual cause, and both values are public
+				http.Error(w, fmt.Sprintf("bad origin: request from %q, base_url is %q", o, origin), http.StatusForbidden)
 				return
 			}
 			if r.Header.Get("Sec-Fetch-Site") == "cross-site" {

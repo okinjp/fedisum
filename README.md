@@ -54,6 +54,7 @@ docker compose kill -s HUP fedisum                   # 設定の再読み込み(
 | `Connection reset by peer`、ログは `listening addr=127.0.0.1:8080` | `listen` を `0.0.0.0:8080` にして `docker compose restart` |
 | `invalid character ... looking for beginning of value` | `fedisum.json` の構文エラー。`]` や `}` の直前の余分なカンマが多い |
 | `config: env XXX is empty` | `bot.token_env` や `api_key_env` に書いた名前の環境変数が `fedisum.env` にない(名前の書き間違いを含む) |
+| ログインで `bad origin: request from ..., base_url is ...` | ブラウザで開いている URL と `base_url` が違う(CSRF 対策で POST を拒否)。リバースプロキシ経由なら公開 URL を `base_url` に、手元の試験なら `http://127.0.0.1:8080` にして restart。MiAuth の戻り先も `base_url` |
 | 設定を直したのに反映されない | `fedisum.json` は `docker compose restart`(対象キーは SIGHUP でも可)。`fedisum.env` は `docker compose up -d --force-recreate` が必要 |
 | ログの `version=dev` | `--build-arg VERSION=...` を渡していないだけで、動作に影響はない |
 
