@@ -645,6 +645,17 @@ func (s *Store) NextChunk(ctx context.Context, runID string) (*Chunk, error) {
 	return &c, err
 }
 
+// LLMBacklog estimates how many LLM requests are waiting system-wide: the
+// pending map chunks of every run plus one reduce per run in mapping or
+// reducing. Runs not yet chunked are not counted (their size is unknown).
+func (s *Store) LLMBacklog(ctx context.Context) (int, error) {
+	var n int
+	err := s.DB.QueryRowContext(ctx, `SELECT
+  (SELECT COUNT(*) FROM run_chunks c JOIN runs r ON r.id=c.run_id WHERE c.state='pending' AND r.state='mapping')
++ (SELECT COUNT(*) FROM runs WHERE state IN ('mapping','reducing'))`).Scan(&n)
+	return n, err
+}
+
 // SplitChunk replaces a pending chunk's notes with first and appends a new
 // pending chunk with second (after the last index), for a map reply that
 // did not fit. The run must still exist.

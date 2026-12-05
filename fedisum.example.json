@@ -10,10 +10,19 @@
   "include_home": false,
   "include_followers": false,
   "session_days": 30,
-  "retention": { "result_days": 7, "run_meta_days": 30, "excerpt_chars": 40, "max_run_hours": 24 },
+  "retention": {
+    "result_days": 7,
+    "run_meta_days": 30,
+    "excerpt_chars": 40,
+    "max_run_hours": 24
+  },
   "web": {
     "recommended": [
-      { "name": "notestock", "url": "https://notestock.osa-p.net/", "description": "過去の投稿をさかのぼって見られます" }
+      {
+        "name": "notestock",
+        "url": "https://notestock.osa-p.net/",
+        "description": "過去の投稿をさかのぼって見られます"
+      }
     ]
   },
   "providers": [
@@ -36,6 +45,36 @@
       "max_input_tokens": 12000,
       "max_output_tokens": 3000,
       "timeout_sec": 180
+    },
+    {
+      "name": "mistral-8b",
+      "base_url": "https://api.mistral.ai/v1",
+      "model": "ministral-8b-latest",
+      "api_key_env": "MISTRAL_API_KEY",
+      "json_mode": true,
+      "rpm": 2,
+      "max_input_tokens": 12000,
+      "max_output_tokens": 3000,
+      "timeout_sec": 180,
+      "stages": [
+        "map"
+      ],
+      "use_when_wait_over_sec": 300
+    },
+    {
+      "name": "mistral-nemo",
+      "base_url": "https://api.mistral.ai/v1",
+      "model": "open-mistral-nemo",
+      "api_key_env": "MISTRAL_API_KEY",
+      "json_mode": true,
+      "rpm": 2,
+      "max_input_tokens": 12000,
+      "max_output_tokens": 3000,
+      "timeout_sec": 180,
+      "stages": [
+        "map"
+      ],
+      "use_when_wait_over_sec": 600
     },
     {
       "name": "workers-ai",

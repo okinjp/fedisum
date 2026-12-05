@@ -605,7 +605,7 @@ func (e *Engine) stepChunk(ctx context.Context, src Source, r *store.Run) error 
 	if len(notes) == 0 {
 		return e.finish(ctx, src, r, reduceOut{Headline: promptsFor(r.Lang).empty})
 	}
-	budget := e.LLM.MaxInputTokens(src.Policy(e.Opt.Policy).IncludeFollowers) - promptOverhead
+	budget := e.LLM.MaxInputTokensFor(src.Policy(e.Opt.Policy).IncludeFollowers, llm.StageMap) - promptOverhead
 	if budget < 500 {
 		return fmt.Errorf("provider max_input_tokens too small")
 	}
@@ -622,7 +622,7 @@ func (e *Engine) stepChunk(ctx context.Context, src Source, r *store.Run) error 
 	}
 	perChunk := e.Opt.ChunkNotes
 	if perChunk <= 0 {
-		perChunk = AutoChunkNotes(e.LLM.MaxOutputTokens(src.Policy(e.Opt.Policy).IncludeFollowers))
+		perChunk = AutoChunkNotes(e.LLM.MaxOutputTokensFor(src.Policy(e.Opt.Policy).IncludeFollowers, llm.StageMap))
 	}
 	for _, n := range notes {
 		t := norm.EstimateTokens(norm.LineRef(n, itoa3(len(cur)+1)))
@@ -747,6 +747,7 @@ func (e *Engine) stepMap(ctx context.Context, r *store.Run) error {
 		Messages:       []llm.Message{{Role: "system", Content: promptsFor(r.Lang).mapSystem}, {Role: "user", Content: input}},
 		EstInputTokens: norm.EstimateTokens(input) + promptOverhead,
 		RequireLocal:   needLocal,
+		Stage:          llm.StageMap,
 	}, &out)
 	if errors.Is(err, llm.ErrTruncated) {
 		// the reply did not fit in max_output_tokens: split the chunk in
@@ -810,6 +811,13 @@ const jsonRetries = 2
 // jsonRetries times when the reply is not valid JSON. Provider errors (and
 // budget waits) are returned as they are; errBadJSON after the retries.
 func (e *Engine) completeJSON(ctx context.Context, req llm.Request, out any) error {
+	if e.LLM.HasConditional() {
+		n, err := e.Store.LLMBacklog(ctx)
+		if err != nil {
+			return err
+		}
+		req.Backlog = n
+	}
 	for try := 0; ; try++ {
 		res, err := e.LLM.Complete(ctx, req)
 		if err != nil {
@@ -931,7 +939,7 @@ func (e *Engine) Reduce(ctx context.Context, runID string) (ReduceOut, error) {
 		}
 		return len(topics[i].NoteIDs) > len(topics[j].NoteIDs)
 	})
-	budget := e.LLM.MaxInputTokens(needLocal) - promptOverhead
+	budget := e.LLM.MaxInputTokensFor(needLocal, llm.StageReduce) - promptOverhead
 	var kept []mapTopic
 	used := 0
 	for _, t := range topics {
@@ -957,6 +965,7 @@ func (e *Engine) Reduce(ctx context.Context, runID string) (ReduceOut, error) {
 		Messages:       []llm.Message{{Role: "system", Content: pr.reduceSystem}, {Role: "user", Content: string(input)}},
 		EstInputTokens: norm.EstimateTokens(string(input)) + promptOverhead,
 		RequireLocal:   needLocal,
+		Stage:          llm.StageReduce,
 	}, &out)
 	if errors.Is(err, errBadJSON) {
 		e.Log.Warn("reduce: no valid JSON; using the map topics as they are", "run", runID)

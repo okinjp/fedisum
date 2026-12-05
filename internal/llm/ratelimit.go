@@ -96,6 +96,14 @@ func ValidateConfig(cfg ProviderConfig) error {
 			return fmt.Errorf("provider %s: reset_tz: %w", cfg.Name, err)
 		}
 	}
+	for _, st := range cfg.Stages {
+		if st != StageMap && st != StageReduce {
+			return fmt.Errorf("provider %s: unknown stage %q (map, reduce)", cfg.Name, st)
+		}
+	}
+	if cfg.UseWhenWaitOverSec < 0 {
+		return fmt.Errorf("provider %s: use_when_wait_over_sec must be >= 0", cfg.Name)
+	}
 	if cfg.BackoffBaseSec < 0 {
 		return fmt.Errorf("provider %s: backoff_base_sec must be >= 0", cfg.Name)
 	}

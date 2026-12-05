@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -104,6 +105,15 @@ func Load(path string) (*Config, error) {
 			return nil, fmt.Errorf("config: provider name %q used twice", p.Name)
 		}
 		names[p.Name] = true
+	}
+	for _, st := range []string{llm.StageMap, llm.StageReduce} {
+		ok := false
+		for _, p := range c.Providers {
+			ok = ok || len(p.Stages) == 0 || slices.Contains(p.Stages, st)
+		}
+		if !ok {
+			return nil, fmt.Errorf("config: no provider serves the %s step (check stages)", st)
+		}
 	}
 	raw := os.Getenv("FEDISUM_SECRET")
 	if raw == "" {

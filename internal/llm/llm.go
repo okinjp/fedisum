@@ -45,6 +45,16 @@ type ProviderConfig struct {
 	// never past the next reset (ResetTZ midnight). Default 60.
 	BackoffBaseSec int `json:"backoff_base_sec,omitempty"`
 
+	// Stages limits the provider to some steps: ["map"] serves the per-chunk
+	// summaries only and leaves the topic merge (reduce) to the others.
+	// Empty = every step.
+	Stages []string `json:"stages,omitempty"`
+	// UseWhenWaitOverSec makes the provider a fallback that is used only
+	// when the requests queued for the LLM would wait longer than this on
+	// the earlier unconditional providers (see Chain.Complete). 0 = always
+	// usable in chain order.
+	UseWhenWaitOverSec int `json:"use_when_wait_over_sec,omitempty"`
+
 	MaxInputTokens  int `json:"max_input_tokens,omitempty"` // per request input budget
 	MaxOutputTokens int `json:"max_output_tokens,omitempty"`
 	TimeoutSec      int `json:"timeout_sec,omitempty"`
@@ -61,6 +71,32 @@ type Request struct {
 	MaxOutputTokens int
 	// RequireLocal restricts the chain to Local providers (for non-public notes).
 	RequireLocal bool
+	// Stage is the pipeline step (StageMap, StageReduce); providers whose
+	// stages do not include it are skipped. Empty = any provider.
+	Stage string
+	// Backlog is how many LLM requests are waiting system-wide, this one
+	// included (the conditional fallbacks' wait estimate). Only read when
+	// the chain has a provider with use_when_wait_over_sec.
+	Backlog int
+}
+
+// Pipeline steps a provider may be limited to (ProviderConfig.Stages).
+const (
+	StageMap    = "map"
+	StageReduce = "reduce"
+)
+
+// serves reports whether the provider takes requests of this stage.
+func (p *Provider) serves(stage string) bool {
+	if len(p.cfg.Stages) == 0 || stage == "" {
+		return true
+	}
+	for _, s := range p.cfg.Stages {
+		if s == stage {
+			return true
+		}
+	}
+	return false
 }
 
 type Response struct {
@@ -124,9 +160,14 @@ type Chain struct {
 // Local providers when requireLocal), so that a chunk sized for it fits
 // whichever provider ends up serving it.
 func (c *Chain) MaxOutputTokens(requireLocal bool) int {
+	return c.MaxOutputTokensFor(requireLocal, "")
+}
+
+// MaxOutputTokensFor is MaxOutputTokens over the providers serving stage.
+func (c *Chain) MaxOutputTokensFor(requireLocal bool, stage string) int {
 	m := 0
 	for _, p := range c.Providers {
-		if requireLocal && !p.cfg.Local {
+		if requireLocal && !p.cfg.Local || !p.serves(stage) {
 			continue
 		}
 		if o := p.cfg.MaxOutputTokens; m == 0 || o < m {
@@ -140,9 +181,14 @@ func (c *Chain) MaxOutputTokens(requireLocal bool) int {
 // built once fits whichever provider ends up serving it. A provider's budget
 // is InputBudget.
 func (c *Chain) MaxInputTokens(requireLocal bool) int {
+	return c.MaxInputTokensFor(requireLocal, "")
+}
+
+// MaxInputTokensFor is MaxInputTokens over the providers serving stage.
+func (c *Chain) MaxInputTokensFor(requireLocal bool, stage string) int {
 	m := 0
 	for _, p := range c.Providers {
-		if requireLocal && !p.cfg.Local {
+		if requireLocal && !p.cfg.Local || !p.serves(stage) {
 			continue
 		}
 		if b := p.InputBudget(); m == 0 || b < m {
@@ -189,16 +235,76 @@ func (c *Chain) HasLocal() bool {
 	return false
 }
 
+// HasConditional reports whether some provider has use_when_wait_over_sec
+// (the caller then fills Request.Backlog).
+func (c *Chain) HasConditional() bool {
+	for _, p := range c.Providers {
+		if p.cfg.UseWhenWaitOverSec > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// Complete sends the request to the first provider in chain order that can
+// take it now. Providers that do not serve the stage, need more input than
+// their budget, or are not Local when RequireLocal are skipped.
+//
+// A provider with use_when_wait_over_sec is a fallback for long queues:
+// on reaching it (every earlier provider was busy, stopped or failed) the
+// chain estimates how long the queued requests would wait on the earlier
+// unconditional providers alone,
+//
+//	wait = (earliest time one of them is free − now) + Backlog × 60 / (sum of their rpm)
+//
+// (no rpm on one of them = no queueing term), and uses the fallback only
+// when wait exceeds the threshold. Otherwise the request waits for the
+// earlier providers (ErrBudget with their time). A fallback with no
+// unconditional provider before it is always used.
 func (c *Chain) Complete(ctx context.Context, r Request) (*Response, error) {
 	var earliest time.Time
 	var lastErr error
 	allDisabled, stopped := true, 0
+	// what the earlier unconditional providers offer (for the estimate)
+	var primFree time.Time
+	primRPM, primN, primUnpaced := 0, 0, false
 	for _, p := range c.Providers {
-		if r.RequireLocal && !p.cfg.Local {
+		if r.RequireLocal && !p.cfg.Local || !p.serves(r.Stage) {
 			continue
 		}
 		if r.EstInputTokens > p.InputBudget() {
 			continue
+		}
+		if t := p.cfg.UseWhenWaitOverSec; t > 0 && primN > 0 {
+			now := time.Now()
+			wait := time.Duration(0)
+			if primFree.After(now) {
+				wait = primFree.Sub(now)
+			}
+			if !primUnpaced && primRPM > 0 {
+				wait += time.Duration(float64(r.Backlog) * float64(time.Minute) / float64(primRPM))
+			}
+			if wait <= time.Duration(t)*time.Second {
+				continue // short queue: wait for the earlier providers
+			}
+			if c.Log != nil {
+				c.Log.Debug("llm fallback", "provider", p.cfg.Name, "est_wait", wait.Round(time.Second).String(), "backlog", r.Backlog)
+			}
+		}
+		// note this provider's availability for later fallbacks' estimate
+		markPrim := func(free time.Time) {
+			if p.cfg.UseWhenWaitOverSec > 0 {
+				return
+			}
+			primN++
+			if p.cfg.RPM > 0 {
+				primRPM += p.cfg.RPM
+			} else {
+				primUnpaced = true
+			}
+			if primFree.IsZero() || free.Before(primFree) {
+				primFree = free
+			}
 		}
 		maxOut := r.MaxOutputTokens
 		if maxOut == 0 || maxOut > p.cfg.MaxOutputTokens {
@@ -210,6 +316,7 @@ func (c *Chain) Complete(ctx context.Context, r Request) (*Response, error) {
 			return nil, err
 		}
 		if !ok {
+			markPrim(at)
 			stopped++
 			allDisabled = allDisabled && disabled
 			if earliest.IsZero() || at.Before(earliest) {
@@ -227,12 +334,14 @@ func (c *Chain) Complete(ctx context.Context, r Request) (*Response, error) {
 					return nil, perr
 				}
 				c.logStop(p, he, until, now)
+				markPrim(until)
 				stopped++
 				allDisabled = allDisabled && he.verdict.Kind == VerdictDisabled
 				if earliest.IsZero() || until.Before(earliest) {
 					earliest = until
 				}
 			} else {
+				markPrim(time.Now())
 				allDisabled = false
 			}
 			lastErr = fmt.Errorf("%s: %w", p.cfg.Name, err)
@@ -276,7 +385,7 @@ func (c *Chain) logStop(p *Provider, he *httpError, until, now time.Time) {
 	args := []any{"provider", p.cfg.Name, "status", he.status, "kind", he.verdict.Kind.String(), "reason", he.verdict.Reason,
 		"until", until.UTC().Format(time.RFC3339), "wait", until.Sub(now).Round(time.Second).String()}
 	if he.verdict.Kind == VerdictDisabled {
-		c.Log.Warn("llm provider stopped for a day (check key / model access)", args...)
+		c.Log.Warn("llm provider stopped for a day (check key, model name and access)", args...)
 		return
 	}
 	c.Log.Info("llm provider rate limited", args...)
@@ -314,6 +423,9 @@ func (p *Provider) complete(ctx context.Context, msgs []Message, maxOut int) (*R
 	case res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden:
 		v := Verdict{Kind: VerdictDisabled, Reason: "authentication / permission denied"}
 		return nil, &httpError{status: res.StatusCode, verdict: &v}
+	case modelGone(res.StatusCode, data):
+		v := Verdict{Kind: VerdictDisabled, Reason: "model not found (renamed or retired?)"}
+		return nil, &httpError{status: res.StatusCode, verdict: &v}
 	case res.StatusCode/100 != 2:
 		return nil, &httpError{status: res.StatusCode}
 	}
@@ -340,6 +452,28 @@ func (p *Provider) complete(ctx context.Context, msgs []Message, maxOut int) (*R
 		return nil, fmt.Errorf("%w at max_tokens=%d (lower chunk_notes or raise max_output_tokens)", ErrTruncated, maxOut)
 	}
 	return &Response{Content: out.Choices[0].Message.Content, Provider: p.cfg.Name, InTok: out.Usage.Prompt, OutTok: out.Usage.Completion}, nil
+}
+
+// modelGone reports a reply saying the model does not exist: a 404 (the
+// model, or the whole endpoint, is not there: OpenAI model_not_found,
+// Gemini "models/x is not found", Ollama "model 'x' not found"), or a 400
+// whose error names an invalid / unknown model (Mistral "Invalid model",
+// type invalid_model). Waiting does not fix either, so the provider is
+// stopped for a day like a bad key; the next provider takes over and the
+// operator sees a warning. Only the classification is kept, never the body.
+func modelGone(status int, body []byte) bool {
+	switch status {
+	case http.StatusNotFound:
+		return true
+	case http.StatusBadRequest:
+		b := strings.ToLower(string(body))
+		for _, k := range []string{"invalid_model", "model_not_found", "invalid model", "unknown model", "model not found", "no such model", "does not exist"} {
+			if strings.Contains(b, k) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // ExtractJSON pulls the first JSON object out of a model reply, tolerating

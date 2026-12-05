@@ -184,3 +184,18 @@ func TestLoadRecommended(t *testing.T) {
 		t.Error("empty name accepted")
 	}
 }
+
+func TestStages(t *testing.T) {
+	t.Setenv("FEDISUM_SECRET", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+	if _, err := Load(write(t, `{"base_url":"https://s","providers":[{"name":"l","base_url":"http://127.0.0.1:1/v1","model":"m","local":true,"stages":["map"]}]}`)); err == nil || !strings.Contains(err.Error(), "reduce") {
+		t.Errorf("map-only chain accepted: %v", err)
+	}
+	if _, err := Load(write(t, `{"base_url":"https://s","providers":[{"name":"l","base_url":"http://127.0.0.1:1/v1","model":"m","local":true,"stages":["mapp"]}]}`)); err == nil {
+		t.Error("unknown stage accepted")
+	}
+	b, _ := os.ReadFile("../../fedisum.example.json")
+	t.Setenv("MISTRAL_API_KEY", "x")
+	if _, err := Load(write(t, string(b))); err != nil && strings.Contains(err.Error(), "stage") {
+		t.Errorf("example: %v", err)
+	}
+}
