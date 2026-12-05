@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"time"
 
 	"gitlab.com/okin-jp-group/fedisum/internal/config"
 	"gitlab.com/okin-jp-group/fedisum/internal/secret"
@@ -116,5 +117,27 @@ func checkImportHeader(h store.Header, box *secret.Box, baseURL string, log *slo
 	if h.BaseURL != "" && strings.TrimRight(h.BaseURL, "/") != strings.TrimRight(baseURL, "/") {
 		log.Warn("import: base_url differs from the old server's; summary links in DMs already sent will not open here", "old", h.BaseURL, "new", baseURL)
 	}
+	return nil
+}
+
+// freeze sets (or clears) the maintenance flag, spec §22.2, and waits up to
+// wait for the run steps and mentions in progress to end.
+func freeze(ctx context.Context, st *store.Store, on bool, wait time.Duration, log *slog.Logger) error {
+	if err := st.SetMaintenance(ctx, on); err != nil {
+		return err
+	}
+	if !on {
+		log.Info("unfrozen: workers, bot and web changes resume")
+		return nil
+	}
+	log.Info("frozen: no new steps, mentions or web changes; waiting for work in progress", "max", wait.String())
+	runs, mentions, err := st.WaitIdle(ctx, wait, 2*time.Second)
+	if err != nil {
+		return err
+	}
+	if runs+mentions > 0 {
+		return fmt.Errorf("still frozen, but %d run steps and %d mentions are in progress after %s (their leases end on their own; run freeze again to wait more)", runs, mentions, wait)
+	}
+	log.Info("frozen and idle: ready to export")
 	return nil
 }

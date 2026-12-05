@@ -149,7 +149,7 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET "+path, serveStatic)
 	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
-	h := secure(mux, originOf(s.Cfg.BaseURL))
+	h := secure(s.frozen(mux), originOf(s.Cfg.BaseURL))
 	if s.Cfg.Web.AccessLog != nil && *s.Cfg.Web.AccessLog && s.Log != nil {
 		h = accessLog(h, s.Log, s.Cfg.Web.ClientIPHeader)
 	}
@@ -174,6 +174,24 @@ func secure(h http.Handler, origin string) http.Handler {
 			}
 			if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 				http.Error(w, "cross-site", http.StatusForbidden)
+				return
+			}
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+// frozen answers requests that would change data with a 503 maintenance
+// page while the server is frozen (fedisum freeze, spec §22.2): every POST
+// except /theme (a cookie only) and the MiAuth callback, which stores the
+// account and a session. Pages can still be read.
+func (s *Server) frozen(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writes := (r.Method != http.MethodGet && r.Method != http.MethodHead && r.URL.Path != "/theme") || r.URL.Path == "/callback"
+		if writes {
+			if on, err := s.Store.Maintenance(r.Context()); err == nil && on {
+				w.Header().Set("Retry-After", "600")
+				s.renderStatus(w, r, http.StatusServiceUnavailable, "maintenance.html", nil)
 				return
 			}
 		}

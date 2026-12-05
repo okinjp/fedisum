@@ -157,8 +157,12 @@ const mentionLease = 5 * time.Minute
 // again; a refusal that will not pass (4xx) is logged and the mention is
 // given up. Each mention is claimed first (store.ClaimMention), so serve
 // and a cron "work" polling at once never handle one twice. Mentions older
-// than MaxMentionAge (by createdAt) are skipped and logged.
+// than MaxMentionAge (by createdAt) are skipped and logged. While the
+// server is frozen (fedisum freeze) no mention is read or handled.
 func (b *Bot) Poll(ctx context.Context) (int, error) {
+	if frozen, err := b.Store.Maintenance(ctx); err != nil || frozen {
+		return 0, err // fedisum freeze: mentions wait for the server that takes over
+	}
 	cur, err := b.Store.GetKV(ctx, cursorKey)
 	if err != nil {
 		return 0, err
@@ -172,6 +176,9 @@ func (b *Bot) Poll(ctx context.Context) (int, error) {
 	}
 	handled := 0
 	for _, n := range notes {
+		if frozen, err := b.Store.Maintenance(ctx); err != nil || frozen {
+			return handled, err // frozen meanwhile: leave the rest
+		}
 		st, err := b.Store.ClaimMention(ctx, n.ID, mentionLease)
 		if err != nil {
 			return handled, err

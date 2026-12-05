@@ -300,10 +300,11 @@ type ClaimOptions struct {
 // UPDATE … WHERE (lease_until IS NULL OR lease_until < now), and only the
 // worker whose UPDATE changed the row runs the step. Two workers (serve and
 // a cron "work") therefore never run a step of the same run at once. A
-// worker that dies leaves the lease to expire.
+// worker that dies leaves the lease to expire. While the server is frozen
+// (SetMaintenance) nothing is claimed: ErrNotFound.
 func (s *Store) ClaimDueRun(ctx context.Context, opt ClaimOptions) (*Run, error) {
 	now := Now()
-	q := `SELECT id, mode, state FROM runs WHERE state NOT IN ('done','failed') AND next_ms<=? AND (lease_until IS NULL OR lease_until<?) ORDER BY next_ms LIMIT 20`
+	q := `SELECT id, mode, state FROM runs WHERE state NOT IN ('done','failed') AND next_ms<=? AND (lease_until IS NULL OR lease_until<?)` + notFrozen + ` ORDER BY next_ms LIMIT 20`
 	rows, err := s.DB.QueryContext(ctx, q, now, now)
 	if err != nil {
 		return nil, err
@@ -334,7 +335,7 @@ func (s *Store) ClaimDueRun(ctx context.Context, opt ClaimOptions) (*Run, error)
 				continue
 			}
 		}
-		res, err := s.DB.ExecContext(ctx, `UPDATE runs SET lease_until=?, lease_owner=? WHERE id=? AND state NOT IN ('done','failed') AND next_ms<=? AND (lease_until IS NULL OR lease_until<?)`,
+		res, err := s.DB.ExecContext(ctx, `UPDATE runs SET lease_until=?, lease_owner=? WHERE id=? AND state NOT IN ('done','failed') AND next_ms<=? AND (lease_until IS NULL OR lease_until<?)`+notFrozen,
 			now+opt.Lease.Milliseconds(), opt.Owner, c.id, now, now)
 		if err != nil {
 			return nil, err

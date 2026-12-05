@@ -153,7 +153,7 @@ bot トークンの権限は `read:account`, `write:notes`(passive の `users/fo
 - 掃除は `serve` / `work` の起動時と以後 10分ごと(`store.Cleanup`)。2026-11-28 より前のまとめは起動時に新形式へ変換(本文・`match` は捨てる)、読めないものは削除
 - 旧設定の `keep_raw_days` は無視(廃止)。`fedisum reduce` は終わった run には使えない(中間データが無いため)
 
-## サーバーの引っ越し(export / import、spec/v1.md §22.1)
+## サーバーの引っ越し(export / import / freeze、spec/v1.md §22)
 
 ```sh
 fedisum export -config fedisum.json -o dump.jsonl.gz      # 稼働中でよい(1つの読み取りスナップショット)
@@ -172,6 +172,16 @@ ssh old 'cd fedisum && docker compose exec -T fedisum /usr/local/bin/fedisum exp
 - `base_url` が旧サーバーと違うと警告(送信済み DM のまとめ URL が切れる)。同じドメインのまま移す前提
 - 移行先は `serve` を起動する前に import する(bot が起動時にメンション位置を書くと空の DB でなくなる)
 
+### 切り替え手順(freeze)
+
+1. 移行先を用意する(同じ `base_url` のドメインで。`serve` はまだ起動しない)
+2. 旧で `fedisum freeze`: ワーカーは run を取らず、bot はメンションを読まず、Web は閲覧だけ(POST とログインは 503 のメンテナンス画面)。実行中のステップが終わるまで最大 `-wait`(既定 20分)待ち、終わらなければ終了コード 1(凍結は続く)
+3. export | import(上の例)
+4. DNS / リバースプロキシを移行先に切り替え、移行先で `serve` を起動
+5. 旧を停止。中止するときは旧で `fedisum unfreeze`
+
+Docker: `docker compose exec fedisum /usr/local/bin/fedisum freeze -config /etc/fedisum/fedisum.json`
+
 ## 鍵のローテーション(spec/v1.md §22.3)
 
 `FEDISUM_SECRET` は現行の鍵(暗号化と署名)。引退させる鍵は `FEDISUM_SECRET_PREVIOUS`(カンマ区切り)に入れると、復号とクッキーの検証にだけ使われる。
@@ -188,7 +198,7 @@ Docker では `fedisum.env` を書き換えて `docker compose up -d --force-rec
 ## 未実装(次にやること)
 
 - 実サーバーでの確認: passive(users/following の FORBIDDEN、リモート依頼者のカバー率、users/notes のページングと新しい順の打ち切り)、リノートミュート・チャンネルミュートの反映
-- MySQL の実 DB での確認(SQL 生成はユニットテスト済み。Go 版は MySQL ドライバを同梱しないので `store.OpenDB` で外から渡す)
+- MySQL の実 DB での確認(SQL 生成はユニットテスト済み。Go 版は MySQL ドライバを同梱しないので `store.OpenDB` で外から渡す。export の CONSISTENT SNAPSHOT・import・rekey・freeze も SQLite でのみ確認)
 - passive: AI 学習拒否フラグでの著者除外(`preventAiLearning` は本人にしか見えず、API では判定不可)
 
 依存とサプライチェーンの方針は SUPPLY_CHAIN.md を参照。

@@ -3,11 +3,13 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"gitlab.com/okin-jp-group/fedisum/internal/config"
 	"gitlab.com/okin-jp-group/fedisum/internal/secret"
@@ -79,5 +81,36 @@ func TestExportImportKeys(t *testing.T) {
 	}
 	if err := export(ctx, src, oldBox, cfg, "", log); err == nil {
 		t.Error("export without -o")
+	}
+}
+
+func TestFreezeCommand(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	r := store.Run{ID: "r1", AccountID: "a", UntilMs: 1, OwnerKey: "o", State: store.StateQueued}
+	if err := st.CreateRun(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ClaimDueRun(ctx, store.ClaimOptions{Owner: "w", Lease: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	if err := freeze(ctx, st, true, 10*time.Millisecond, log); err == nil || !strings.Contains(err.Error(), "1 run steps") {
+		t.Errorf("busy freeze: %v", err)
+	}
+	if on, _ := st.Maintenance(ctx); !on {
+		t.Error("not frozen after a timed-out wait")
+	}
+	if err := st.Release(ctx, "r1", "w"); err != nil {
+		t.Fatal(err)
+	}
+	if err := freeze(ctx, st, true, time.Second, log); err != nil {
+		t.Errorf("idle freeze: %v", err)
+	}
+	if err := freeze(ctx, st, false, 0, log); err != nil {
+		t.Fatal(err)
+	}
+	if on, _ := st.Maintenance(ctx); on {
+		t.Error("still frozen")
 	}
 }

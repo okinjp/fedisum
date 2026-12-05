@@ -32,6 +32,13 @@
 //	                 load an export into an empty database (-replace: wipe
 //	                 it first); all or nothing. -drop-active fails the
 //	                 unfinished runs instead of resuming them here.
+//	fedisum freeze   -config c.json [-wait 20m]
+//	                 maintenance before a move: workers take no run, the
+//	                 bot reads no mention, the web refuses changes (503).
+//	                 Waits until the steps in progress end (at most -wait;
+//	                 exit 1 if some are still running).
+//	fedisum unfreeze -config c.json
+//	                 end the maintenance.
 package main
 
 import (
@@ -80,6 +87,7 @@ func main() {
 	outPath := fs.String("o", "", "export: output file, - for stdout")
 	inPath := fs.String("i", "", "import: input file, - for stdin")
 	replace := fs.Bool("replace", false, "import: delete everything in the database first")
+	wait := fs.Duration("wait", 20*time.Minute, "freeze: how long to wait for steps in progress")
 	dropActive := fs.Bool("drop-active", false, "import: fail unfinished runs (not counted) instead of resuming them")
 	_ = fs.Parse(os.Args[2:])
 
@@ -95,7 +103,7 @@ func main() {
 	case "version":
 		fmt.Println(version)
 		return
-	case "migrate", "serve", "work", "addtoken", "reduce", "rekey", "export", "import":
+	case "migrate", "serve", "work", "addtoken", "reduce", "rekey", "export", "import", "freeze", "unfreeze":
 	default:
 		usage()
 	}
@@ -130,6 +138,12 @@ func main() {
 		log.Info("results migrated", "converted", ms.Converted, "deleted", ms.Deleted)
 	}
 	if cmd == "migrate" {
+		return
+	}
+	if cmd == "freeze" || cmd == "unfreeze" {
+		if err := freeze(ctx, st, cmd == "freeze", *wait, log); err != nil {
+			fatal(log, err)
+		}
 		return
 	}
 	box, err := secret.New(cfg.MasterKey, cfg.PreviousKeys...)
@@ -403,7 +417,7 @@ func lookupIP(host string) ([]net.IP, error) {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: fedisum {genkey|migrate|serve|work|addtoken|reduce|rekey|export|import|version} [-config fedisum.json]")
+	fmt.Fprintln(os.Stderr, "usage: fedisum {genkey|migrate|serve|work|addtoken|reduce|rekey|export|import|freeze|unfreeze|version} [-config fedisum.json]")
 	os.Exit(2)
 }
 

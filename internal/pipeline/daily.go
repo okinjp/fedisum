@@ -18,8 +18,11 @@ const DailyHeader = "毎日のまとめ"
 // first, that day is skipped. Arrival within the hour is not promised: the
 // run waits for the LLM's rate limits like any other. allowed says whether
 // the account's server is still in allowed_hosts (nil = all). It returns
-// how many runs it queued.
+// how many runs it queued. Nothing starts while the server is frozen.
 func ScheduleDaily(ctx context.Context, st *store.Store, now time.Time, allowed func(host string) bool, log *slog.Logger) (int, error) {
+	if frozen, err := st.Maintenance(ctx); err != nil || frozen {
+		return 0, err // fedisum freeze: the server taking over starts them
+	}
 	slot := time.Date(now.Year(), now.Month(), now.Day(), now.Hour(), 0, 0, 0, now.Location())
 	due, err := st.DueDaily(ctx, now.Hour(), slot.UnixMilli())
 	if err != nil {

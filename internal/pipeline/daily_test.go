@@ -38,6 +38,16 @@ func TestDailySummary(t *testing.T) {
 		t.Fatal("web run did not set last_until")
 	}
 
+	// frozen (fedisum freeze): nothing starts
+	if err := e.st.SetMaintenance(e.ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := pipeline.ScheduleDaily(e.ctx, e.st, now.Add(time.Minute), nil, nil); err != nil || n != 0 {
+		t.Fatalf("queued %d while frozen (%v)", n, err)
+	}
+	if err := e.st.SetMaintenance(e.ctx, false); err != nil {
+		t.Fatal(err)
+	}
 	n, err := pipeline.ScheduleDaily(e.ctx, e.st, now.Add(time.Minute), nil, nil)
 	if err != nil || n != 1 {
 		t.Fatalf("07:21 queued %d (%v)", n, err)
