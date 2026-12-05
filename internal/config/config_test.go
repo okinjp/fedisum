@@ -209,3 +209,19 @@ func TestStages(t *testing.T) {
 		t.Errorf("example: %v", err)
 	}
 }
+
+// web.source_url: empty is allowed (no link); otherwise http(s) only.
+func TestLoadSourceURL(t *testing.T) {
+	setSecret(t)
+	if c, err := Load(write(t, minimal+`}`)); err != nil || c.Web.SourceURL != "" {
+		t.Errorf("default: %+v %v", c, err)
+	}
+	if c, err := Load(write(t, minimal+`,"web":{"source_url":"https://git.example/x"}}`)); err != nil || c.Web.SourceURL != "https://git.example/x" {
+		t.Errorf("set: %+v %v", c, err)
+	}
+	for _, u := range []string{"javascript:alert(1)", "x.example", "https://u:p@x.example/"} {
+		if _, err := Load(write(t, minimal+`,"web":{"source_url":"`+u+`"}}`)); err == nil || !strings.Contains(err.Error(), "web.source_url") {
+			t.Errorf("%q accepted: %v", u, err)
+		}
+	}
+}

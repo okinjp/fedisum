@@ -80,8 +80,31 @@ func TestRecommendedFooter(t *testing.T) {
 					t.Errorf("%s %s: has %s", c.name, name, w)
 				}
 			}
-			if !strings.Contains(body, "fedisum · ") || !strings.HasSuffix(strings.TrimSpace(body), "</html>") {
+			if !strings.Contains(body, `<a href="/">fedisum</a>`) || !strings.HasSuffix(strings.TrimSpace(body), "</html>") {
 				t.Errorf("%s %s: layout foot missing", c.name, name)
+			}
+		}
+	}
+}
+
+// The footer links "fedisum" to the top on every page, and shows "source"
+// only when web.source_url is set.
+func TestSourceFooter(t *testing.T) {
+	for _, src := range []string{"", "https://git.example/a?b=1&c=2"} {
+		e := newWebEnv(t, &config.Config{Web: config.Web{SourceURL: src}})
+		a, ck := e.login("dave")
+		_ = e.st.CreateRun(e.ctx, store.Run{ID: "run", AccountID: a.ID, OwnerKey: "k"})
+		for _, path := range []string{"/", "/run/run"} {
+			body := e.do("GET", path, nil, nil, ck).Body.String()
+			if !strings.Contains(body, `<a href="/">fedisum</a>`) {
+				t.Errorf("%q %s: no top link in footer", src, path)
+			}
+			has := strings.Contains(body, ">source</a>")
+			if has != (src != "") {
+				t.Errorf("%q %s: source link shown=%v", src, path, has)
+			}
+			if src != "" && !strings.Contains(body, `<a href="https://git.example/a?b=1&amp;c=2" rel="noopener">source</a>`) {
+				t.Errorf("%s: source link not escaped as expected", path)
 			}
 		}
 	}

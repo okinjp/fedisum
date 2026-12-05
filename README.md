@@ -126,6 +126,7 @@ bot トークンの権限は `read:account`, `write:notes`(passive の `users/fo
 | `retention.excerpt_chars` | 40 | まとめに残す各ノートの先頭文字数(1〜100)。CW 付きは CW の文言だけ |
 | `retention.max_run_hours` | 24 | 作成からこの時間を過ぎても終わらない run(LLM 停止などで延期が続いたもの)を取り消す。DM は送らず、実行状況ページに表示 |
 | `web.recommended` | notestock 1件 | 各ページのフッター「おすすめのサービス」に出すリンク(`name` / `url` / `description` の配列)。`[]` で非表示。URL は http / https のみ(起動時に検証) |
+| `web.source_url` | 空 | フッターの「source」リンク先(http / https)。空ならリンクを出さない。リポジトリを公開したら設定する |
 | `web.access_log` | `true` | HTTP リクエストごとに1行ログ(`msg=access` method / route / path / status / bytes / ms / ip)。`false` で出さない。クエリ文字列(MiAuth の session を含む)は出さず、パス中の ID は先頭4文字に縮める |
 | `web.client_ip_header` | `""` | プロキシ越しのとき、クライアント IP を取るヘッダー(`CF-Connecting-IP`、`X-Real-IP`、`X-Forwarded-For` は先頭)。空なら TCP の接続元。すべてのリクエストがそのプロキシを通る場合だけ設定する(偽装できるため) |
 | `allowed_hosts` | `[]` | 使えるサーバー(小文字で比較) |

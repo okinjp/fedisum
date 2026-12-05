@@ -17,6 +17,7 @@
     "max_run_hours": 24
   },
   "web": {
+    "source_url": "",
     "recommended": [
       {
         "name": "notestock",

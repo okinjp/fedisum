@@ -117,6 +117,8 @@ func (s *Server) Handler() http.Handler {
 		// recommended: the footer's "おすすめのサービス" (web.recommended,
 		// http(s) URLs checked at startup)
 		"recommended": func() []config.Link { return s.Cfg.Web.Recommended },
+		// sourceURL: the footer's "source" link (web.source_url; empty = none)
+		"sourceURL": func() string { return s.Cfg.Web.SourceURL },
 		// Cloudflare's Email Address Obfuscation rewrites acct strings
 		// (@user@host) as "[email protected]" and our CSP blocks its decode
 		// script; these markers exclude the page from it. html/template

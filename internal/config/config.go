@@ -326,6 +326,9 @@ type Web struct {
 	// its first entry). Empty = the TCP peer's address. Only set it when
 	// every request comes through that proxy (the header can be forged).
 	ClientIPHeader string `json:"client_ip_header"`
+	// SourceURL: the footer's "source" link to this instance's source code
+	// (http / https). Empty = no link; set it when the repository is public.
+	SourceURL string `json:"source_url"`
 }
 
 // Link is one recommended service: Name is the link text, URL its target
@@ -354,6 +357,11 @@ func (w *Web) defaults() error {
 	for i, l := range w.Recommended {
 		if err := l.validate(); err != nil {
 			return fmt.Errorf("config: web.recommended[%d]: %w", i, err)
+		}
+	}
+	if w.SourceURL != "" {
+		if err := (Link{Name: "source", URL: w.SourceURL}).validate(); err != nil {
+			return fmt.Errorf("config: web.source_url: %w", err)
 		}
 	}
 	return nil
