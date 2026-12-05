@@ -1094,8 +1094,9 @@ type Result struct {
 		SinceMs int64 `json:"since_ms"`
 		UntilMs int64 `json:"until_ms"`
 	} `json:"period"`
-	// Private is true when followers-only notes were summarized (local LLM
-	// only): the page then requires the owner's login like a passive page.
+	// Private is true when followers-only notes (local LLM only) or
+	// login-only notes (kmyblue) were summarized: the page then requires the
+	// owner's login like a passive page.
 	// nil on results saved before 2026-11-28 (see web).
 	Private  *bool     `json:"private,omitempty"`
 	Lang     string    `json:"lang,omitempty"`
@@ -1125,9 +1126,10 @@ func (e *Engine) finish(ctx context.Context, src Source, r *store.Run, out reduc
 		switch rn.Excluded.String {
 		case "":
 			st.Summarized++
-			private = private || notes[i].NeedsLocal()
+			private = private || notes[i].NeedsLocal() || notes[i].LoginOnly()
 		case norm.ExcludedThread:
 			st.MergedReplies++
+			private = private || notes[i].LoginOnly() // merged into a summarized conversation
 		case norm.ExcludedPrivate:
 			st.ExcludedPrivate++
 		case norm.ExcludedBot, norm.ExcludedNoBot:

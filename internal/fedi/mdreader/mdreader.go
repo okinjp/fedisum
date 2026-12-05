@@ -1,0 +1,129 @@
+// Package mdreader implements fedi.Reader on the Mastodon API.
+package mdreader
+
+import (
+	"context"
+	"errors"
+
+	"gitlab.com/okin-jp-group/fedisum/internal/fedi"
+	"gitlab.com/okin-jp-group/fedisum/internal/mastodon"
+	"gitlab.com/okin-jp-group/fedisum/internal/norm"
+)
+
+// PageSize is the limit of every timeline request (Mastodon's maximum
+// for timelines and notifications is 40).
+const PageSize = 40
+
+// accountsBatch is how many ids one GET /api/v1/accounts asks for.
+const accountsBatch = 40
+
+type Reader struct {
+	C *mastodon.Client
+	// noBatch: the server has no GET /api/v1/accounts?id[] (before 4.3),
+	// look accounts up one by one.
+	noBatch bool
+}
+
+var _ fedi.Reader = (*Reader)(nil)
+
+func New(c *mastodon.Client) *Reader { return &Reader{C: c} }
+
+func (r *Reader) Me(ctx context.Context) (*fedi.Me, error) {
+	a, err := r.C.VerifyCredentials(ctx)
+	if err != nil {
+		return nil, err
+	}
+	me := &fedi.Me{ID: a.ID, Username: a.Username}
+	if a.Source != nil {
+		me.Lang = a.Source.Language
+	}
+	return me, nil
+}
+
+// Home reads the home timeline. The end is where the Link header has no
+// rel="next" (not a short page: implementations differ there). Mastodon
+// keeps only the latest ~800 entries of a home feed, so the end may come
+// before the period's start.
+func (r *Reader) Home(ctx context.Context, cursor string) (*fedi.Page, error) {
+	sts, next, err := r.C.Home(ctx, cursor, PageSize)
+	if err != nil {
+		return nil, err
+	}
+	p := &fedi.Page{Next: next}
+	for _, s := range sts {
+		it := fedi.Item{ID: s.ID, CreatedMs: s.CreatedAt.UnixMilli()}
+		if nn, ok := norm.FromStatus(s); ok {
+			it.Note = &nn
+		}
+		p.Items = append(p.Items, it)
+	}
+	p.Last = last(next, cursor, len(sts))
+	return p, nil
+}
+
+// Mentions reads mention notifications; the cursor is a notification id.
+func (r *Reader) Mentions(ctx context.Context, cursor string) (*fedi.Page, error) {
+	ns, next, err := r.C.Mentions(ctx, cursor, PageSize)
+	if err != nil {
+		return nil, err
+	}
+	p := &fedi.Page{Next: next}
+	for _, n := range ns {
+		it := fedi.Item{ID: n.ID, CreatedMs: n.CreatedAt.UnixMilli()}
+		if n.Type == "mention" && n.Status != nil {
+			if nn, ok := norm.FromStatus(*n.Status); ok {
+				it.Note = &nn
+			}
+		}
+		p.Items = append(p.Items, it)
+	}
+	p.Last = last(next, cursor, len(ns))
+	return p, nil
+}
+
+// last: no next link, an empty page, or a next cursor that did not move
+// (defensive: a server that ignores max_id would otherwise loop).
+func last(next, cursor string, n int) bool {
+	return next == "" || n == 0 || next == cursor
+}
+
+func (r *Reader) Authors(ctx context.Context, ids []string) ([]fedi.Author, error) {
+	var out []fedi.Author
+	add := func(a mastodon.Account) {
+		out = append(out, fedi.Author{ID: a.ID, NoBot: norm.HasNoBotHTML(a.Note)})
+	}
+	for start := 0; start < len(ids) && !r.noBatch; start += accountsBatch {
+		end := min(start+accountsBatch, len(ids))
+		accs, err := r.C.Accounts(ctx, ids[start:end])
+		if err != nil {
+			if fedi.IsAuthError(err) || !isClientError(err) {
+				return nil, err
+			}
+			r.noBatch = true // an older server: fall back below
+			out = nil
+			break
+		}
+		for _, a := range accs {
+			add(a)
+		}
+	}
+	if !r.noBatch {
+		return out, nil
+	}
+	for _, id := range ids {
+		a, err := r.C.Account(ctx, id)
+		if err != nil {
+			if isClientError(err) && !fedi.IsAuthError(err) {
+				continue // gone or suspended: left out
+			}
+			return nil, err
+		}
+		add(*a)
+	}
+	return out, nil
+}
+
+func isClientError(err error) bool {
+	var ae *mastodon.APIError
+	return errors.As(err, &ae) && ae.Status/100 == 4 && ae.Status != 429
+}

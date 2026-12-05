@@ -1,4 +1,4 @@
-// Package norm turns Misskey notes into compact NormNotes and decides which
+// Package norm turns Misskey notes (and Mastodon API statuses) into compact NormNotes and decides which
 // of them may be sent to an LLM.
 package norm
 
@@ -71,6 +71,11 @@ const (
 // NeedsLocal reports whether the note's LLM input contains followers-only
 // text (the note itself or a merged reply), which only a local model may see.
 func (n NormNote) NeedsLocal() bool { return n.Vis == "followers" || n.ThreadPrivate }
+
+// LoginOnly reports a note visible only to the logged-in users of its
+// server (kmyblue's "login"). It may be summarized like a home note, but
+// the summary page then needs the owner's login.
+func (n NormNote) LoginOnly() bool { return n.Vis == "login" }
 
 // MaxRawRunes caps NormNote.Raw (Misskey's own note length limit is 3000).
 const MaxRawRunes = 3000
@@ -190,7 +195,7 @@ func isLowSignal(n NormNote) bool {
 func Decide(n NormNote, p Policy, nobot bool) string {
 	switch n.Vis {
 	case "public":
-	case "home":
+	case "home", "login":
 		if !p.IncludeHome {
 			return ExcludedPrivate
 		}
