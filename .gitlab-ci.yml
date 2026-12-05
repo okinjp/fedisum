@@ -31,6 +31,10 @@ stages: [check, test, build]
 include:
   - template: Security/SAST.gitlab-ci.yml
 
+# SAST・secret detection のアナライザーは amd64 専用。arm の ebine に載らないよう amd タグ(anemone)に固定。
+.sast-analyzer:
+  tags: [amd]
+
 check:
   stage: check
   script:
