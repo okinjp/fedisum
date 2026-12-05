@@ -20,7 +20,7 @@
 <aside class="side2"><p class="muted">このまとめ(要約・元ノートの URL・抜粋)は {{ms .ExpiresMs}} ごろに削除します。ノートの本文は保存していません(抜粋は先頭の数十文字、注意書き〔CW〕付きのノートは注意書きだけ)。</p>
 {{if .DeleteURL}}<form method="post" action="{{.DeleteURL}}" class="card"><input type="hidden" name="csrf" value="{{.CSRF}}">
 <p><strong>このまとめを削除しますか？</strong>元に戻せません。削除しても<strong>1日の実行回数は戻りません</strong>。bot から届いたダイレクト投稿は Misskey 側に残ります。</p>
-<label><input type="checkbox" name="confirm" value="1" required> 実行回数が戻らないことを確認しました</label>
+<label><input type="checkbox" name="confirm" value="1" required{{if frozen}} disabled{{end}}> 実行回数が戻らないことを確認しました</label>
 <p><button class="danger"{{if frozen}} disabled{{end}}>このまとめを今すぐ削除</button></p></form>{{end}}
 </aside></div>
 {{template "foot"}}

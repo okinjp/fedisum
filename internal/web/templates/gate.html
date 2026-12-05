@@ -8,7 +8,7 @@
 {{if .Other}}<p class="muted">いまは {{.Other}} でログインしています。このまとめは表示できません。</p>
 <form method="post" action="/logout"><button>ログアウト</button></form>{{end}}
 <form method="post" action="/login">
-<label>Misskey サーバー <input name="host" value="{{.Host}}" required autocomplete="off"></label>
+<label class="host">Misskey サーバー <input name="host" value="{{.Host}}" required autocomplete="off"></label>
 <input type="hidden" name="next" value="{{.Next}}">
 <button class="pri"{{if frozen}} disabled{{end}}>ログイン</button>
 </form>

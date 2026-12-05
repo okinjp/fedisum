@@ -1,5 +1,5 @@
 {{template "head"}}<title>{{.AppName}}</title></head><body class="wide">
-<h1>{{.AppName}} — 不在中のタイムラインまとめ</h1>
+<h1><span>{{.AppName}}<span class="sub">不在中のタイムラインまとめ</span></span></h1>
 {{if .Account}}
 <div{{if .Recent}} class="cols"{{end}}><div>
 {{if .Deleted}}<div class="card"><p>まとめを削除しました。</p></div>{{end}}
@@ -53,7 +53,7 @@
 {{else}}
 <div class="card">
 <form method="post" action="/login">
-<label>Misskey サーバー <input name="host" placeholder="misskey.io" value="{{.Host}}" required autocomplete="off"></label>
+<label class="host">Misskey サーバー <input name="host" placeholder="misskey.io" value="{{.Host}}" required autocomplete="off"></label>
 {{if .Next}}<input type="hidden" name="next" value="{{.Next}}">{{end}}
 <button class="pri"{{if frozen}} disabled{{end}}>ログイン</button>
 </form>
