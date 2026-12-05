@@ -107,6 +107,16 @@ func TestLoadSecret(t *testing.T) {
 	if _, err := Load(p); err == nil {
 		t.Error("non-base64 FEDISUM_SECRET accepted")
 	}
+	k := func(c string) string { return base64.StdEncoding.EncodeToString([]byte(strings.Repeat(c, 32))) }
+	t.Setenv("FEDISUM_SECRET", k("n"))
+	t.Setenv("FEDISUM_SECRET_PREVIOUS", k("a")+", "+k("b")+",")
+	if c, err := Load(p); err != nil || len(c.PreviousKeys) != 2 || string(c.PreviousKeys[1]) != strings.Repeat("b", 32) {
+		t.Errorf("previous keys: %v", err)
+	}
+	t.Setenv("FEDISUM_SECRET_PREVIOUS", k("a")+",short")
+	if _, err := Load(p); err == nil {
+		t.Error("bad FEDISUM_SECRET_PREVIOUS accepted")
+	}
 }
 
 func TestChainNeedsKeys(t *testing.T) {

@@ -135,6 +135,9 @@ func restartKeys(a, b *Config) ([]string, error) {
 	if !bytes.Equal(a.MasterKey, b.MasterKey) {
 		out = append(out, "FEDISUM_SECRET")
 	}
+	if !slices.EqualFunc(a.PreviousKeys, b.PreviousKeys, bytes.Equal) {
+		out = append(out, "FEDISUM_SECRET_PREVIOUS")
+	}
 	slices.Sort(out)
 	return slices.Compact(out), nil
 }

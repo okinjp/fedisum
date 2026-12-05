@@ -16,6 +16,13 @@
 //	                 -save, store it and re-deliver on the next work tick.
 //	                 Only for unfinished runs: a run's notes and map results
 //	                 are deleted when it ends.
+//	fedisum rekey    -config c.json [-check] [-logout-all]
+//	                 re-encrypt stored secrets with the current
+//	                 FEDISUM_SECRET (keys being retired go in
+//	                 FEDISUM_SECRET_PREVIOUS). Safe while serving; re-run
+//	                 to resume. -check only counts values per key id and
+//	                 exits 1 while any value is not on the current key.
+//	                 -logout-all also deletes every login session.
 package main
 
 import (
@@ -59,6 +66,8 @@ func main() {
 	runID := fs.String("run", "", "reduce: run id")
 	save := fs.Bool("save", false, "reduce: save the result and re-deliver it on the next work tick")
 	startRun := fs.Bool("start", false, "addtoken: also queue a summary run (delivered as a notification)")
+	check := fs.Bool("check", false, "rekey: only count stored values per key id")
+	logoutAll := fs.Bool("logout-all", false, "rekey: also delete every login session")
 	_ = fs.Parse(os.Args[2:])
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
@@ -73,7 +82,7 @@ func main() {
 	case "version":
 		fmt.Println(version)
 		return
-	case "migrate", "serve", "work", "addtoken", "reduce":
+	case "migrate", "serve", "work", "addtoken", "reduce", "rekey":
 	default:
 		usage()
 	}
@@ -110,9 +119,19 @@ func main() {
 	if cmd == "migrate" {
 		return
 	}
-	box, err := secret.New(cfg.MasterKey)
+	box, err := secret.New(cfg.MasterKey, cfg.PreviousKeys...)
 	if err != nil {
 		fatal(log, err)
+	}
+	if cmd == "rekey" {
+		left, err := rekey(ctx, st, box, os.Stdout, *check, *logoutAll)
+		if err != nil {
+			fatal(log, err)
+		}
+		if *check && left > 0 {
+			os.Exit(1)
+		}
+		return
 	}
 	if cmd == "addtoken" {
 		if err := addToken(ctx, st, box, cfg, limits(), *tokHost, *startRun); err != nil {
@@ -359,7 +378,7 @@ func lookupIP(host string) ([]net.IP, error) {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: fedisum {genkey|migrate|serve|work|addtoken|reduce|version} [-config fedisum.json]")
+	fmt.Fprintln(os.Stderr, "usage: fedisum {genkey|migrate|serve|work|addtoken|reduce|rekey|version} [-config fedisum.json]")
 	os.Exit(2)
 }
 

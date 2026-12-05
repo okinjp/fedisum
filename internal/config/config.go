@@ -41,6 +41,10 @@ type Config struct {
 
 	// From environment
 	MasterKey []byte `json:"-"` // FEDISUM_SECRET, base64, >= 32 bytes
+	// PreviousKeys: FEDISUM_SECRET_PREVIOUS (optional, comma-separated
+	// base64), keys being rotated out: they still decrypt and verify, but
+	// nothing new is sealed or signed with them (spec §22.3).
+	PreviousKeys [][]byte `json:"-"`
 }
 
 func Load(path string) (*Config, error) {
@@ -124,6 +128,16 @@ func Load(path string) (*Config, error) {
 		return nil, errors.New("FEDISUM_SECRET must be base64 of at least 32 bytes")
 	}
 	c.MasterKey = key
+	for _, p := range strings.Split(os.Getenv("FEDISUM_SECRET_PREVIOUS"), ",") {
+		if p = strings.TrimSpace(p); p == "" {
+			continue
+		}
+		k, err := base64.StdEncoding.DecodeString(p)
+		if err != nil || len(k) < 32 {
+			return nil, errors.New("FEDISUM_SECRET_PREVIOUS must be comma-separated base64 keys of at least 32 bytes")
+		}
+		c.PreviousKeys = append(c.PreviousKeys, k)
+	}
 	if c.Bot != nil {
 		if c.Bot.Host == "" || c.Bot.TokenEnv == "" {
 			return nil, errors.New("config: bot.host and bot.token_env are required")

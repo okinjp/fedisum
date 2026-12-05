@@ -16,7 +16,7 @@ Misskey のホームタイムラインを「前回見たとき以降」でまと
 
 ```sh
 CGO_ENABLED=0 go build -trimpath -o fedisum ./cmd/fedisum
-export FEDISUM_SECRET=$(./fedisum genkey)   # トークン暗号化とクッキー署名の鍵。なくすと全員再ログイン
+export FEDISUM_SECRET=$(./fedisum genkey)   # トークン暗号化とクッキー署名の鍵。なくすと全員再ログイン(交換は「鍵のローテーション」)
 cp fedisum.example.json fedisum.json       # base_url と providers を編集
 ./fedisum migrate
 ./fedisum serve                            # Web + ワーカー
@@ -152,6 +152,19 @@ bot トークンの権限は `read:account`, `write:notes`(passive の `users/fo
 - 投稿者があとで消したノートも、まとめの期限までは URL と抜粋が残る
 - 掃除は `serve` / `work` の起動時と以後 10分ごと(`store.Cleanup`)。2026-11-28 より前のまとめは起動時に新形式へ変換(本文・`match` は捨てる)、読めないものは削除
 - 旧設定の `keep_raw_days` は無視(廃止)。`fedisum reduce` は終わった run には使えない(中間データが無いため)
+
+## 鍵のローテーション(spec/v1.md §22.3)
+
+`FEDISUM_SECRET` は現行の鍵(暗号化と署名)。引退させる鍵は `FEDISUM_SECRET_PREVIOUS`(カンマ区切り)に入れると、復号とクッキーの検証にだけ使われる。
+
+1. `FEDISUM_SECRET` を新しい鍵(`fedisum genkey`)、`FEDISUM_SECRET_PREVIOUS` を旧い鍵にして再起動
+2. `fedisum rekey`(稼働中に 100 行ずつ再暗号化。中断しても再実行で続きから)。漏洩が疑われるときは `--logout-all` で全ログインセッションも削除
+3. `fedisum rekey -check` が `all stored secrets use the current key` を出す(旧鍵の値が残っていれば終了コード 1)のを確かめる
+4. `FEDISUM_SECRET_PREVIOUS` を外して再起動(旧鍵で署名されたクッキーはここで無効になり、ログインし直しになる)
+
+Docker では `fedisum.env` を書き換えて `docker compose up -d --force-recreate`、rekey は `docker compose exec fedisum /usr/local/bin/fedisum rekey -config /etc/fedisum/fedisum.json`(scratch イメージなのでフルパス。環境変数は env_file から入る)。
+
+鍵の交換は Misskey のトークン漏洩の対策にはならない(漏洩時は Misskey 側でトークンを取り消し、再ログインしてもらう)。
 
 ## 未実装(次にやること)
 
