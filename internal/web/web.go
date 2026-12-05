@@ -28,6 +28,37 @@ import (
 //go:embed templates/*.html
 var tmplFS embed.FS
 
+// staticFS holds the logo and icons (the same mark: a wave narrowed into a
+// short line, white on a purple-to-green tile). icon.png is also the MiAuth
+// app icon when icon_url is unset.
+//
+//go:embed static
+var staticFS embed.FS
+
+// staticFiles maps public paths to embedded files and their types.
+var staticFiles = map[string][2]string{
+	"/favicon.ico":          {"static/favicon.ico", "image/x-icon"},
+	"/logo.svg":             {"static/logo.svg", "image/svg+xml"},
+	"/apple-touch-icon.png": {"static/apple-touch-icon.png", "image/png"},
+	"/icon.png":             {"static/icon.png", "image/png"},
+}
+
+func serveStatic(w http.ResponseWriter, r *http.Request) {
+	f, ok := staticFiles[r.URL.Path]
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	b, err := staticFS.ReadFile(f[0])
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", f[1])
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.Write(b)
+}
+
 const (
 	cookieName  = "fedisum_sess"  // signed login session id (web_sessions row)
 	nextCookie  = "fedisum_next"  // signed "/s/{id}" to return to after MiAuth
@@ -94,7 +125,11 @@ func (s *Server) Handler() http.Handler {
 	}
 	if s.MiAuthURL == nil {
 		s.MiAuthURL = func(host, session string) string {
-			return misskey.MiAuthURL(host, session, s.Cfg.AppName, s.Cfg.IconURL, strings.TrimSuffix(s.Cfg.BaseURL, "/")+"/callback", Permissions(s.Cfg.Bot != nil, s.passive()))
+			icon := s.Cfg.IconURL
+			if icon == "" {
+				icon = strings.TrimSuffix(s.Cfg.BaseURL, "/") + "/icon.png"
+			}
+			return misskey.MiAuthURL(host, session, s.Cfg.AppName, icon, strings.TrimSuffix(s.Cfg.BaseURL, "/")+"/callback", Permissions(s.Cfg.Bot != nil, s.passive()))
 		}
 	}
 	mux := http.NewServeMux()
@@ -107,6 +142,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /daily", s.setDaily)
 	mux.HandleFunc("GET /run/{id}", s.runStatus)
 	mux.HandleFunc("GET /s/{pid}", s.summary)
+	for path := range staticFiles {
+		mux.HandleFunc("GET "+path, serveStatic)
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 	h := secure(mux, originOf(s.Cfg.BaseURL))
 	if s.Cfg.Web.AccessLog != nil && *s.Cfg.Web.AccessLog && s.Log != nil {
@@ -117,7 +155,7 @@ func (s *Server) Handler() http.Handler {
 
 func secure(h http.Handler, origin string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https:; base-uri 'none'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self' https:; base-uri 'none'; frame-ancestors 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		// same-origin, not no-referrer: under no-referrer browsers send
 		// "Origin: null" on POST (Fetch spec, serializing a request origin),

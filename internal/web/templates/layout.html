@@ -1,7 +1,7 @@
-{{define "head"}}<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+{{define "head"}}<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><link rel="icon" href="/favicon.ico" sizes="32x32"><link rel="icon" href="/logo.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>
 body{font-family:system-ui,-apple-system,"Hiragino Sans",sans-serif;max-width:42rem;margin:2rem auto;padding:0 1rem;line-height:1.7;color:#222;background:#fafaf7}
-h1{font-size:1.4rem}h2{font-size:1.1rem;margin-top:2rem}
+h1{font-size:1.4rem;display:flex;align-items:center;gap:.6rem}h1::before{content:"";flex:none;width:2rem;height:2rem;background:url(/logo.svg) center/contain no-repeat}h2{font-size:1.1rem;margin-top:2rem}
 .card{background:#fff;border:1px solid #e5e5e0;border-radius:10px;padding:.9rem 1.2rem;margin:1rem 0}
 .card p,.card form,.card ul{margin:.5rem 0}.card h2{margin:0 0 .5rem}
 .card>:first-child{margin-top:0}.card>:last-child{margin-bottom:0}
