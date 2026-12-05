@@ -80,6 +80,12 @@ func (s *Server) Handler() http.Handler {
 		// recommended: the footer's "おすすめのサービス" (web.recommended,
 		// http(s) URLs checked at startup)
 		"recommended": func() []config.Link { return s.Cfg.Web.Recommended },
+		// Cloudflare's Email Address Obfuscation rewrites acct strings
+		// (@user@host) as "[email protected]" and our CSP blocks its decode
+		// script; these markers exclude the page from it. html/template
+		// drops comments written in templates, so they come from funcs.
+		"emailoff": func() template.HTML { return "<!--email_off-->" },
+		"emailon":  func() template.HTML { return "<!--/email_off-->" },
 	}
 	s.tmpl = template.Must(template.New("").Funcs(funcs).ParseFS(tmplFS, "templates/*.html"))
 	if s.NewClient == nil {

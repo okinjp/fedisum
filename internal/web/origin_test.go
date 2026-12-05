@@ -34,3 +34,15 @@ func TestOriginCheck(t *testing.T) {
 		}
 	}
 }
+
+// Every page is wrapped in Cloudflare's email_off markers, so acct strings
+// (@user@host) are not obfuscated into "[email protected]".
+func TestEmailOffMarkers(t *testing.T) {
+	e := newWebEnv(t, nil)
+	_, ck := e.login("dave")
+	body := e.do("GET", "/", nil, nil, ck).Body.String()
+	off, at, on := strings.Index(body, "<!--email_off-->"), strings.Index(body, "@dave@"), strings.Index(body, "<!--/email_off-->")
+	if off < 0 || at < off || on < at {
+		t.Errorf("markers %d %d %d: %s", off, at, on, body)
+	}
+}

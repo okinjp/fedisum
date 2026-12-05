@@ -8,7 +8,7 @@ a{color:#3b6ea5}input,button{font:inherit;padding:.4rem .7rem}button{cursor:poin
 ul.refs{padding-left:1.1rem;margin:.4rem 0}
 h2.rec{font-size:.95rem;margin:0}
 @media (prefers-color-scheme:dark){body{background:#1b1b1d;color:#ddd}.card{background:#242427;border-color:#333}a{color:#8ab4f8}}
-</style>{{end}}
+</style>{{emailoff}}{{end}}
 {{define "excerpt"}}{{if .Excerpt}} <span class="muted">{{if .CW}}[CW] {{end}}{{.Excerpt}}</span>{{end}}{{end}}
 {{define "foot"}}{{with recommended}}<footer class="card"><h2 class="rec">おすすめのサービス</h2><ul class="refs">{{range .}}<li><a href="{{.URL}}" rel="noopener">{{.Name}}</a>{{if .Description}} <span class="muted">{{.Description}}</span>{{end}}</li>{{end}}</ul></footer>{{end}}
-<p class="muted">fedisum · <a href="https://gitlab.com/okin-jp-group/fedisum">source</a></p></body></html>{{end}}
+<p class="muted">fedisum · <a href="https://gitlab.com/okin-jp-group/fedisum">source</a></p>{{emailon}}</body></html>{{end}}
