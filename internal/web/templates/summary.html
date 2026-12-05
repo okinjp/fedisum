@@ -1,5 +1,5 @@
 {{template "head"}}<title>不在中のまとめ</title></head><body class="wide">
-<h1>不在中のまとめ{{if .Passive}}(簡易モード){{end}}</h1>
+<h1><span>不在中のまとめ{{if .Passive}}(簡易モード){{end}}{{if .MadeMs}}<span class="sub made">{{ms .MadeMs}} 作成</span>{{end}}</span></h1>
 <div class="cols sum"><aside class="side card"><p class="muted">{{.Account}} · {{ms .Period.SinceMs}} 〜 {{ms .Period.UntilMs}}<br>
 {{.Stats.Fetched}}件中 {{.Stats.Summarized}}件を要約(非公開 {{.Stats.ExcludedPrivate}} / bot・#nobot {{.Stats.ExcludedBot}} / 短文 {{.Stats.ExcludedLow}}){{if .Stats.Truncated}} · 上限に達したため一部を省略{{end}}</p>
 {{if .Passive}}<p class="muted">{{.CoverageLine}}<br>

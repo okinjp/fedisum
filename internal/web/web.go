@@ -713,6 +713,7 @@ type summaryView struct {
 	HiddenNotes  int
 	HiddenTopics int
 	ExpiresMs    int64  // when retention deletes this result
+	MadeMs       int64  // when the summary was made (run finished; created while delivering)
 	DeleteURL    string // set when the viewer owns it and may delete it
 	CSRF         string
 }
@@ -758,6 +759,10 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 		end = store.Now() // still delivering
 	}
 	view.ExpiresMs = end + int64(s.resultDays())*24*3600*1000
+	view.MadeMs = run.FinishedMs
+	if view.MadeMs == 0 {
+		view.MadeMs = run.CreatedMs
+	}
 	if run.Mode != store.ModePassive && s.privateResult(&res) {
 		owner, err := s.Store.GetAccount(r.Context(), run.AccountID)
 		if err != nil {
