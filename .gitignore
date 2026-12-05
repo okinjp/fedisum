@@ -3,6 +3,6 @@ dist/
 fedisum.json
 .go/
 .cache/
-compose.yaml
+/compose.yaml
 *.env
-config/
+/config/
