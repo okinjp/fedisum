@@ -58,6 +58,9 @@ type Run struct {
 	// FinishedMs is when the run reached done / failed (0 = unfinished);
 	// retention counts from it.
 	FinishedMs int64
+	// FeedShort: the home timeline ended before the period's start (a
+	// Mastodon home feed keeps only its latest ~800 entries).
+	FeedShort bool
 }
 
 // Delivery DM states (runs.dm_state).
@@ -80,14 +83,15 @@ const (
 // OwnerKey builds the per-user key shared by active and passive runs.
 func OwnerKey(host, userID string) string { return strings.ToLower(host) + "/" + userID }
 
-const runCols = `id,account_id,since_ms,until_ms,state,` + "`cursor`" + `,next_ms,attempts,error,public_id,stats_json,result_json,created_ms,trigger_kind,reply_note_id,reply_user_id,reply_acct,mode,owner_key,dm_state,notice,lang,period_kind,finished_ms`
+const runCols = `id,account_id,since_ms,until_ms,state,` + "`cursor`" + `,next_ms,attempts,error,public_id,stats_json,result_json,created_ms,trigger_kind,reply_note_id,reply_user_id,reply_acct,mode,owner_key,dm_state,notice,lang,period_kind,finished_ms,feed_short`
 
 func scanRun(sc interface{ Scan(...any) error }) (*Run, error) {
 	var r Run
 	var owner, dm, notice, lang, pk sql.NullString
 	var fin sql.NullInt64
+	var short int
 	err := sc.Scan(&r.ID, &r.AccountID, &r.SinceMs, &r.UntilMs, &r.State, &r.Cursor, &r.NextMs, &r.Attempts, &r.Error, &r.PublicID, &r.StatsJSON, &r.ResultJSON, &r.CreatedMs, &r.TriggerKind, &r.ReplyNoteID, &r.ReplyUserID, &r.ReplyAcct, &r.Mode,
-		&owner, &dm, &notice, &lang, &pk, &fin)
+		&owner, &dm, &notice, &lang, &pk, &fin, &short)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -96,6 +100,7 @@ func scanRun(sc interface{ Scan(...any) error }) (*Run, error) {
 	}
 	r.OwnerKey, r.DMState, r.Notice, r.Lang, r.PeriodKind = owner.String, dm.String, notice.String, lang.String, pk.String
 	r.FinishedMs = fin.Int64
+	r.FeedShort = short != 0
 	return &r, nil
 }
 
@@ -687,4 +692,11 @@ func (s *Store) QuotaUsage(ctx context.Context, ownerKey string, limit int) (use
 		nextMs = oldest + QuotaWindow.Milliseconds()
 	}
 	return used, nextMs, nil
+}
+
+// MarkFeedShort records that the run's home timeline ended before the
+// period's start.
+func (s *Store) MarkFeedShort(ctx context.Context, runID string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE runs SET feed_short=1 WHERE id=?`, runID)
+	return err
 }

@@ -19,6 +19,7 @@ import (
 
 	"gitlab.com/okin-jp-group/fedisum/internal/fedi"
 	"gitlab.com/okin-jp-group/fedisum/internal/llm"
+	"gitlab.com/okin-jp-group/fedisum/internal/mastodon"
 	"gitlab.com/okin-jp-group/fedisum/internal/mfm"
 	"gitlab.com/okin-jp-group/fedisum/internal/misskey"
 	"gitlab.com/okin-jp-group/fedisum/internal/mute"
@@ -59,7 +60,9 @@ type Engine struct {
 	LLM       *llm.Chain
 	Opt       Options
 	NewClient func(host, token string) *misskey.Client
-	Log       *slog.Logger
+	// NewMastodon builds the client for accounts with api=mastodon.
+	NewMastodon func(host, token string) *mastodon.Client
+	Log         *slog.Logger
 	// Worker identifies this process in run leases (default: random).
 	Worker string
 }
@@ -85,6 +88,9 @@ func (e *Engine) defaults() {
 	}
 	if e.NewClient == nil {
 		e.NewClient = misskey.New
+	}
+	if e.NewMastodon == nil {
+		e.NewMastodon = mastodon.New
 	}
 	if e.Log == nil {
 		e.Log = slog.Default()
@@ -350,17 +356,18 @@ func (e *Engine) stepFetch(ctx context.Context, c fedi.Reader, r *store.Run) err
 	}
 	var batch []tlNote
 	reachedSince := page.Last
+	stopped := false                // reached the period's start or the note cap
 	for _, it := range page.Items { // the period is [since, until)
 		ms := it.CreatedMs
 		if ms < r.SinceMs {
-			reachedSince = true
+			reachedSince, stopped = true, true
 			break
 		}
 		if ms >= r.UntilMs {
 			continue
 		}
 		if have+len(batch) >= e.Opt.MaxNotes {
-			reachedSince = true
+			reachedSince, stopped = true, true
 			break
 		}
 		if it.Note == nil {
@@ -370,6 +377,13 @@ func (e *Engine) stepFetch(ctx context.Context, c fedi.Reader, r *store.Run) err
 	}
 	if err := e.putTL(ctx, r.ID, batch); err != nil {
 		return err
+	}
+	if page.Last && !stopped {
+		// The timeline ended inside the period: older posts are gone from
+		// the server's home feed, and the page says from when it covers.
+		if err := e.Store.MarkFeedShort(ctx, r.ID); err != nil {
+			return err
+		}
 	}
 	if reachedSince {
 		return e.Store.Advance(ctx, r.ID, store.StateMentions, nil, time.Now().Add(e.Opt.PageDelay).UnixMilli())
@@ -1086,6 +1100,10 @@ type Stats struct {
 	Mentions        int  `json:"mentions"`
 	MentionsHidden  int  `json:"mentions_hidden"`
 	ChunksFailed    int  `json:"chunks_failed,omitempty"` // map chunks dropped (no valid JSON after retries)
+	// FeedFromMs: the home timeline ended inside the period, and the oldest
+	// note it gave was posted then (the period's end when it gave none).
+	// 0 = the timeline reached the period's start.
+	FeedFromMs int64 `json:"feed_from_ms,omitempty"`
 }
 type Result struct {
 	Version int    `json:"version"` // ResultVersion
@@ -1120,6 +1138,12 @@ func (e *Engine) finish(ctx context.Context, src Source, r *store.Run, out reduc
 	var st Stats
 	st.Fetched = len(notes)
 	st.Truncated = len(notes) >= e.Opt.MaxNotes
+	if r.FeedShort && !passive {
+		st.FeedFromMs = r.UntilMs
+		for _, n := range notes {
+			st.FeedFromMs = min(st.FeedFromMs, n.CreatedMs)
+		}
+	}
 	private := false
 	for i, rn := range rows {
 		byID[notes[i].ID] = notes[i]

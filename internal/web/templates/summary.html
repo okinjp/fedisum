@@ -3,7 +3,7 @@
 {{template "head"}}<title>不在中のまとめ</title></head><body class="wide">
 <h1><span>不在中のまとめ{{if .Passive}}(簡易モード){{end}}{{if .MadeMs}}<span class="sub made">{{ms .MadeMs}} 作成</span>{{end}}</span></h1>
 <div class="cols sum"><aside class="side card"><p class="muted">{{.Account}} · {{ms .Period.SinceMs}} 〜 {{ms .Period.UntilMs}}<br>
-{{.Stats.Fetched}}件中 {{.Stats.Summarized}}件を要約(非公開 {{.Stats.ExcludedPrivate}} / bot・#nobot {{.Stats.ExcludedBot}} / 短文 {{.Stats.ExcludedLow}}){{if .Stats.Truncated}} · 上限に達したため一部を省略{{end}}</p>
+{{.Stats.Fetched}}件中 {{.Stats.Summarized}}件を要約(非公開 {{.Stats.ExcludedPrivate}} / bot・#nobot {{.Stats.ExcludedBot}} / 短文 {{.Stats.ExcludedLow}}){{if .Stats.Truncated}} · 上限に達したため一部を省略{{end}}{{if .Stats.FeedFromMs}}<br>{{ms .Stats.FeedFromMs}} より前のノートは、サーバーのホームタイムラインに残っていなかったため含まれていません。{{end}}</p>
 {{if .Passive}}<p class="muted">{{.CoverageLine}}<br>
 フォロー一覧と各フォロー先のノートから作った擬似タイムラインです。チャンネル・リスト・あなた自身の投稿は含みません。{{if or .HiddenNotes .HiddenTopics}}<br>あなたのミュート・ブロック・ミュートワード・リノートミュート・チャンネルミュートにより、ノート {{.HiddenNotes}}件{{if .HiddenTopics}}・話題 {{.HiddenTopics}}件{{end}}を非表示にしました。{{end}}
 {{if .NoChannels}}チャンネルミュートは、登録時に「チャンネルを見る」権限がなかったため反映していません(ログインし直すと反映されます)。<br>{{end}}要約文(見出しと各話題の説明)はミュート設定を読む前に作ったため、ミュート対象の話題に触れていることがあります。</p>{{end}}

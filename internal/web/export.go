@@ -62,6 +62,9 @@ type exportDoc struct {
 	Fetched   int             `json:"fetched"`
 	Summarize int             `json:"summarized"`
 	Hidden    int             `json:"hidden_notes,omitempty"` // passive: hidden by the viewer's mutes
+	// FeedFrom: the home timeline held nothing older than this (the
+	// period's earlier part is missing); absent when it reached the start.
+	FeedFrom string `json:"feed_from,omitempty"`
 }
 
 func exNote(n pipeline.NoteRef) exportNote {
@@ -75,6 +78,9 @@ func buildExport(v *summaryView) exportDoc {
 		Since: rfc(v.Period.SinceMs), Until: rfc(v.Period.UntilMs), Made: rfc(v.MadeMs), Expires: rfc(v.ExpiresMs),
 		Headline: v.Headline, Topics: []exportTopic{}, Notable: []exportNotable{},
 		Fetched: v.Stats.Fetched, Summarize: v.Stats.Summarized, Hidden: v.HiddenNotes}
+	if v.Stats.FeedFromMs > 0 {
+		d.FeedFrom = rfc(v.Stats.FeedFromMs)
+	}
 	for _, t := range v.Topics {
 		et := exportTopic{Title: t.Title, Importance: t.Importance, Summary: t.Summary, Notes: []exportNote{}}
 		for _, n := range t.Notes {
@@ -137,6 +143,9 @@ func renderMarkdown(d exportDoc) string {
 	short := func(s string) string { t, _ := time.Parse(time.RFC3339, s); return t.Format("2006-01-02 15:04") }
 	b.WriteString("# 不在中のまとめ\n\n")
 	fmt.Fprintf(&b, "- アカウント: %s\n- 期間: %s 〜 %s\n- 作成: %s\n- %d件中 %d件を要約\n\n", mdEscape(d.Account), short(d.Since), short(d.Until), short(d.Made), d.Fetched, d.Summarize)
+	if d.FeedFrom != "" {
+		fmt.Fprintf(&b, "%s より前のノートは、サーバーのホームタイムラインに残っていなかったため含まれていません。\n\n", short(d.FeedFrom))
+	}
 	b.WriteString(mdLLM(d.Headline) + "\n")
 	if len(d.Topics) > 0 {
 		b.WriteString("\n## 目次\n\n")

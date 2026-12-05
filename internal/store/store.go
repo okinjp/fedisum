@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS accounts (
   filters_ms BIGINT,
   daily_hour SMALLINT,
   daily_last_ms BIGINT,
+  api VARCHAR(16) NOT NULL DEFAULT 'misskey',
   created_ms BIGINT NOT NULL,
   UNIQUE (host, remote_user_id)
 );
@@ -66,6 +67,7 @@ CREATE TABLE IF NOT EXISTS runs (
   lang VARCHAR(8),
   period_kind VARCHAR(12),
   finished_ms BIGINT,
+  feed_short SMALLINT NOT NULL DEFAULT 0,
   created_ms BIGINT NOT NULL,
   updated_ms BIGINT NOT NULL
 );
@@ -173,6 +175,10 @@ var migrations = []struct{ probe, alter string }{
 	// time, and when the last one was started).
 	{`SELECT daily_hour FROM accounts WHERE 1=0`, `ALTER TABLE accounts ADD COLUMN daily_hour SMALLINT`},
 	{`SELECT daily_last_ms FROM accounts WHERE 1=0`, `ALTER TABLE accounts ADD COLUMN daily_last_ms BIGINT`},
+	// 2026-12-06: the API an account reads with ("misskey" / "mastodon"),
+	// and runs whose home timeline ended before the period's start.
+	{`SELECT api FROM accounts WHERE 1=0`, `ALTER TABLE accounts ADD COLUMN api VARCHAR(16) NOT NULL DEFAULT 'misskey'`},
+	{`SELECT feed_short FROM runs WHERE 1=0`, `ALTER TABLE runs ADD COLUMN feed_short SMALLINT NOT NULL DEFAULT 0`},
 }
 
 // dropped lists tables of older versions that Migrate removes (DROP TABLE
@@ -337,13 +343,21 @@ type Account struct {
 	// summary, NULL when off; DailyLastMs when the last one was started.
 	DailyHour   sql.NullInt64
 	DailyLastMs sql.NullInt64
+	// API is the API the token reads ("misskey", "mastodon"; "" = misskey).
+	API string
 }
 
-const accountCols = `id,host,remote_user_id,username,token_enc,settings_json,last_until_ms,filters_json,filters_ms,daily_hour,daily_last_ms`
+// API names stored in accounts.api.
+const (
+	APIMisskey  = "misskey"
+	APIMastodon = "mastodon"
+)
+
+const accountCols = `id,host,remote_user_id,username,token_enc,settings_json,last_until_ms,filters_json,filters_ms,daily_hour,daily_last_ms,api`
 
 func scanAccount(sc interface{ Scan(...any) error }) (*Account, error) {
 	var a Account
-	err := sc.Scan(&a.ID, &a.Host, &a.RemoteUserID, &a.Username, &a.TokenEnc, &a.SettingsJSON, &a.LastUntilMs, &a.FiltersJSON, &a.FiltersMs, &a.DailyHour, &a.DailyLastMs)
+	err := sc.Scan(&a.ID, &a.Host, &a.RemoteUserID, &a.Username, &a.TokenEnc, &a.SettingsJSON, &a.LastUntilMs, &a.FiltersJSON, &a.FiltersMs, &a.DailyHour, &a.DailyLastMs, &a.API)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -371,15 +385,19 @@ func (s *Store) SetFiltersAt(ctx context.Context, accountID, filters string, ms 
 func (s *Store) UpsertAccount(ctx context.Context, a Account) (string, error) {
 	var id string
 	err := s.DB.QueryRowContext(ctx, `SELECT id FROM accounts WHERE host=? AND remote_user_id=?`, a.Host, a.RemoteUserID).Scan(&id)
+	api := a.API
+	if api == "" {
+		api = APIMisskey
+	}
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		_, err = s.DB.ExecContext(ctx, `INSERT INTO accounts(id,host,remote_user_id,username,token_enc,settings_json,created_ms) VALUES(?,?,?,?,?,?,?)`,
-			a.ID, a.Host, a.RemoteUserID, a.Username, a.TokenEnc, "{}", Now())
+		_, err = s.DB.ExecContext(ctx, `INSERT INTO accounts(id,host,remote_user_id,username,token_enc,settings_json,api,created_ms) VALUES(?,?,?,?,?,?,?,?)`,
+			a.ID, a.Host, a.RemoteUserID, a.Username, a.TokenEnc, "{}", api, Now())
 		return a.ID, err
 	case err != nil:
 		return "", err
 	}
-	_, err = s.DB.ExecContext(ctx, `UPDATE accounts SET token_enc=?, username=? WHERE id=?`, a.TokenEnc, a.Username, id)
+	_, err = s.DB.ExecContext(ctx, `UPDATE accounts SET token_enc=?, username=?, api=? WHERE id=?`, a.TokenEnc, a.Username, api, id)
 	return id, err
 }
 

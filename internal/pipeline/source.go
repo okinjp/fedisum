@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"gitlab.com/okin-jp-group/fedisum/internal/fedi"
+	"gitlab.com/okin-jp-group/fedisum/internal/fedi/mdreader"
 	"gitlab.com/okin-jp-group/fedisum/internal/fedi/mkreader"
 	"gitlab.com/okin-jp-group/fedisum/internal/mute"
 	"gitlab.com/okin-jp-group/fedisum/internal/norm"
@@ -94,7 +95,13 @@ func (e *Engine) source(ctx context.Context, r *store.Run) (Source, error) {
 	if err != nil {
 		return nil, setupErr("token decrypt failed")
 	}
-	return &htlSource{e: e, acc: acc, c: mkreader.New(e.NewClient(acc.Host, tok))}, nil
+	switch acc.API {
+	case "", store.APIMisskey:
+		return &htlSource{e: e, acc: acc, c: mkreader.New(e.NewClient(acc.Host, tok))}, nil
+	case store.APIMastodon:
+		return &htlSource{e: e, acc: acc, c: mdreader.New(e.NewMastodon(acc.Host, tok))}, nil
+	}
+	return nil, setupErr("unknown api " + acc.API)
 }
 
 // ---- active: the user's own home timeline ----
@@ -112,7 +119,8 @@ func (s *htlSource) Owner() string                       { return "@" + s.acc.Us
 func (s *htlSource) FirstState() string                  { return store.StateFetching }
 func (s *htlSource) Policy(base norm.Policy) norm.Policy { return base }
 
-// Lang follows the user's own language setting (i.lang).
+// Lang follows the user's own language setting (Misskey i.lang,
+// Mastodon source.language).
 func (s *htlSource) Lang(ctx context.Context) (string, error) {
 	me, err := s.c.Me(ctx)
 	if err != nil {
