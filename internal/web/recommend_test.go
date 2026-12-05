@@ -109,3 +109,17 @@ func TestSourceFooter(t *testing.T) {
 		}
 	}
 }
+
+// web.rel_me puts hidden <link rel="me"> into every page's head, also for
+// visitors who are not logged in (Misskey fetches the page anonymously).
+func TestRelMe(t *testing.T) {
+	e := newWebEnv(t, &config.Config{Web: config.Web{RelMe: []string{"https://mi.example/@fedisum"}}})
+	body := e.do("GET", "/", nil, nil).Body.String()
+	if !strings.Contains(body, `<link rel="me" href="https://mi.example/@fedisum">`) {
+		t.Errorf("no rel=me: %s", body[:min(len(body), 600)])
+	}
+	e2 := newWebEnv(t, nil)
+	if strings.Contains(e2.do("GET", "/", nil, nil).Body.String(), `rel="me"`) {
+		t.Error("rel=me without config")
+	}
+}

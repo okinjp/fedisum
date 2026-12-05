@@ -329,7 +329,16 @@ type Web struct {
 	// SourceURL: the footer's "source" link to this instance's source code
 	// (http / https). Empty = no link; set it when the repository is public.
 	SourceURL string `json:"source_url"`
+	// RelMe: URLs put in every page's <head> as <link rel="me"> (not shown).
+	// Misskey / Mastodon mark a profile field linking here as verified when
+	// the page links back to the profile, e.g. the bot's
+	// "https://misskey.example/@fedisum" (Misskey compares the href with
+	// the profile URL exactly). https only, at most MaxRelMe.
+	RelMe []string `json:"rel_me"`
 }
+
+// MaxRelMe caps web.rel_me.
+const MaxRelMe = 8
 
 // Link is one recommended service: Name is the link text, URL its target
 // (http / https only), Description an optional line after it.
@@ -362,6 +371,15 @@ func (w *Web) defaults() error {
 	if w.SourceURL != "" {
 		if err := (Link{Name: "source", URL: w.SourceURL}).validate(); err != nil {
 			return fmt.Errorf("config: web.source_url: %w", err)
+		}
+	}
+	if len(w.RelMe) > MaxRelMe {
+		return fmt.Errorf("config: web.rel_me: at most %d URLs", MaxRelMe)
+	}
+	for i, r := range w.RelMe {
+		u, err := url.Parse(r)
+		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+			return fmt.Errorf("config: web.rel_me[%d]: %q must be an https URL with a host", i, r)
 		}
 	}
 	return nil

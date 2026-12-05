@@ -18,6 +18,7 @@
   },
   "web": {
     "source_url": "",
+    "rel_me": [],
     "recommended": [
       {
         "name": "notestock",

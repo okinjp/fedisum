@@ -225,3 +225,20 @@ func TestLoadSourceURL(t *testing.T) {
 		}
 	}
 }
+
+// web.rel_me: https only, at most MaxRelMe.
+func TestLoadRelMe(t *testing.T) {
+	setSecret(t)
+	if c, err := Load(write(t, minimal+`,"web":{"rel_me":["https://mi.example/@fedisum"]}}`)); err != nil || len(c.Web.RelMe) != 1 {
+		t.Errorf("set: %+v %v", c, err)
+	}
+	for _, u := range []string{"http://mi.example/@a", "javascript:alert(1)", "https://u:p@x.example/", "mi.example/@a"} {
+		if _, err := Load(write(t, minimal+`,"web":{"rel_me":["`+u+`"]}}`)); err == nil || !strings.Contains(err.Error(), "web.rel_me") {
+			t.Errorf("%q accepted: %v", u, err)
+		}
+	}
+	many := `"https://a.example/@a"` + strings.Repeat(`,"https://a.example/@a"`, MaxRelMe)
+	if _, err := Load(write(t, minimal+`,"web":{"rel_me":[`+many+`]}}`)); err == nil {
+		t.Error("too many accepted")
+	}
+}

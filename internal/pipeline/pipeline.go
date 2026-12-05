@@ -559,13 +559,13 @@ func (e *Engine) stepScreen(ctx context.Context, src Source, r *store.Run) error
 	for _, n := range notes {
 		ex[n.ID] = norm.Decide(n, pol, known[n.AuthorID])
 	}
-	// Self-reply threads count as one note (their first one).
+	// Reply chains (conversations) count as one note (their first one).
 	before := make([]norm.NormNote, len(notes))
 	copy(before, notes)
 	notes = norm.MergeThreads(notes, ex)
 	var changed []store.RunNote
 	for i, n := range notes {
-		if n.ThreadText != before[i].ThreadText || n.ThreadPrivate != before[i].ThreadPrivate {
+		if n.ThreadText != before[i].ThreadText || n.ThreadPrivate != before[i].ThreadPrivate || n.ThreadCount != before[i].ThreadCount {
 			j, _ := json.Marshal(n)
 			changed = append(changed, store.RunNote{NoteID: n.ID, Kind: "tl", CreatedMs: rows[i].CreatedMs, AuthorID: n.AuthorID, NormJSON: string(j)})
 		}
@@ -1067,6 +1067,18 @@ type NoteRef struct {
 	// and its channel.
 	RenotedBy []string `json:"renoted_by,omitempty"`
 	Channel   string   `json:"channel,omitempty"`
+	// Thread: replies merged into this note's conversation (shown as
+	// "会話 N件" with the note itself); 0 for a single note.
+	Thread int `json:"thread,omitempty"`
+}
+
+// ConvSize is the number of notes in the note's conversation (itself and
+// the merged replies), 0 for a single note.
+func (n NoteRef) ConvSize() int {
+	if n.Thread == 0 {
+		return 0
+	}
+	return n.Thread + 1
 }
 
 // MuteNote is the note as the mute filters see it. Muted words can only be
@@ -1092,7 +1104,7 @@ type Stats struct {
 	ExcludedPrivate int  `json:"excluded_private"`
 	ExcludedBot     int  `json:"excluded_bot"`
 	ExcludedLow     int  `json:"excluded_low"`
-	MergedReplies   int  `json:"merged_replies"` // self-replies merged into their thread's first note
+	MergedReplies   int  `json:"merged_replies"` // replies merged into their conversation's first note
 	Truncated       bool `json:"truncated"`
 	Mentions        int  `json:"mentions"`
 	MentionsHidden  int  `json:"mentions_hidden"`
@@ -1228,7 +1240,7 @@ func (e *Engine) finish(ctx context.Context, src Source, r *store.Run, out reduc
 // noteRef is what the result keeps of a note: URL, excerpt and author.
 func (e *Engine) noteRef(n norm.NormNote, src Source) NoteRef {
 	return NoteRef{URL: n.URL, Excerpt: mfm.Excerpt(n.Text, n.CW, n.HasCW, e.Opt.ExcerptChars), CW: n.HasCW,
-		Author: n.Author, Acct: canonAcct(n.Author, src.CacheHost())}
+		Author: n.Author, Acct: canonAcct(n.Author, src.CacheHost()), Thread: n.ThreadCount}
 }
 
 // ---- deliver ----

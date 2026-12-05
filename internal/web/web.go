@@ -119,6 +119,8 @@ func (s *Server) Handler() http.Handler {
 		"recommended": func() []config.Link { return s.Cfg.Web.Recommended },
 		// sourceURL: the footer's "source" link (web.source_url; empty = none)
 		"sourceURL": func() string { return s.Cfg.Web.SourceURL },
+		// relMe: <link rel="me"> targets in <head> (web.rel_me)
+		"relMe": func() []string { return s.Cfg.Web.RelMe },
 		// Cloudflare's Email Address Obfuscation rewrites acct strings
 		// (@user@host) as "[email protected]" and our CSP blocks its decode
 		// script; these markers exclude the page from it. html/template
@@ -717,6 +719,7 @@ type summaryView struct {
 	ExpiresMs    int64  // when retention deletes this result
 	MadeMs       int64  // when the summary was made (run finished; created while delivering)
 	DeleteURL    string // set when the viewer owns it and may delete it
+	DownloadURL  string // "/s/{pid}": ?dl=md / ?dl=json download the page
 	CSRF         string
 }
 
@@ -832,6 +835,13 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 		view.DeleteURL = "/s/" + pid + "/delete"
 		view.CSRF = s.csrfToken(r)
 	}
+	if dl := r.URL.Query().Get("dl"); dl != "" {
+		if !writeExport(w, &view, dl) {
+			http.Error(w, "unknown download format", http.StatusBadRequest)
+		}
+		return
+	}
+	view.DownloadURL = "/s/" + pid
 	s.render(w, r, "summary.html", view)
 }
 

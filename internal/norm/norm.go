@@ -51,10 +51,22 @@ type NormNote struct {
 	// ThreadPrivate: a followers-only reply was merged into this note, so
 	// the merged text may only go to a local model.
 	ThreadPrivate bool `json:"thread_private,omitempty"`
+	// ThreadCount: replies merged into this conversation head (0 = none).
+	ThreadCount int `json:"thread_count,omitempty"`
 }
 
 // MaxThreadRunes caps a merged self-reply thread's text (3 notes' worth).
 const MaxThreadRunes = 3 * MaxTextRunes
+
+// MaxConvRunes caps a merged conversation with more than one author.
+const MaxConvRunes = 6 * MaxTextRunes
+
+// MaxConvReplies: replies kept in a merged text; more keep the first
+// convKeepFirst and the latest ones.
+const (
+	MaxConvReplies = 7
+	convKeepFirst  = 3
+)
 
 // NeedsLocal reports whether the note's LLM input contains followers-only
 // text (the note itself or a merged reply), which only a local model may see.
@@ -70,7 +82,7 @@ const (
 	ExcludedBot     = "bot"
 	ExcludedNoBot   = "nobot"
 	ExcludedLow     = "low_signal"
-	// ExcludedThread: a self-reply merged into its thread's first note.
+	// ExcludedThread: a reply merged into its conversation's first note.
 	ExcludedThread = "thread"
 )
 
@@ -278,29 +290,36 @@ func truncRunes(s string, n int) string {
 	return string(r[:n])
 }
 
-// MergeThreads folds self-reply threads into their first note: a note whose
-// ReplyID points (directly or through other such notes) to a note of the
-// same author in notes is merged into that thread's first note, which then
-// counts as one note. decisions maps note id to Decide's verdict and is
+// MergeThreads folds reply chains into their first note: a note whose
+// ReplyID points (directly or through other such notes) to a note in notes
+// is merged into that conversation's first note (its root in this run),
+// which then counts as one note. Since 2026-12-05 this covers replies by
+// anyone, not only the author's own (a self-reply thread is the special
+// case with one author). decisions maps note id to Decide's verdict and is
 // updated in place: merged replies become ExcludedThread. It returns the
-// notes with ThreadText / ThreadPrivate set on thread heads (cleared on all
-// others), in the input order.
+// notes with ThreadText / ThreadPrivate / ThreadCount set on conversation
+// heads (cleared on all others), in the input order.
 //
 // Rules (privacy first):
 //   - only notes that are summarized on their own (Included) or only short
-//     (ExcludedLow) take part; a head that is merely short becomes Included
-//     when a reply is merged into it;
+//     (ExcludedLow) take part; a note excluded for any other reason (bot,
+//     #nobot, private, CW) breaks the chain there: its replies start their
+//     own conversation; a head that is merely short becomes Included when
+//     a reply is merged into it;
 //   - CW notes take part in neither direction (their body never reaches
 //     the LLM, and a merged text would expose it under the head's line);
 //   - a followers-only reply marks the head ThreadPrivate, so the merged
-//     text goes to a local model only (a followers reply can be Included
-//     only when the policy allows followers at all);
-//   - replies are appended oldest first; the merged text is capped at
-//     MaxThreadRunes; counts (reactions, renotes) stay the head's own.
+//     text goes to a local model only;
+//   - replies are appended oldest first, joined by " / "; with more than
+//     one author each reply is prefixed "@author: " (and "@author→@parent: "
+//     when it answers an earlier reply than the one before it); more than
+//     MaxConvReplies replies keep the first and the latest ones around a
+//     "(N件省略)" marker; the text is capped at MaxThreadRunes (one author)
+//     or MaxConvRunes; counts (reactions, renotes) stay the head's own.
 func MergeThreads(notes []NormNote, decisions map[string]string) []NormNote {
 	byID := map[string]int{}
 	for i := range notes {
-		notes[i].ThreadText, notes[i].ThreadPrivate = "", false
+		notes[i].ThreadText, notes[i].ThreadPrivate, notes[i].ThreadCount = "", false, 0
 		byID[notes[i].ID] = i
 	}
 	usable := func(n NormNote) bool {
@@ -309,9 +328,9 @@ func MergeThreads(notes []NormNote, decisions map[string]string) []NormNote {
 	}
 	head := func(i int) int {
 		cur := i
-		for steps := 0; steps < 100; steps++ {
+		for steps := 0; steps < 1000; steps++ {
 			p, ok := byID[notes[cur].ReplyID]
-			if !ok || notes[cur].ReplyID == "" || notes[p].AuthorID != notes[i].AuthorID || !usable(notes[p]) {
+			if !ok || notes[cur].ReplyID == "" || p == cur || !usable(notes[p]) {
 				return cur
 			}
 			cur = p
@@ -341,17 +360,47 @@ func MergeThreads(notes []NormNote, decisions map[string]string) []NormNote {
 			}
 			return x.ID < y.ID
 		})
-		parts := []string{notes[h].Text}
+		multi := false
 		for _, c := range cs {
-			if t := strings.TrimSpace(notes[c].Text); t != "" {
-				parts = append(parts, t)
+			if notes[c].AuthorID != notes[h].AuthorID {
+				multi = true
 			}
 			if notes[c].Vis == "followers" {
 				notes[h].ThreadPrivate = true
 			}
 			decisions[notes[c].ID] = ExcludedThread
 		}
-		notes[h].ThreadText = truncRunes(strings.Join(parts, " / "), MaxThreadRunes)
+		parts := []string{notes[h].Text}
+		prev := notes[h].ID
+		for k, c := range cs {
+			if len(cs) > MaxConvReplies && k == convKeepFirst {
+				parts = append(parts, "("+itoa(len(cs)-MaxConvReplies)+"件省略)")
+			}
+			if len(cs) > MaxConvReplies && k >= convKeepFirst && k < len(cs)-(MaxConvReplies-convKeepFirst) {
+				prev = notes[c].ID
+				continue
+			}
+			t := strings.TrimSpace(notes[c].Text)
+			if multi {
+				who := notes[c].Author
+				if notes[c].ReplyID != prev {
+					if p, ok := byID[notes[c].ReplyID]; ok {
+						who += "→" + notes[p].Author
+					}
+				}
+				t = who + ": " + t
+			}
+			prev = notes[c].ID
+			if strings.TrimSpace(notes[c].Text) != "" {
+				parts = append(parts, t)
+			}
+		}
+		limit := MaxThreadRunes
+		if multi {
+			limit = MaxConvRunes
+		}
+		notes[h].ThreadText = truncRunes(strings.Join(parts, " / "), limit)
+		notes[h].ThreadCount = len(cs)
 		if decisions[notes[h].ID] == ExcludedLow {
 			decisions[notes[h].ID] = Included
 		}

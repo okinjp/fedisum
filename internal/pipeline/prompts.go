@@ -39,6 +39,7 @@ var promptsJA = prompts{
 - weight は話題の盛り上がり(ノート数・反応数)を1〜5で。
 - 雑談や単発の独り言は「その他の雑談」に1つにまとめてよい。
 - [CW: …] のノートは CW の見出しだけを根拠にし、中身を推測しない。
+- 本文が「 / 」で区切られた行は返信の連なり(会話)を1行にまとめたもの。「@著者: 」は返信した人、「@A→@B: 」は A が B に返信したことを表す。個々の発言を並べず、会話の論点・結論として話題に入れる。
 - 日付・時刻は「明日」などの相対表現にせず、本文にある絶対日付(例: 11/25 23:59)を残す。
 - URL やリンクは書かない。
 - 個人を攻撃・評価する表現は使わない。日本語で書く。`,
@@ -48,6 +49,7 @@ var promptsJA = prompts{
 {"headline":"期間全体を1〜2文で","topics":[{"title":"","summary":"3文以内","from":[0,3],"importance":3}],"notable":[{"note_id":"","reason":"見逃すと惜しい理由を1文"}]}
 規則:
 - from には、その話題にまとめた候補の番号 i をすべて入れる。1つの候補は1つの話題にだけ入れる。
+- 候補に含まれる会話(返信の連なり)は、発言の羅列ではなく、期間全体のまとめの中での論点・結論として書く。
 - 分野が重なる候補は必ず統合する(例:「技術」「開発」「ソフトウェア」「ツール」は1つの話題にする)。見出しどうしが言い換えに見えるなら統合が足りない。
 - topics は重要度順に最大10件。importance は1〜5。
 - notable.note_id には入力に実在するIDだけを使う。
@@ -71,6 +73,7 @@ Rules:
 - weight is how active the topic is (number of notes, reactions), 1-5.
 - Small talk and one-off remarks may be grouped into a single "Other chatter" topic.
 - For notes shown as [CW: ...], rely only on the CW label; do not guess the hidden content.
+- A line whose text is split by " / " is a reply chain (a conversation) folded into one line. "@author: " marks who replied, "@A→@B: " that A replied to B. Do not list the individual remarks; put the conversation's points and conclusion into the topic.
 - Keep absolute dates and times from the text (e.g. 11/25 23:59); do not turn them into "tomorrow" etc.
 - Do not write URLs or links.
 - Do not attack or judge individuals. Write in English.`,
@@ -80,6 +83,7 @@ Merge candidates about the same field or the same event and output only the foll
 {"headline":"the whole period in 1-2 sentences","topics":[{"title":"","summary":"at most 3 sentences","from":[0,3],"importance":3}],"notable":[{"note_id":"","reason":"one sentence on why it is worth not missing"}]}
 Rules:
 - from lists every candidate number i merged into the topic. Each candidate goes into one topic only.
+- Write conversations (reply chains) in the candidates as points and conclusions within the summary of the whole period, not as a list of remarks.
 - Always merge candidates whose fields overlap (e.g. "tech", "development", "software", "tools" become one topic). Headings that look like paraphrases of each other mean the merge is incomplete.
 - At most 10 topics, most important first. importance is 1-5.
 - notable.note_id must be an ID that appears in the input.

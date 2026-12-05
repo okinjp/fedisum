@@ -102,15 +102,16 @@ func TestFromNoteFields(t *testing.T) {
 	}
 }
 
-// Self-reply threads fold into their first note (spec §4).
+// Reply chains fold into their first note (spec §4): one author keeps the
+// plain " / " text; with more authors each reply carries "@author: ".
 func TestMergeThreads(t *testing.T) {
 	notes := []NormNote{
-		{ID: "h", AuthorID: "a", Vis: "public", Text: "スレッドを始めます", CreatedMs: 1},
-		{ID: "c2", AuthorID: "a", Vis: "public", Text: "その2", ReplyID: "c1", CreatedMs: 3},
-		{ID: "c1", AuthorID: "a", Vis: "public", Text: "その1", ReplyID: "h", CreatedMs: 2},
-		{ID: "cf", AuthorID: "a", Vis: "followers", Text: "フォロワー向けの続き", ReplyID: "h", CreatedMs: 4},
-		{ID: "cw", AuthorID: "a", Vis: "public", Text: "隠した続き", HasCW: true, ReplyID: "h", CreatedMs: 5},
-		{ID: "other", AuthorID: "b", Vis: "public", Text: "他人の返信", ReplyID: "h", CreatedMs: 6},
+		{ID: "h", AuthorID: "a", Author: "@a", Vis: "public", Text: "スレッドを始めます", CreatedMs: 1},
+		{ID: "c2", AuthorID: "a", Author: "@a", Vis: "public", Text: "その2", ReplyID: "c1", CreatedMs: 3},
+		{ID: "c1", AuthorID: "a", Author: "@a", Vis: "public", Text: "その1", ReplyID: "h", CreatedMs: 2},
+		{ID: "cf", AuthorID: "a", Author: "@a", Vis: "followers", Text: "フォロワー向けの続き", ReplyID: "h", CreatedMs: 4},
+		{ID: "cw", AuthorID: "a", Author: "@a", Vis: "public", Text: "隠した続き", HasCW: true, ReplyID: "h", CreatedMs: 5},
+		{ID: "other", AuthorID: "b", Author: "@b", Vis: "public", Text: "他人の返信", ReplyID: "h", CreatedMs: 6},
 		{ID: "lowh", AuthorID: "c", Vis: "public", Text: "ok", CreatedMs: 1},
 		{ID: "lowc", AuthorID: "c", Vis: "public", Text: "続きの長い説明です", ReplyID: "lowh", CreatedMs: 2},
 		{ID: "privh", AuthorID: "d", Vis: "followers", Text: "非公開の先頭", CreatedMs: 1},
@@ -120,10 +121,10 @@ func TestMergeThreads(t *testing.T) {
 		"lowh": ExcludedLow, "lowc": Included, "privh": ExcludedPrivate, "pubc": Included}
 	out := MergeThreads(notes, dec)
 	h := out[0]
-	if h.ThreadText != "スレッドを始めます / その1 / その2 / フォロワー向けの続き" || !h.ThreadPrivate || !h.NeedsLocal() {
+	if h.ThreadText != "スレッドを始めます / @a: その1 / @a: その2 / @a→@a: フォロワー向けの続き / @b→@a: 他人の返信" || !h.ThreadPrivate || !h.NeedsLocal() || h.ThreadCount != 4 {
 		t.Errorf("head: %q private=%v", h.ThreadText, h.ThreadPrivate)
 	}
-	for id, want := range map[string]string{"c1": ExcludedThread, "c2": ExcludedThread, "cf": ExcludedThread, "cw": Included, "other": Included,
+	for id, want := range map[string]string{"c1": ExcludedThread, "c2": ExcludedThread, "cf": ExcludedThread, "cw": Included, "other": ExcludedThread,
 		"lowh": Included, "lowc": ExcludedThread, "privh": ExcludedPrivate, "pubc": Included} {
 		if dec[id] != want {
 			t.Errorf("%s: %q want %q", id, dec[id], want)
@@ -150,5 +151,34 @@ func TestMergeThreads(t *testing.T) {
 	}
 	if r := MergeThreads(long, dl); len([]rune(r[0].ThreadText)) != MaxThreadRunes {
 		t.Errorf("cap: %d", len([]rune(r[0].ThreadText)))
+	}
+}
+
+// A long conversation keeps the first and the latest replies around an
+// omission marker; a bot (excluded) note in the middle splits the chain.
+func TestMergeConversation(t *testing.T) {
+	var ns []NormNote
+	dec := map[string]string{}
+	prev := ""
+	for i := 0; i < 12; i++ {
+		id := "n" + itoa(i)
+		au := []string{"a", "b"}[i%2]
+		ns = append(ns, NormNote{ID: id, AuthorID: au, Author: "@" + au, Vis: "public", Text: "発言" + itoa(i), ReplyID: prev, CreatedMs: int64(i)})
+		dec[id] = Included
+		prev = id
+	}
+	out := MergeThreads(ns, dec)
+	want := "発言0 / @b: 発言1 / @a: 発言2 / @b: 発言3 / (4件省略) / @a: 発言8 / @b: 発言9 / @a: 発言10 / @b: 発言11"
+	if out[0].ThreadText != want || out[0].ThreadCount != 11 {
+		t.Errorf("got %q (%d)", out[0].ThreadText, out[0].ThreadCount)
+	}
+	dec2 := map[string]string{}
+	for id := range dec {
+		dec2[id] = Included
+	}
+	dec2["n5"] = ExcludedBot
+	out = MergeThreads(ns, dec2)
+	if out[0].ThreadCount != 4 || out[6].ThreadCount != 5 || dec2["n6"] != Included || dec2["n5"] != ExcludedBot {
+		t.Errorf("split: %d %d %q", out[0].ThreadCount, out[6].ThreadCount, dec2["n6"])
 	}
 }
