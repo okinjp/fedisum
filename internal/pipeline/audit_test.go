@@ -452,7 +452,7 @@ func TestThreadMerged(t *testing.T) {
 			mapIn = c.user
 		}
 	}
-	if !strings.Contains(mapIn, "新しいエディタを試しています / 続き1: 起動が速い / 続き2: 拡張が少ない") || strings.Contains(mapIn, "[n:n00010]") {
+	if !strings.Contains(mapIn, "新しいエディタを試しています / 続き1: 起動が速い / 続き2: 拡張が少ない") || strings.Contains(mapIn, "[n:") || strings.Count(mapIn, "\n") != 1 {
 		t.Errorf("map input:\n%s", mapIn)
 	}
 }
@@ -672,3 +672,21 @@ func TestPeriodsAndLimits(t *testing.T) {
 }
 
 func strPtr(s string) *string { return &s }
+
+// A map reply cut off at max_tokens splits its chunk in halves until the
+// replies fit; every note still reaches the summary.
+func TestTruncatedMapSplits(t *testing.T) {
+	e := newEnv(t, envOpt{})
+	e.f.tl = notes(10, "n")
+	e.lm.truncateOver = 3
+	e.botRun("r1", base.Add(-time.Hour), base, store.PeriodSinceLast)
+	r := e.drive("r1", false)
+	res := result(t, r)
+	if res.Stats.ChunksFailed != 0 || len(res.Topics) != 1 || len(res.Topics[0].Notes) == 0 || res.Stats.Summarized != 10 {
+		t.Errorf("split: map=%d %+v topics=%+v", e.lm.count("map"), res.Stats, res.Topics)
+	}
+	// 10 → 5+5 → 2+3+2+3: 1 + 2 + 4 calls
+	if n := e.lm.count("map"); n != 7 {
+		t.Errorf("map calls = %d", n)
+	}
+}

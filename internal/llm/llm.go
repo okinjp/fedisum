@@ -110,10 +110,30 @@ func (p *Provider) Config() ProviderConfig { return p.cfg }
 // SetRateLimitParser replaces the parser chosen from the config.
 func (p *Provider) SetRateLimitParser(r RateLimitParser) { p.rl = r }
 
+// ErrTruncated: the reply was cut off at max_tokens (finish_reason
+// "length"). The map step splits the chunk and tries again.
+var ErrTruncated = errors.New("reply truncated")
+
 // Chain tries providers in order.
 type Chain struct {
 	Providers []*Provider
 	Log       *slog.Logger // optional: rate-limit stops are logged here
+}
+
+// MaxOutputTokens is the smallest max_output_tokens in the chain (only the
+// Local providers when requireLocal), so that a chunk sized for it fits
+// whichever provider ends up serving it.
+func (c *Chain) MaxOutputTokens(requireLocal bool) int {
+	m := 0
+	for _, p := range c.Providers {
+		if requireLocal && !p.cfg.Local {
+			continue
+		}
+		if o := p.cfg.MaxOutputTokens; m == 0 || o < m {
+			m = o
+		}
+	}
+	return m
 }
 
 // MaxInputTokens is the smallest input budget in the chain, so that a chunk
@@ -317,7 +337,7 @@ func (p *Provider) complete(ctx context.Context, msgs []Message, maxOut int) (*R
 	}
 	if out.Choices[0].FinishReason == "length" {
 		// A cut-off JSON reply only fails later with a confusing parse error.
-		return nil, fmt.Errorf("%s: reply truncated at max_tokens=%d (lower chunk_notes or raise max_output_tokens)", p.cfg.Name, maxOut)
+		return nil, fmt.Errorf("%w at max_tokens=%d (lower chunk_notes or raise max_output_tokens)", ErrTruncated, maxOut)
 	}
 	return &Response{Content: out.Choices[0].Message.Content, Provider: p.cfg.Name, InTok: out.Usage.Prompt, OutTok: out.Usage.Completion}, nil
 }

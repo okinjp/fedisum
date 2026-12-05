@@ -13,6 +13,7 @@ import (
 	"math"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,7 +28,7 @@ import (
 
 type Options struct {
 	MaxNotes     int           // per run, default 2000
-	ChunkNotes   int           // max notes per map chunk, default 60 (keeps map output under max_output_tokens)
+	ChunkNotes   int           // max notes per map chunk; 0 = AutoChunkNotes(smallest max_output_tokens)
 	MaxMentions  int           // default 100
 	PageDelay    time.Duration // between timeline pages, default 1s
 	AuthorTTL    time.Duration // author_cache freshness, default 24h
@@ -621,10 +622,10 @@ func (e *Engine) stepChunk(ctx context.Context, src Source, r *store.Run) error 
 	}
 	perChunk := e.Opt.ChunkNotes
 	if perChunk <= 0 {
-		perChunk = 60
+		perChunk = AutoChunkNotes(e.LLM.MaxOutputTokens(src.Policy(e.Opt.Policy).IncludeFollowers))
 	}
 	for _, n := range notes {
-		t := norm.EstimateTokens(norm.Line(n))
+		t := norm.EstimateTokens(norm.LineRef(n, itoa3(len(cur)+1)))
 		if used+t > budget || len(cur) >= perChunk {
 			flush()
 		}
@@ -638,14 +639,66 @@ func (e *Engine) stepChunk(ctx context.Context, src Source, r *store.Run) error 
 	return e.Store.Advance(ctx, r.ID, store.StateMapping, nil, 0)
 }
 
+// AutoChunkNotes is the chunk size used when chunk_notes is 0: as many
+// notes as the map reply for them fits in maxOut tokens. The reply grows
+// with the notes (a topic per few notes, and a short number per cited
+// note), measured at roughly 13 tokens a note plus a fixed part; 16 and 300
+// leave a margin. A reply that is still cut off splits the chunk (stepMap).
+func AutoChunkNotes(maxOut int) int {
+	n := (maxOut - autoChunkBase) / autoChunkPerNote
+	if n < 10 {
+		n = 10
+	}
+	if n > 200 {
+		n = 200
+	}
+	return n
+}
+
+const (
+	autoChunkBase    = 300
+	autoChunkPerNote = 16
+)
+
+func itoa3(i int) string { return strconv.Itoa(i) }
+
 // ---- map ----
 
 type mapTopic struct {
 	Title   string   `json:"title"`
 	Summary string   `json:"summary"`
-	NoteIDs []string `json:"note_ids"`
+	NoteIDs noteRefs `json:"note_ids"`
 	Weight  int      `json:"weight"`
 }
+
+// noteRefs reads note_ids written as numbers ([3, 12]) or strings
+// (["3", "n:atyb…"]); the map step turns them into note IDs.
+type noteRefs []string
+
+func (r *noteRefs) UnmarshalJSON(b []byte) error {
+	var raw []json.RawMessage
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	out := make(noteRefs, 0, len(raw))
+	for _, x := range raw {
+		var s string
+		if string(x) == "null" {
+			continue
+		}
+		if json.Unmarshal(x, &s) == nil {
+			out = append(out, s)
+			continue
+		}
+		var f float64
+		if json.Unmarshal(x, &f) == nil && f == math.Trunc(f) && f >= 0 && f < 1e9 {
+			out = append(out, strconv.Itoa(int(f)))
+		}
+	}
+	*r = out
+	return nil
+}
+
 type mapOut struct {
 	Topics []mapTopic `json:"topics"`
 	Failed bool       `json:"failed,omitempty"` // stored for a chunk dropped after JSON retries
@@ -671,6 +724,8 @@ func (e *Engine) stepMap(ctx context.Context, r *store.Run) error {
 	}
 	var lines []string
 	valid := map[string]bool{}
+	byRef := map[string]string{} // per-chunk number → note ID
+	var present []string
 	needLocal := false
 	for _, id := range ids {
 		n, ok := byID[id]
@@ -681,7 +736,10 @@ func (e *Engine) stepMap(ctx context.Context, r *store.Run) error {
 			needLocal = true
 		}
 		valid[id] = true
-		lines = append(lines, norm.Line(n))
+		present = append(present, id)
+		ref := strconv.Itoa(len(present))
+		byRef[ref] = id
+		lines = append(lines, norm.LineRef(n, ref))
 	}
 	input := strings.Join(lines, "\n")
 	var out mapOut
@@ -690,6 +748,18 @@ func (e *Engine) stepMap(ctx context.Context, r *store.Run) error {
 		EstInputTokens: norm.EstimateTokens(input) + promptOverhead,
 		RequireLocal:   needLocal,
 	}, &out)
+	if errors.Is(err, llm.ErrTruncated) {
+		// the reply did not fit in max_output_tokens: split the chunk in
+		// two and map the halves separately (a single note is dropped)
+		if len(present) >= 2 {
+			e.Log.Warn("map chunk split: reply truncated", "run", r.ID, "chunk", ch.Idx, "notes", len(present))
+			if err := e.Store.SplitChunk(ctx, r.ID, ch.Idx, present[:len(present)/2], present[len(present)/2:]); err != nil {
+				return err
+			}
+			return e.Store.Advance(ctx, r.ID, store.StateMapping, nil, 0)
+		}
+		err = errBadJSON
+	}
 	if errors.Is(err, errBadJSON) {
 		// the model could not produce valid JSON for this chunk after the
 		// retries: go on without it (the result records it)
@@ -704,7 +774,7 @@ func (e *Engine) stepMap(ctx context.Context, r *store.Run) error {
 	}
 	clean := mapOut{}
 	for _, t := range out.Topics {
-		t.NoteIDs = filterIDs(t.NoteIDs, valid, 0)
+		t.NoteIDs = filterIDs(resolveRefs(t.NoteIDs, byRef), valid, 0)
 		if len(t.NoteIDs) == 0 || strings.TrimSpace(t.Title) == "" {
 			continue // hallucinated or empty topic
 		}
@@ -752,6 +822,23 @@ func (e *Engine) completeJSON(ctx context.Context, req llm.Request, out any) err
 			return errBadJSON
 		}
 	}
+}
+
+// resolveRefs turns the per-chunk numbers the model cites ("3", "[3]",
+// "n:3") into note IDs; anything else is kept for filterIDs to check (a
+// model that copies a real ID still works).
+func resolveRefs(refs []string, byRef map[string]string) []string {
+	out := make([]string, 0, len(refs))
+	for _, x := range refs {
+		k := strings.TrimSpace(x)
+		k = strings.TrimPrefix(strings.TrimSuffix(strings.TrimPrefix(k, "["), "]"), "n:")
+		if id, ok := byRef[k]; ok {
+			out = append(out, id)
+		} else {
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 func filterIDs(ids []string, valid map[string]bool, max int) []string {

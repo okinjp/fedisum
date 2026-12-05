@@ -174,6 +174,9 @@ type fakeLM struct {
 	mapSummary string
 	// emptyMap: map replies have no topics
 	emptyMap bool
+	// truncateOver: a map input with more notes than this is cut off
+	// (finish_reason "length"); 0 = never
+	truncateOver int
 }
 
 func newLM() *fakeLM {
@@ -214,8 +217,12 @@ func (f *fakeLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if f.bad[kind] > 0 {
 		f.bad[kind]--
 	}
-	headline, mapSummary, emptyMap := f.headline, f.mapSummary, f.emptyMap
+	headline, mapSummary, emptyMap, truncOver := f.headline, f.mapSummary, f.emptyMap, f.truncateOver
 	f.mu.Unlock()
+	if kind == "map" && truncOver > 0 && len(idRe.FindAllString(req.Messages[1].Content, -1)) > truncOver {
+		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": `{"topics":[{"title":"`}, "finish_reason": "length"}}})
+		return
+	}
 	if st != 0 {
 		w.WriteHeader(st)
 		fmt.Fprint(w, `{"error":"SECRET-ECHO"}`)

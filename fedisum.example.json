@@ -5,7 +5,6 @@
   "app_name": "fedisum",
   "allowed_hosts": [],
   "max_notes": 2000,
-  "chunk_notes": 60,
   "max_period_days": 7,
   "runs_per_day": 3,
   "include_home": false,
@@ -35,8 +34,8 @@
       "json_mode": true,
       "rpm": 2,
       "max_input_tokens": 12000,
-      "max_output_tokens": 2000,
-      "timeout_sec": 120
+      "max_output_tokens": 3000,
+      "timeout_sec": 180
     },
     {
       "name": "workers-ai",

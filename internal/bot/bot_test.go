@@ -144,7 +144,7 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-var idRe = regexp.MustCompile(`\[n:([^\]]+)\]`)
+var idRe = regexp.MustCompile(`(?m)^\[(\d+)\] `)
 
 func fakeLLM() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

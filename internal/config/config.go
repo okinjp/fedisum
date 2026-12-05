@@ -23,7 +23,7 @@ type Config struct {
 	IconURL          string   `json:"icon_url"`
 	AllowedHosts     []string `json:"allowed_hosts"`     // empty = any Misskey server
 	MaxNotes         int      `json:"max_notes"`         // default 2000
-	ChunkNotes       int      `json:"chunk_notes"`       // notes per map chunk, default 60
+	ChunkNotes       int      `json:"chunk_notes"`       // notes per map chunk; 0 (default) = from max_output_tokens
 	MaxPeriodDays    int      `json:"max_period_days"`   // default 7
 	RunsPerDay       int      `json:"runs_per_day"`      // per account, default 3
 	IncludeHome      *bool    `json:"include_home"`      // default true (Misskey "home" is public on profiles)

@@ -9,6 +9,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -596,6 +597,33 @@ func (s *Store) NextChunk(ctx context.Context, runID string) (*Chunk, error) {
 		return nil, ErrNotFound
 	}
 	return &c, err
+}
+
+// SplitChunk replaces a pending chunk's notes with first and appends a new
+// pending chunk with second (after the last index), for a map reply that
+// did not fit. The run must still exist.
+func (s *Store) SplitChunk(ctx context.Context, runID string, idx int, first, second []string) error {
+	a, _ := json.Marshal(first)
+	b, _ := json.Marshal(second)
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := s.runAlive(ctx, tx, runID); err != nil {
+		return err
+	}
+	var last int
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(idx),0) FROM run_chunks WHERE run_id=?`, runID).Scan(&last); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE run_chunks SET note_ids=? WHERE run_id=? AND idx=? AND state='pending'`, string(a), runID, idx); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO run_chunks(run_id,idx,note_ids,state) VALUES(?,?,?,'pending')`, runID, last+1, string(b)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) DoneChunk(ctx context.Context, runID string, idx int, result string) error {

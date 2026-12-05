@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -122,7 +123,8 @@ func (f *fakeMisskey) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-var idRe = regexp.MustCompile(`\[n:([^\]]+)\]`)
+// map lines start with the per-chunk number: "[12] @author | text"
+var idRe = regexp.MustCompile(`(?m)^\[(\d+)\] `)
 
 // fakeLLM groups every map input into one topic (plus one hallucinated id)
 // and reduces by passing topics through.
@@ -139,9 +141,11 @@ func fakeLLM(t *testing.T, calls *int, mu *sync.Mutex, sawFollowers *bool) http.
 		user := req.Messages[1].Content
 		var content string
 		if strings.Contains(req.Messages[0].Content, "1行1ノート") {
-			ids := []string{"bogus-id"}
+			// numbers as a model writes them, plus an id that is not in the input
+			ids := []any{"bogus-id", 999}
 			for _, m := range idRe.FindAllStringSubmatch(user, -1) {
-				ids = append(ids, m[1])
+				n, _ := strconv.Atoi(m[1])
+				ids = append(ids, n)
 			}
 			if strings.Contains(user, "secret-followers") {
 				*sawFollowers = true

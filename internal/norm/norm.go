@@ -203,10 +203,15 @@ func Decide(n NormNote, p Policy, nobot bool) string {
 
 // Line renders the one-line LLM input form: "[n:ID] @author R12 RN3 | text".
 // CW notes contribute only their CW label, never the hidden body.
-func Line(n NormNote) string {
+func Line(n NormNote) string { return LineRef(n, "n:"+n.ID) }
+
+// LineRef is Line with ref in the brackets instead of "n:ID". The map step
+// uses a short per-chunk number ("[12]") so that the model cites notes with
+// a few tokens instead of a 16-character ID.
+func LineRef(n NormNote, ref string) string {
 	var b strings.Builder
-	b.WriteString("[n:")
-	b.WriteString(n.ID)
+	b.WriteString("[")
+	b.WriteString(ref)
 	b.WriteString("] ")
 	b.WriteString(n.Author)
 	if n.Reactions > 0 {

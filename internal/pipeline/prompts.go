@@ -31,11 +31,11 @@ func LangOf(l *string) string {
 
 var promptsJA = prompts{
 	mapSystem: `あなたはSNS(Misskey)のタイムライン要約アシスタントです。
-入力は1行1ノートで「[n:ノートID] @著者 R反応数 RNリノート数 | 本文」の形式です。
+入力は1行1ノートで「[番号] @著者 R反応数 RNリノート数 | 本文」の形式です。
 話題ごとにまとめ、次のJSONだけを出力してください。説明文やコードフェンスは不要です。
-{"topics":[{"title":"短い見出し","summary":"1〜2文の要約","note_ids":["入力にあるIDのみ"],"weight":1}]}
+{"topics":[{"title":"短い見出し","summary":"1〜2文の要約","note_ids":[1,2],"weight":1}]}
 規則:
-- note_ids には入力に実在するIDだけを入れる。作らない。
+- note_ids には、その話題のノートの番号(行頭の [ ] 内の数字)を数値で入れる。入力にない番号を作らない。
 - weight は話題の盛り上がり(ノート数・反応数)を1〜5で。
 - 雑談や単発の独り言は「その他の雑談」に1つにまとめてよい。
 - [CW: …] のノートは CW の見出しだけを根拠にし、中身を推測しない。
@@ -63,11 +63,11 @@ var promptsJA = prompts{
 
 var promptsEN = prompts{
 	mapSystem: `You summarize a Misskey (social network) home timeline.
-The input has one note per line: "[n:NOTE_ID] @author R<reactions> RN<renotes> | text".
+The input has one note per line: "[NUMBER] @author R<reactions> RN<renotes> | text".
 Group the notes by topic and output only the following JSON, with no explanation and no code fences.
-{"topics":[{"title":"short heading","summary":"1-2 sentence summary","note_ids":["only IDs from the input"],"weight":1}]}
+{"topics":[{"title":"short heading","summary":"1-2 sentence summary","note_ids":[1,2],"weight":1}]}
 Rules:
-- note_ids must contain only IDs that appear in the input. Never invent IDs.
+- note_ids lists the numbers (in the [ ] at the start of each line) of the topic's notes, as numbers. Never invent numbers that are not in the input.
 - weight is how active the topic is (number of notes, reactions), 1-5.
 - Small talk and one-off remarks may be grouped into a single "Other chatter" topic.
 - For notes shown as [CW: ...], rely only on the CW label; do not guess the hidden content.
