@@ -59,6 +59,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata" // TZ=Asia/Tokyo etc. on scratch images with no zoneinfo (Dockerfile ships none)
 
 	"gitlab.com/okin-jp-group/fedisum/internal/bot"
 	"gitlab.com/okin-jp-group/fedisum/internal/config"

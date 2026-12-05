@@ -18,17 +18,15 @@ COPY . .
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/fedisum ./cmd/fedisum \
- && mkdir -p /out/data /out/zoneinfo /out/tmp && chmod 1777 /out/tmp \
- && cp "$(go env GOROOT)/lib/time/zoneinfo.zip" /out/zoneinfo/
+ && mkdir -p /out/data /out/tmp && chmod 1777 /out/tmp
 
 FROM scratch
-# HTTPS to Misskey servers and LLM APIs; time zones for TZ=Asia/Tokyo etc.
+# HTTPS to Misskey servers and LLM APIs. Time zones (TZ=Asia/Tokyo etc.) come
+# from time/tzdata embedded in the binary, so no zoneinfo files are copied.
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY --from=build /out/zoneinfo/zoneinfo.zip /usr/local/share/zoneinfo.zip
 COPY --from=build /out/fedisum /usr/local/bin/fedisum
 COPY --from=build --chown=65532:65532 /out/data /data
 COPY --from=build /out/tmp /tmp
-ENV ZONEINFO=/usr/local/share/zoneinfo.zip
 USER 65532:65532
 WORKDIR /data
 VOLUME /data
