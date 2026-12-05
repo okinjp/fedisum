@@ -39,12 +39,23 @@ docker compose kill -s HUP fedisum                   # 設定の再読み込み(
 ```
 
 - イメージは scratch に静的バイナリ・CA 証明書・タイムゾーンだけ。非 root(UID 65532)で動き、データは `/data`。
-- コンテナでは `fedisum.json` を `"listen": "0.0.0.0:8080"`、`"db": "/data/fedisum.db"` にする。公開はホスト側の 127.0.0.1 だけにして、HTTPS はリバースプロキシで終端する。
+- **コンテナでは `fedisum.json` を必ず `"listen": "0.0.0.0:8080"` にする。** `127.0.0.1:8080` のままだとコンテナ自身のループバックでしか待ち受けず、ホストからの転送が届かない(`curl: (56) Recv failure: Connection reset by peer`)。外への公開は compose の `ports: "127.0.0.1:8080:8080"` で絞り、HTTPS はリバースプロキシで終端する。
+- `"db"` は `"/data/fedisum.db"` にする(`/data` 以外は読み取り専用)。
 - ページの時刻はプロセスのタイムゾーンで出るので `TZ=Asia/Tokyo` などを渡す。
 - `./config` をディレクトリごと `/etc/fedisum` にマウントする(ファイル単位だと、vim などで保存したとき古い中身を見続ける)。`fedisum.json` の変更は SIGHUP(対象キーのみ)か `docker compose restart`、`fedisum.env` の変更は `docker compose up -d --force-recreate` で反映。
 - `serve` は起動時に migrate するので、別に `migrate` を流す必要はない。
 - `/data` をホストのディレクトリにバインドするときは、UID 65532 に書き込み権限を与える(`chown 65532:65532 dir`)。
 - 複数アーキテクチャ: `docker buildx build --platform linux/amd64,linux/arm64 .`(ビルドはホストのアーキテクチャで行い、Go のクロスコンパイルを使うのでエミュレーション不要)。
+
+うまくいかないとき:
+
+| 症状 | 原因と対処 |
+|---|---|
+| `Connection reset by peer`、ログは `listening addr=127.0.0.1:8080` | `listen` を `0.0.0.0:8080` にして `docker compose restart` |
+| `invalid character ... looking for beginning of value` | `fedisum.json` の構文エラー。`]` や `}` の直前の余分なカンマが多い |
+| `config: env XXX is empty` | `bot.token_env` や `api_key_env` に書いた名前の環境変数が `fedisum.env` にない(名前の書き間違いを含む) |
+| 設定を直したのに反映されない | `fedisum.json` は `docker compose restart`(対象キーは SIGHUP でも可)。`fedisum.env` は `docker compose up -d --force-recreate` が必要 |
+| ログの `version=dev` | `--build-arg VERSION=...` を渡していないだけで、動作に影響はない |
 
 ## モード
 

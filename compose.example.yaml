@@ -2,7 +2,8 @@
 # The directory (not each file) is mounted, so edits made by editors that
 # replace the file (vim, sed -i) are seen: SIGHUP or a restart picks them up.
 # fedisum.env changes need a recreate: docker compose up -d --force-recreate
-# fedisum.json: "listen": "0.0.0.0:8080", "db": "/data/fedisum.db"
+# fedisum.json MUST have "listen": "0.0.0.0:8080" (127.0.0.1 is the container's
+# own loopback: connection reset from the host) and "db": "/data/fedisum.db".
 services:
   fedisum:
     build: .
