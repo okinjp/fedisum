@@ -34,7 +34,7 @@
 {{if .Recent}}<div class="card">
 <h2>これまでのまとめ</h2>
 <ul class="recent">{{range .Recent}}
-<li><a href="{{.URL}}">{{ms .SinceMs}} 〜 {{ms .UntilMs}}</a>{{if .Passive}} <span class="muted">(簡易)</span>{{end}}<br><span class="muted">{{.Headline}}</span></li>{{end}}
+<li>{{if .Daily}}<span class="tag daily">毎日</span>{{else}}<span class="tag">手動</span>{{end}} <a href="{{.URL}}">{{ms .SinceMs}} 〜 {{ms .UntilMs}}</a>{{if .Passive}} <span class="muted">(簡易)</span>{{end}}<br><span class="muted">{{.Headline}}</span></li>{{end}}
 </ul>
 <p class="muted">まとめは{{.ResultDays}}日保存されます。</p>
 </div>{{end}}

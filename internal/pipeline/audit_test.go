@@ -363,18 +363,46 @@ func TestEmptyResults(t *testing.T) {
 	e := newEnv(t, envOpt{})
 	e.f.tl = []map[string]any{note("n00002", time.Minute, "carol", "ok", "public"), note("n00001", 2*time.Minute, "dave", "秘密", "specified")}
 	e.botRun("r1", base.Add(-time.Hour), base, store.PeriodSinceLast)
+	quotaRow(e, "r1")
 	r := e.drive("r1", false)
 	if res := result(t, r); !strings.Contains(res.Headline, "ありませんでした") || len(e.lm.calls) != 0 {
 		t.Errorf("empty: %q calls=%d", res.Headline, len(e.lm.calls))
+	}
+	if c := quotaCounted(e, "r1"); c != 0 {
+		t.Errorf("empty run counted in runs_per_day: %d", c)
 	}
 	e2 := newEnv(t, envOpt{})
 	e2.f.tl = notes(5, "n")
 	e2.lm.emptyMap = true
 	e2.botRun("r2", base.Add(-time.Hour), base, store.PeriodSinceLast)
+	quotaRow(e2, "r2")
 	r2 := e2.drive("r2", false)
 	if res := result(t, r2); !strings.Contains(res.Headline, "見つかりませんでした") || e2.lm.count("reduce") != 0 {
 		t.Errorf("no topics: %q reduce=%d", res.Headline, e2.lm.count("reduce"))
 	}
+	if c := quotaCounted(e2, "r2"); c != 0 {
+		t.Errorf("no-topic run counted in runs_per_day: %d", c)
+	}
+	e3 := newEnv(t, envOpt{})
+	e3.f.tl = notes(5, "n")
+	e3.botRun("r3", base.Add(-time.Hour), base, store.PeriodSinceLast)
+	quotaRow(e3, "r3")
+	e3.drive("r3", false)
+	if c := quotaCounted(e3, "r3"); c != 1 {
+		t.Errorf("summary made but not counted: %d", c)
+	}
+}
+
+func quotaRow(e *env, id string) {
+	if _, err := e.st.DB.Exec(`INSERT INTO run_quota(run_id,owner_key,created_ms,counted) VALUES(?,?,?,1)`, id, "k", store.Now()); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func quotaCounted(e *env, id string) int {
+	c := -1
+	_ = e.st.DB.QueryRow(`SELECT counted FROM run_quota WHERE run_id=?`, id).Scan(&c)
+	return c
 }
 
 // Topics beyond the reduce input budget are dropped, lowest weight first.

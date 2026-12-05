@@ -440,6 +440,13 @@ func (s *Store) Fail(ctx context.Context, id string, msg string, retryAt int64, 
 // Finish saves the result and moves the run to delivering (ErrRunGone if
 // it was deleted or has ended meanwhile).
 func (s *Store) Finish(ctx context.Context, id, publicID, statsJSON, resultJSON string) error {
+	return s.FinishRun(ctx, id, publicID, statsJSON, resultJSON, false)
+}
+
+// FinishRun is Finish; uncount also takes the run out of the daily cap
+// (a run that produced no summary: nothing in the period, or every map
+// chunk failed).
+func (s *Store) FinishRun(ctx context.Context, id, publicID, statsJSON, resultJSON string, uncount bool) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -451,6 +458,11 @@ func (s *Store) Finish(ctx context.Context, id, publicID, statsJSON, resultJSON 
 	if _, err := tx.ExecContext(ctx, `UPDATE runs SET state='delivering', public_id=?, stats_json=?, result_json=?, attempts=0, error=NULL, next_ms=?, updated_ms=? WHERE id=?`,
 		publicID, statsJSON, resultJSON, Now(), Now(), id); err != nil {
 		return err
+	}
+	if uncount {
+		if _, err := tx.ExecContext(ctx, `UPDATE run_quota SET counted=0 WHERE run_id=?`, id); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

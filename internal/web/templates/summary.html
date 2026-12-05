@@ -16,6 +16,8 @@
 {{else}}<h2>あなた宛てのメンション({{.Stats.Mentions}}件{{if .Stats.MentionsHidden}}、うち非公開 {{.Stats.MentionsHidden}}件は非表示{{end}})</h2>
 {{range .Mentions}}<div class="card"><a href="{{.URL}}" rel="noopener noreferrer" target="_blank">{{.Author}}</a>{{template "excerpt" .}}</div>{{else}}<p class="muted">ありません</p>{{end}}{{end}}
 <p class="muted">このまとめ(要約・元ノートの URL・抜粋)は {{ms .ExpiresMs}} ごろに削除します。ノートの本文は保存していません(抜粋は先頭の数十文字、注意書き〔CW〕付きのノートは注意書きだけ)。</p>
-{{if .DeleteURL}}<form method="post" action="{{.DeleteURL}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><button>このまとめを今すぐ削除</button></form>
-<p class="muted">削除しても、bot から届いたダイレクト投稿は Misskey 側に残ります。1日の実行回数も戻りません。</p>{{end}}
+{{if .DeleteURL}}<form method="post" action="{{.DeleteURL}}" class="card"><input type="hidden" name="csrf" value="{{.CSRF}}">
+<p><strong>このまとめを削除しますか？</strong>元に戻せません。削除しても<strong>1日の実行回数は戻りません</strong>。bot から届いたダイレクト投稿は Misskey 側に残ります。</p>
+<label><input type="checkbox" name="confirm" value="1" required> 実行回数が戻らないことを確認しました</label>
+<p><button>このまとめを今すぐ削除</button></p></form>{{end}}
 {{template "foot"}}

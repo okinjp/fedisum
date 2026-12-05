@@ -287,6 +287,7 @@ type recentItem struct {
 	URL, Headline    string
 	SinceMs, UntilMs int64
 	Passive          bool
+	Daily            bool // the daily summary; otherwise started by hand (page, period or mention)
 }
 
 // recentLimit is how many kept summaries the top page lists.
@@ -304,7 +305,8 @@ func (s *Server) recent(r *http.Request, a *store.Account) []recentItem {
 			continue
 		}
 		out = append(out, recentItem{URL: "/s/" + run.PublicID.String, Headline: res.Headline,
-			SinceMs: run.SinceMs, UntilMs: run.UntilMs, Passive: run.Mode == store.ModePassive})
+			SinceMs: run.SinceMs, UntilMs: run.UntilMs, Passive: run.Mode == store.ModePassive,
+			Daily: run.PeriodKind == store.PeriodDaily})
 	}
 	return out
 }
@@ -593,6 +595,10 @@ func (s *Server) deleteSummary(w http.ResponseWriter, r *http.Request) {
 	run, err := s.Store.GetRunByPublicID(r.Context(), r.PathValue("pid"))
 	if err != nil || !s.owns(r.Context(), a, run) {
 		http.NotFound(w, r)
+		return
+	}
+	if r.FormValue("confirm") != "1" {
+		http.Error(w, "削除の確認にチェックを入れてください(削除しても1日の実行回数は戻りません)", http.StatusBadRequest)
 		return
 	}
 	if run.State != store.StateDone && run.State != store.StateFailed {

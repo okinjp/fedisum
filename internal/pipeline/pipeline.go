@@ -1220,7 +1220,9 @@ func (e *Engine) finish(ctx context.Context, src Source, r *store.Run, out reduc
 	if r.PublicID.Valid {
 		pid = r.PublicID.String
 	}
-	return e.Store.Finish(ctx, r.ID, pid, string(sj), string(rj))
+	// No topics means no summary was made (nothing in the period, every
+	// chunk failed, or nothing worth a topic): it does not use up the cap.
+	return e.Store.FinishRun(ctx, r.ID, pid, string(sj), string(rj), len(res.Topics) == 0)
 }
 
 // noteRef is what the result keeps of a note: URL, excerpt and author.

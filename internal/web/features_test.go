@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"net/url"
 	"strings"
 	"testing"
@@ -87,7 +88,7 @@ func TestDeleteSummary(t *testing.T) {
 	if !strings.Contains(e.do("GET", "/s/pub1", nil, nil, c).Body.String(), "このまとめ(") || strings.Contains(e.do("GET", "/s/pub1", nil, nil, c).Body.String(), "/delete") {
 		t.Error("delivering: page or button")
 	}
-	if rec := e.do("POST", "/s/pub1/delete", url.Values{"csrf": {e.box.Sign("unregister:sess-dave")}}, nil, c); rec.Code != 409 {
+	if rec := e.do("POST", "/s/pub1/delete", url.Values{"csrf": {e.box.Sign("unregister:sess-dave")}, "confirm": {"1"}}, nil, c); rec.Code != 409 {
 		t.Errorf("delete while delivering: %d", rec.Code)
 	}
 	if err := e.st.Advance(e.ctx, "r1", store.StateDone, nil, 0); err != nil {
@@ -113,7 +114,13 @@ func TestDeleteSummary(t *testing.T) {
 	if rec := e.do("POST", "/s/pub1/delete", url.Values{}, nil, c); rec.Code != 403 {
 		t.Errorf("no csrf: %d", rec.Code)
 	}
-	rec := e.do("POST", "/s/pub1/delete", url.Values{"csrf": {csrf}}, nil, c)
+	if rec := e.do("POST", "/s/pub1/delete", url.Values{"csrf": {csrf}}, nil, c); rec.Code != 400 {
+		t.Errorf("no confirm: %d", rec.Code)
+	}
+	if !strings.Contains(body, `name="confirm"`) || !strings.Contains(body, "実行回数は戻りません") {
+		t.Error("delete form lacks the confirmation")
+	}
+	rec := e.do("POST", "/s/pub1/delete", url.Values{"csrf": {csrf}, "confirm": {"1"}}, nil, c)
 	if rec.Code != 303 || rec.Header().Get("Location") != "/?deleted=1" {
 		t.Fatalf("delete: %d %s", rec.Code, rec.Header().Get("Location"))
 	}
@@ -122,5 +129,27 @@ func TestDeleteSummary(t *testing.T) {
 	}
 	if !strings.Contains(e.do("GET", "/?deleted=1", nil, nil, c).Body.String(), "まとめを削除しました") {
 		t.Error("no deleted notice")
+	}
+}
+
+// The list of kept summaries marks daily ones apart from hand-started ones.
+func TestRecentKindTags(t *testing.T) {
+	e := newWebEnv(t, nil)
+	a, c := e.login("dave")
+	for _, x := range []struct{ id, kind string }{{"m1", store.PeriodSinceLast}, {"d1", store.PeriodDaily}} {
+		if err := e.st.CreateRun(e.ctx, store.Run{ID: x.id, AccountID: a.ID, OwnerKey: "k-" + x.id, PeriodKind: x.kind}); err != nil {
+			t.Fatal(err)
+		}
+		rj, _ := json.Marshal(pipeline.Result{Headline: "h-" + x.id})
+		if err := e.st.Finish(e.ctx, x.id, "p-"+x.id, "{}", string(rj)); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.st.Advance(e.ctx, x.id, store.StateDone, nil, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body := e.do("GET", "/", nil, nil, c).Body.String()
+	if strings.Count(body, `<span class="tag daily">毎日</span>`) != 1 || strings.Count(body, `<span class="tag">手動</span>`) != 1 {
+		t.Errorf("tags: %s", body)
 	}
 }
