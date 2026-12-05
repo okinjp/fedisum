@@ -23,7 +23,9 @@
         "url": "https://notestock.osa-p.net/",
         "description": "過去の投稿をさかのぼって見られます"
       }
-    ]
+    ],
+    "access_log": true,
+    "client_ip_header": ""
   },
   "providers": [
     {

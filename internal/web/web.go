@@ -108,7 +108,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /run/{id}", s.runStatus)
 	mux.HandleFunc("GET /s/{pid}", s.summary)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
-	return secure(mux, originOf(s.Cfg.BaseURL))
+	h := secure(mux, originOf(s.Cfg.BaseURL))
+	if s.Cfg.Web.AccessLog != nil && *s.Cfg.Web.AccessLog && s.Log != nil {
+		h = accessLog(h, s.Log, s.Cfg.Web.ClientIPHeader)
+	}
+	return h
 }
 
 func secure(h http.Handler, origin string) http.Handler {

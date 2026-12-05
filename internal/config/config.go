@@ -302,6 +302,16 @@ type Web struct {
 	// Recommended: the "おすすめのサービス" links in every page's footer.
 	// Absent (or null) = DefaultRecommended; [] = no such section.
 	Recommended []Link `json:"recommended"`
+	// AccessLog: one log line per HTTP request (method, route, status,
+	// bytes, time, client IP). Absent = on; false = off. Query strings are
+	// never logged (the MiAuth callback carries a session in one) and ids
+	// in paths are shortened.
+	AccessLog *bool `json:"access_log"`
+	// ClientIPHeader names the header holding the client's address when a
+	// proxy sits in front (CF-Connecting-IP, X-Real-IP, X-Forwarded-For:
+	// its first entry). Empty = the TCP peer's address. Only set it when
+	// every request comes through that proxy (the header can be forged).
+	ClientIPHeader string `json:"client_ip_header"`
 }
 
 // Link is one recommended service: Name is the link text, URL its target
@@ -320,6 +330,10 @@ func DefaultRecommended() []Link {
 }
 
 func (w *Web) defaults() error {
+	if w.AccessLog == nil {
+		on := true
+		w.AccessLog = &on
+	}
 	if w.Recommended == nil {
 		w.Recommended = DefaultRecommended()
 	}

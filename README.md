@@ -125,6 +125,8 @@ bot トークンの権限は `read:account`, `write:notes`(passive の `users/fo
 | `retention.excerpt_chars` | 40 | まとめに残す各ノートの先頭文字数(1〜100)。CW 付きは CW の文言だけ |
 | `retention.max_run_hours` | 24 | 作成からこの時間を過ぎても終わらない run(LLM 停止などで延期が続いたもの)を取り消す。DM は送らず、実行状況ページに表示 |
 | `web.recommended` | notestock 1件 | 各ページのフッター「おすすめのサービス」に出すリンク(`name` / `url` / `description` の配列)。`[]` で非表示。URL は http / https のみ(起動時に検証) |
+| `web.access_log` | `true` | HTTP リクエストごとに1行ログ(`msg=access` method / route / path / status / bytes / ms / ip)。`false` で出さない。クエリ文字列(MiAuth の session を含む)は出さず、パス中の ID は先頭4文字に縮める |
+| `web.client_ip_header` | `""` | プロキシ越しのとき、クライアント IP を取るヘッダー(`CF-Connecting-IP`、`X-Real-IP`、`X-Forwarded-For` は先頭)。空なら TCP の接続元。すべてのリクエストがそのプロキシを通る場合だけ設定する(偽装できるため) |
 | `allowed_hosts` | `[]` | 使えるサーバー(小文字で比較) |
 | `bot.max_mention_age` | `"24h"` | これより古いメンションは処理しない |
 | `bot.passive_lang` | `"ja"` | passive の要約言語(`ja` / `en`) |
@@ -194,6 +196,7 @@ bot トークンの権限は `read:account`, `write:notes`(passive の `users/fo
 - モデル名は `model` の文字列だけなので、変わったら書き換えて再起動(`providers` は SIGHUP の対象外)。レート制限の状態は `name` に紐づくので、`name` を変えなければ引き継ぐ
 - `-latest` などの別名は提供元の更新に自動で追従するが、中身が黙って変わる(JSON の安定性や要約の質が変わりうる)。固定したいときは日付付きの ID を書く
 - モデルが無くなったとき(404、または 400 で `invalid_model` / `model_not_found` / `Invalid model` などを含む応答)は、401/403 と同じく 1日止めて警告ログ `llm provider stopped for a day (check key, model name and access)`(reason `model not found (renamed or retired?)`)を出し、次のプロバイダへ回す。すべて止まったら依頼者に一度だけ「遅れている」と通知し、ジョブは延期。応答本文は保存しない
+- 起動時と以後 24時間ごとに各プロバイダの `GET {base_url}/models` を確認し、設定のモデルが一覧に無ければ `llm model not in the provider's model list: it may have been renamed or retired`、廃止予定日が載っていれば(Mistral の `deprecation`)`llm model is scheduled for retirement`(`retires` と `replacement`)を警告ログに出す。別名(`aliases`)と `models/` 接頭辞は一致とみなす。一覧の無いサーバー(ローカル等)は debug ログだけ。一覧に無くても応答するモデルがある(2026-12-05 時点の Mistral の `open-mistral-nemo`)ので、警告は「廃止の可能性」の意味で、送信は止めない
 - 控えを並べておけば、主のモデルが消えても要約は止まらない(主が止まっている間は待ちが 1日になるので控えが常に使われる)
 
 止める時刻の決め方:

@@ -209,6 +209,10 @@ func main() {
 // this often.
 const cleanupEvery = 10 * time.Minute
 
+// modelCheckEvery: how often (and once at start) each provider's model
+// list is checked for a retired or deprecated model (warnings only).
+const modelCheckEvery = 24 * time.Hour
+
 // dailyEvery: how often the work loop looks for daily summaries to start.
 const dailyEvery = time.Minute
 
@@ -224,7 +228,7 @@ func Retention(cfg *config.Config) store.Retention {
 func workLoop(ctx context.Context, eng *pipeline.Engine, st *store.Store, cfg *config.Config, log *slog.Logger) {
 	t := time.NewTicker(500 * time.Millisecond)
 	defer t.Stop()
-	lastClean, lastDaily := time.Time{}, time.Time{}
+	lastClean, lastDaily, lastModels := time.Time{}, time.Time{}, time.Time{}
 	allowed := func(host string) bool {
 		if len(cfg.AllowedHosts) == 0 {
 			return true
@@ -251,6 +255,11 @@ func workLoop(ctx context.Context, eng *pipeline.Engine, st *store.Store, cfg *c
 			if !did {
 				break
 			}
+		}
+		if time.Since(lastModels) > modelCheckEvery {
+			// off the tick path: a slow /models must not hold up runs
+			go eng.LLM.CheckModels(ctx, log)
+			lastModels = time.Now()
 		}
 		if time.Since(lastDaily) > dailyEvery {
 			if n, err := pipeline.ScheduleDaily(ctx, st, time.Now(), allowed, log); err != nil {
