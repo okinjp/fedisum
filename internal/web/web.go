@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -103,6 +104,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /logout", s.logout)
 	mux.HandleFunc("POST /unregister", s.unregister)
 	mux.HandleFunc("POST /run", s.startRun)
+	mux.HandleFunc("POST /daily", s.setDaily)
 	mux.HandleFunc("GET /run/{id}", s.runStatus)
 	mux.HandleFunc("GET /s/{pid}", s.summary)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
@@ -206,9 +208,25 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 			data["Active"] = run
 		}
 		data["Recent"] = s.recent(r, a)
+		data["Hours"] = hours
+		data["DailyHour"] = -1
+		if a.DailyHour.Valid {
+			data["DailyHour"] = int(a.DailyHour.Int64)
+		}
+		data["TZ"] = time.Now().Format("MST")
+		data["BotDM"] = s.Cfg.Bot != nil
 	}
 	s.render(w, "index.html", data)
 }
+
+// hours are the choices of the daily summary's time slot.
+var hours = func() []int {
+	h := make([]int, 24)
+	for i := range h {
+		h[i] = i
+	}
+	return h
+}()
 
 // recentItem is one line of the top page's list of kept summaries.
 type recentItem struct {
@@ -403,6 +421,34 @@ func (s *Server) Limits() pipeline.Limits {
 		return s.LimitsFunc()
 	}
 	return pipeline.Limits{MaxPeriodDays: s.Cfg.MaxPeriodDays, RunsPerDay: s.Cfg.RunsPerDay}
+}
+
+// setDaily turns the daily summary on at the chosen hour or off.
+func (s *Server) setDaily(w http.ResponseWriter, r *http.Request) {
+	a := s.account(r)
+	if a == nil {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	v, ok := s.Box.Verify(r.FormValue("csrf"))
+	if !ok || v != "unregister:"+s.sessionID(r) {
+		http.Error(w, "フォームが古いか不正です。トップページから操作し直してください", http.StatusForbidden)
+		return
+	}
+	hour := -1
+	if h := r.FormValue("hour"); h != "off" {
+		n, err := strconv.Atoi(h)
+		if err != nil || n < 0 || n > 23 {
+			http.Error(w, "時間帯が不正です", http.StatusBadRequest)
+			return
+		}
+		hour = n
+	}
+	if err := s.Store.SetDailyHour(r.Context(), a.ID, hour); err != nil {
+		http.Error(w, "internal error", 500)
+		return
+	}
+	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
 func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {

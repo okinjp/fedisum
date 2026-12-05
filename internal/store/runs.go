@@ -25,9 +25,12 @@ type Run struct {
 	StatsJSON  sql.NullString
 	ResultJSON sql.NullString
 	CreatedMs  int64
+	// NoQuota: not counted in runs_per_day (daily summaries). Only read
+	// when the run is created; not stored.
+	NoQuota bool
 
 	// Bot-triggered runs reply to the mention instead of sending a notification.
-	TriggerKind string // "web" or "bot"
+	TriggerKind string // "web", "bot" or "daily"
 	ReplyNoteID sql.NullString
 	ReplyUserID sql.NullString
 	ReplyAcct   sql.NullString
@@ -71,6 +74,7 @@ const (
 	PeriodFirst     = "first"
 	PeriodExplicit  = "explicit"
 	PeriodPassive   = "passive"
+	PeriodDaily     = "daily" // the daily summary: the last 24 hours
 )
 
 // OwnerKey builds the per-user key shared by active and passive runs.
@@ -199,7 +203,7 @@ func (s *Store) createRunOnce(ctx context.Context, r Run, limit int) (*Run, bool
 	if !errors.Is(err, ErrNotFound) {
 		return nil, false, err
 	}
-	if limit > 0 {
+	if limit > 0 && !r.NoQuota {
 		var n int
 		since := now - QuotaWindow.Milliseconds()
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM run_quota WHERE owner_key=? AND counted=1 AND created_ms>=?`, r.OwnerKey, since).Scan(&n); err != nil {
@@ -218,7 +222,11 @@ func (s *Store) createRunOnce(ctx context.Context, r Run, limit int) (*Run, bool
 	if err := insertRun(ctx, tx, r, r.OwnerKey); err != nil {
 		return nil, false, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO run_quota(run_id,owner_key,created_ms,counted) VALUES(?,?,?,1)`, r.ID, r.OwnerKey, now); err != nil {
+	counted := 1
+	if r.NoQuota {
+		counted = 0
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO run_quota(run_id,owner_key,created_ms,counted) VALUES(?,?,?,?)`, r.ID, r.OwnerKey, now, counted); err != nil {
 		return nil, false, err
 	}
 	if err := tx.Commit(); err != nil {

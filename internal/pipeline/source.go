@@ -134,12 +134,16 @@ func (s *htlSource) Fetch(ctx context.Context, r *store.Run) (bool, error) {
 func (s *htlSource) Deliver(ctx context.Context, r *store.Run, res *Result, link string) error {
 	e := s.e
 	body := fmt.Sprintf("%s\n(%d件中%d件を要約) %s", dmText(res.Headline, res, link), res.Stats.Fetched, res.Stats.Summarized, link)
+	header := e.Opt.NotifyHeader
+	if r.PeriodKind == store.PeriodDaily {
+		header = DailyHeader
+	}
 	if e.Bot != nil {
 		// Delivery is a direct (specified) note from the bot: only the
 		// requester can see it. The user's own token is used for reading only.
-		return e.botDM(ctx, r, e.Opt.NotifyHeader+": "+body)
+		return e.botDM(ctx, r, header+": "+body)
 	}
-	if err := s.c.NotificationsCreate(ctx, e.Opt.NotifyHeader, body, ""); err != nil && !misskey.IsAuthError(err) {
+	if err := s.c.NotificationsCreate(ctx, header, body, ""); err != nil && !misskey.IsAuthError(err) {
 		// Without a bot account, fall back to an app notification
 		// (needs write:notifications on the user's token).
 		return err

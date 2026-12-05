@@ -34,6 +34,8 @@ CREATE TABLE IF NOT EXISTS accounts (
   last_until_ms BIGINT,
   filters_json TEXT,
   filters_ms BIGINT,
+  daily_hour SMALLINT,
+  daily_last_ms BIGINT,
   created_ms BIGINT NOT NULL,
   UNIQUE (host, remote_user_id)
 );
@@ -167,6 +169,10 @@ var migrations = []struct{ probe, alter string }{
 	// 2026-11-28 (retention): when the run reached done / failed; results
 	// and run records expire counted from it.
 	{`SELECT finished_ms FROM runs WHERE 1=0`, `ALTER TABLE runs ADD COLUMN finished_ms BIGINT`},
+	// 2026-12-05: daily summaries (the hour the user chose, server local
+	// time, and when the last one was started).
+	{`SELECT daily_hour FROM accounts WHERE 1=0`, `ALTER TABLE accounts ADD COLUMN daily_hour SMALLINT`},
+	{`SELECT daily_last_ms FROM accounts WHERE 1=0`, `ALTER TABLE accounts ADD COLUMN daily_last_ms BIGINT`},
 }
 
 // dropped lists tables of older versions that Migrate removes (DROP TABLE
@@ -327,13 +333,17 @@ type Account struct {
 	// Mute/block filters read with the user's token (see internal/mute).
 	FiltersJSON sql.NullString
 	FiltersMs   sql.NullInt64
+	// DailyHour is the hour (0-23, server local time) of the daily
+	// summary, NULL when off; DailyLastMs when the last one was started.
+	DailyHour   sql.NullInt64
+	DailyLastMs sql.NullInt64
 }
 
-const accountCols = `id,host,remote_user_id,username,token_enc,settings_json,last_until_ms,filters_json,filters_ms`
+const accountCols = `id,host,remote_user_id,username,token_enc,settings_json,last_until_ms,filters_json,filters_ms,daily_hour,daily_last_ms`
 
 func scanAccount(sc interface{ Scan(...any) error }) (*Account, error) {
 	var a Account
-	err := sc.Scan(&a.ID, &a.Host, &a.RemoteUserID, &a.Username, &a.TokenEnc, &a.SettingsJSON, &a.LastUntilMs, &a.FiltersJSON, &a.FiltersMs)
+	err := sc.Scan(&a.ID, &a.Host, &a.RemoteUserID, &a.Username, &a.TokenEnc, &a.SettingsJSON, &a.LastUntilMs, &a.FiltersJSON, &a.FiltersMs, &a.DailyHour, &a.DailyLastMs)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -375,6 +385,42 @@ func (s *Store) UpsertAccount(ctx context.Context, a Account) (string, error) {
 
 func (s *Store) GetAccount(ctx context.Context, id string) (*Account, error) {
 	return scanAccount(s.DB.QueryRowContext(ctx, `SELECT `+accountCols+` FROM accounts WHERE id=?`, id))
+}
+
+// SetDailyHour turns the daily summary on at hour (0-23, server local
+// time) or off (hour < 0).
+func (s *Store) SetDailyHour(ctx context.Context, accountID string, hour int) error {
+	var v any
+	if hour >= 0 {
+		v = hour
+	}
+	_, err := s.DB.ExecContext(ctx, `UPDATE accounts SET daily_hour=? WHERE id=?`, v, accountID)
+	return err
+}
+
+// DueDaily lists the accounts whose daily summary is at hour and has not
+// been started since slotStartMs (the start of that hour today).
+func (s *Store) DueDaily(ctx context.Context, hour int, slotStartMs int64) ([]*Account, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+accountCols+` FROM accounts WHERE daily_hour=? AND (daily_last_ms IS NULL OR daily_last_ms < ?) ORDER BY id`, hour, slotStartMs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Account
+	for rows.Next() {
+		a, err := scanAccount(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// MarkDaily records that today's daily summary was started (or skipped) at ms.
+func (s *Store) MarkDaily(ctx context.Context, accountID string, ms int64) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE accounts SET daily_last_ms=? WHERE id=?`, ms, accountID)
+	return err
 }
 
 // SetLastUntil moves the account's "previous summary" end to ms; it never

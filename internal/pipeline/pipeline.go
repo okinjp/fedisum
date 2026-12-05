@@ -1282,7 +1282,7 @@ func (e *Engine) stepDeliver(ctx context.Context, src Source, r *store.Run) erro
 // advancesLastUntil: a run with an explicit period ("3時間") covers only
 // that window, so "since the previous summary" stays where it was.
 func advancesLastUntil(kind string) bool {
-	return kind != store.PeriodExplicit && kind != store.PeriodPassive
+	return kind != store.PeriodExplicit && kind != store.PeriodPassive && kind != store.PeriodDaily
 }
 
 // unresolvedError: the bot's server could not find the requester (web-started
@@ -1397,6 +1397,8 @@ func (p Period) Label() string {
 		return "直近" + d + "(指定)"
 	case store.PeriodFirst:
 		return "直近" + d + "(初回)"
+	case store.PeriodDaily:
+		return "直近" + d + "(毎日のまとめ)"
 	case store.PeriodSinceLast:
 		if p.Capped {
 			return "前回以降(上限の" + d + "で切りました)"
@@ -1460,9 +1462,24 @@ func StartPassiveRun(ctx context.Context, st *store.Store, u *store.PassiveUser,
 	return startRun(ctx, st, u.ID, store.OwnerKey(u.Host, u.BotUserID), store.ModePassive, p, lim, bot, lang)
 }
 
+// DailyWindow is the period of a daily summary.
+const DailyWindow = 24 * time.Hour
+
+// StartDaily queues the account's daily summary over the last DailyWindow
+// ending at until. It does not move "since the previous summary" and is not
+// counted in runs_per_day. created is false when the user already has an
+// unfinished run (that run is returned and nothing is queued).
+func StartDaily(ctx context.Context, st *store.Store, a *store.Account, until int64) (*store.Run, bool, error) {
+	p := Period{Since: until - DailyWindow.Milliseconds(), Until: until, Kind: store.PeriodDaily}
+	return startRun(ctx, st, a.ID, store.OwnerKey(a.Host, a.RemoteUserID), store.ModeActive, p, Limits{}, nil, "")
+}
+
 func startRun(ctx context.Context, st *store.Store, ownerID, ownerKey, mode string, p Period, lim Limits, bot *BotTrigger, lang string) (*store.Run, bool, error) {
 	run := store.Run{ID: secret.RandomID(12), AccountID: ownerID, SinceMs: p.Since, UntilMs: p.Until, TriggerKind: "web", Mode: mode,
-		OwnerKey: ownerKey, PeriodKind: p.Kind, Lang: lang}
+		OwnerKey: ownerKey, PeriodKind: p.Kind, Lang: lang, NoQuota: p.Kind == store.PeriodDaily}
+	if p.Kind == store.PeriodDaily {
+		run.TriggerKind = "daily"
+	}
 	if bot != nil {
 		run.TriggerKind = "bot"
 		run.ReplyNoteID = sql.NullString{String: bot.NoteID, Valid: true}

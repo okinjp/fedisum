@@ -7,6 +7,18 @@
 {{else}}<form method="post" action="/run"><button>前回以降をまとめる</button></form>{{end}}
 <form method="post" action="/logout"><button>ログアウト</button></form>
 </div>
+<div class="card">
+<h2>毎日のまとめ</h2>
+<form method="post" action="/daily">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>時間帯 <select name="hour">
+<option value="off"{{if eq .DailyHour -1}} selected{{end}}>オフ</option>
+{{$cur := .DailyHour}}{{range .Hours}}<option value="{{.}}"{{if eq . $cur}} selected{{end}}>{{.}}時台</option>{{end}}
+</select></label>
+<button>保存</button>
+</form>
+<p class="muted">読んだかどうかに関わらず、毎日この時間帯に直近24時間をまとめて{{if .BotDM}}ダイレクト投稿{{else}}通知{{end}}でお送りします({{.TZ}})。混み具合や API の制限で、届くのが時間帯の終わりより遅れることがあります。「前回以降」の起点は動かさず、1日の実行回数にも数えません。</p>
+</div>
 {{if .Recent}}<div class="card">
 <h2>これまでのまとめ</h2>
 <ul class="recent">{{range .Recent}}

@@ -209,6 +209,9 @@ func main() {
 // this often.
 const cleanupEvery = 10 * time.Minute
 
+// dailyEvery: how often the work loop looks for daily summaries to start.
+const dailyEvery = time.Minute
+
 // Retention turns the config's retention days into store.Retention.
 func Retention(cfg *config.Config) store.Retention {
 	return store.Retention{
@@ -221,7 +224,18 @@ func Retention(cfg *config.Config) store.Retention {
 func workLoop(ctx context.Context, eng *pipeline.Engine, st *store.Store, cfg *config.Config, log *slog.Logger) {
 	t := time.NewTicker(500 * time.Millisecond)
 	defer t.Stop()
-	lastClean := time.Time{}
+	lastClean, lastDaily := time.Time{}, time.Time{}
+	allowed := func(host string) bool {
+		if len(cfg.AllowedHosts) == 0 {
+			return true
+		}
+		for _, h := range cfg.AllowedHosts {
+			if strings.EqualFold(h, host) {
+				return true
+			}
+		}
+		return false
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -237,6 +251,14 @@ func workLoop(ctx context.Context, eng *pipeline.Engine, st *store.Store, cfg *c
 			if !did {
 				break
 			}
+		}
+		if time.Since(lastDaily) > dailyEvery {
+			if n, err := pipeline.ScheduleDaily(ctx, st, time.Now(), allowed, log); err != nil {
+				log.Error("daily", "err", err)
+			} else if n > 0 {
+				log.Info("daily: queued", "runs", n)
+			}
+			lastDaily = time.Now()
 		}
 		if time.Since(lastClean) > cleanupEvery {
 			keep := Retention(cfg)
