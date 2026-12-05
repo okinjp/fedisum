@@ -53,7 +53,7 @@
 {{else}}
 <div class="card">
 <form method="post" action="/login">
-<label class="host">Misskey サーバー <input name="host" placeholder="misskey.io" value="{{.Host}}" required autocomplete="off"></label>
+<label class="host"><span>Misskey サーバー<span class="muted">(MiAuth 対応サーバー)</span></span> <input name="host" placeholder="misskey.io" value="{{.Host}}" required autocomplete="off"></label>
 {{if .Next}}<input type="hidden" name="next" value="{{.Next}}">{{end}}
 <button class="pri"{{if frozen}} disabled{{end}}>ログイン</button>
 </form>
