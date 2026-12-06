@@ -120,6 +120,12 @@ input-parser 側を取れば解決する。
 - `tenpu/body-cache-design`: 本文キャッシュ方針
   (docs/BODY_CACHE_POLICY.md)。公開・ホームのみ書き込み、
   TTL24時間スライド+上限7日、バックアップ除外、要約専用
+- `tenpu/security-design`: セキュリティ設計
+  (docs/SECURITY_DESIGN.md)。まとめページは全部持ち主ログイン
+  必須に統一する決定、SSRF は fediprobe の非公開アドレス拒否+
+  ピン留め+リダイレクト追わないを方針、プロンプト
+  インジェクションは受容+緩和、passive実サーバー/MySQL実DB
+  確認が残件。ログイン必須化の実装は未着手 (おきの判断待ち)
 
 ### fediprobe
 
