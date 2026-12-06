@@ -318,7 +318,7 @@ func (b *Bot) handle(ctx context.Context, n misskey.Note) error {
 		if _, err := b.Store.DeletePassiveUser(ctx, n.UserID); err != nil {
 			return err
 		}
-		return b.reply(ctx, trig, "登録を解除し、トークン・ミュート設定・まとめ(実行中のものを含む)を削除しました。bot からのダイレクト投稿は残るので、不要ならご自身で削除してください。サーバー側の「設定 → API」からアクセストークンも取り消せます。")
+		return b.reply(ctx, trig, "登録を解除し、トークン・ミュート設定・まとめ(実行中のものを含む)を削除しました。bot からのダイレクト投稿は残るので、不要ならご自身で削除してください。アクセストークンはサーバーの設定(Misskey は「設定 → API」、Mastodon 系は「認証済みアプリ」)からも取り消せます。")
 	}
 	if prev, err := b.Store.RunByTrigger(ctx, n.ID); err == nil {
 		// this mention already started a run (an earlier attempt failed

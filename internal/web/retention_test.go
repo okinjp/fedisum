@@ -87,7 +87,7 @@ func TestWebUnregister(t *testing.T) {
 		}
 	}
 	rec := e.do("POST", "/unregister", url.Values{"csrf": {tok}}, map[string]string{"Origin": "https://sum.example"}, ck)
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "登録を解除し") || !strings.Contains(rec.Body.String(), "ダイレクト投稿は Misskey 側に残ります") {
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "登録を解除し") || !strings.Contains(rec.Body.String(), "ダイレクト投稿はあなたのサーバー側に残ります") {
 		t.Fatalf("unregister: %d %s", rec.Code, rec.Body.String())
 	}
 	if c := rec.Result().Cookies(); len(c) == 0 || c[0].MaxAge >= 0 {
