@@ -4,8 +4,8 @@
 いいから、Mistral と Groq で具体的なモデルを振りながら検討したい」
 を受けて、`LLM_PARALLEL_DESIGN.md`（並行化の軸と段階分け）の続きとして
 検討した記録。土台は main（`ffeff3b`）。設計までで、実装コードは
-変更していない。`workers` / `map_parallel` / `max_concurrency` は
-前メモで提案した未実装の設定キーで、本メモの JSON 例はその前提。
+変更していない。並行数などの候補キーは 6 節の監査で
+原則「書かせない」形に寄せた。
 
 結論を先に書く。
 
@@ -23,6 +23,12 @@
   Mistral 14b 主・Groq 120b 控え）だが、それには
   「控えプロバイダがチャンク／reduce の大きさを決めない」という
   サイズ決定の見直しが前提になる。
+- **他の人が使うときの複雑さ対策（6 節）**: 並行化で増える候補
+  キー（`workers` / `map_parallel` / `max_concurrency` /
+  `size_exempt` / `local_only` / `reasoning_effort` 等）は、
+  原則として利用者に書かせない。導出・プリセット・内部定数に
+  寄せ、必須で書くのはプロバイダごとに `base_url` と `model`
+  （ホスト型は `api_key_env` も）の2〜3項目に留める。
 - **2026-12-06 改訂（おきの決定）**: Mistral と Groq の無料枠は
   他の用途と共有せず、**fedisum 専用として全量使える**前提に
   置き換えた。枠を温存する理由が消えたので、控え判定の
@@ -291,16 +297,15 @@ Groq 120b も map に参加、評価は専用枠の中で行う。
 「品質の良いモデルを優先しつつ、完成が遅れない順序で
 全枠を使い切る」ことに絞られる。
 
-並行数の推奨値（専用前提）:
+並行数は設定キーにせず、プロバイダ構成から導出する（6 節）。
+専用前提の構成案Cでは、導出結果がおおよそ次の値になる想定。
 
-- `workers: 3`（run 間の並行。取得段階の上限と DB が先に効く）
-- `map_parallel: 6`（1 run の map ファンアウト上限。
-  プロバイダ枠の合計が実質の上限で、複数 run では
-  チャンク単位の公平配分が要る。前メモの優先順位の話）
-- `max_concurrency`: Mistral は各2（開始間隔30秒に対し
-  応答が30秒を超えると1では RPM 枠を余らせるため）、
-  Groq は各1（TPM ペーシング約52秒に対し応答約10秒で足りる。
-  小さいチャンクを多用するなら2）
+- ワーカー数: 3（run 間の並行。取得段階の上限と DB が先に効く）
+- 1 run の map ファンアウト上限: 6（プロバイダ枠の合計が
+  実質の上限で、複数 run ではチャンク単位の公平配分が要る）
+- プロバイダごとの同時実行上限: Mistral は各2（開始間隔30秒に
+  対し応答が30秒を超えると1では RPM 枠を余らせるため）、
+  Groq は各1（TPM ペーシング約52秒に対し応答約10秒で足りる）
 
 ### 2.1 構成案A: Mistral 中心（専用版）
 
@@ -314,26 +319,24 @@ Groq 120b も map に参加、評価は専用枠の中で行う。
 
 ```json
 {
-  "workers": 3,
-  "map_parallel": 6,
   "providers": [
     {"name": "mistral-14b", "base_url": "https://api.mistral.ai/v1",
      "model": "ministral-14b-latest", "api_key_env": "MISTRAL_API_KEY",
-     "json_mode": true, "rpm": 2, "max_concurrency": 2,
+     "json_mode": true, "rpm": 2,
      "max_input_tokens": 12000, "max_output_tokens": 3000, "timeout_sec": 180},
     {"name": "mistral-8b", "base_url": "https://api.mistral.ai/v1",
      "model": "ministral-8b-latest", "api_key_env": "MISTRAL_API_KEY",
-     "json_mode": true, "rpm": 2, "max_concurrency": 2,
+     "json_mode": true, "rpm": 2,
      "max_input_tokens": 12000, "max_output_tokens": 3000, "timeout_sec": 180,
      "stages": ["map"]},
     {"name": "mistral-nemo", "base_url": "https://api.mistral.ai/v1",
      "model": "open-mistral-nemo", "api_key_env": "MISTRAL_API_KEY",
-     "json_mode": true, "rpm": 2, "max_concurrency": 2,
+     "json_mode": true, "rpm": 2,
      "max_input_tokens": 12000, "max_output_tokens": 3000, "timeout_sec": 180,
      "stages": ["map"]},
     {"name": "mistral-3b", "base_url": "https://api.mistral.ai/v1",
      "model": "ministral-3b-latest", "api_key_env": "MISTRAL_API_KEY",
-     "json_mode": true, "rpm": 2, "max_concurrency": 2,
+     "json_mode": true, "rpm": 2,
      "max_input_tokens": 12000, "max_output_tokens": 3000, "timeout_sec": 180,
      "stages": ["map"]}
   ]
@@ -361,21 +364,19 @@ Groq 120b も map に参加、評価は専用枠の中で行う。
 
 ```json
 {
-  "workers": 3,
-  "map_parallel": 6,
   "providers": [
     {"name": "groq-120b", "base_url": "https://api.groq.com/openai/v1",
      "model": "openai/gpt-oss-120b", "api_key_env": "GROQ_API_KEY",
-     "json_mode": true, "rpm": 30, "tpm": 8000, "max_concurrency": 1,
+     "json_mode": true, "rpm": 30, "tpm": 8000,
      "max_input_tokens": 5500, "max_output_tokens": 1500, "timeout_sec": 120},
     {"name": "groq-20b", "base_url": "https://api.groq.com/openai/v1",
      "model": "openai/gpt-oss-20b", "api_key_env": "GROQ_API_KEY",
-     "json_mode": true, "rpm": 30, "tpm": 8000, "max_concurrency": 1,
+     "json_mode": true, "rpm": 30, "tpm": 8000,
      "max_input_tokens": 5500, "max_output_tokens": 1500, "timeout_sec": 120,
      "stages": ["map"]},
     {"name": "groq-qwen", "base_url": "https://api.groq.com/openai/v1",
      "model": "qwen/qwen3.8-27b", "api_key_env": "GROQ_API_KEY",
-     "json_mode": true, "rpm": 30, "tpm": 8000, "max_concurrency": 1,
+     "json_mode": true, "rpm": 30, "tpm": 8000,
      "max_input_tokens": 5500, "max_output_tokens": 1500, "timeout_sec": 120,
      "stages": ["map"]}
   ]
@@ -393,8 +394,10 @@ Groq 120b も map に参加、評価は専用枠の中で行う。
   半分近くが落ちる。map の話題数を絞るプロンプト調整か、
   reduce の2段化が対処候補だが、トークンは増える。
 - reasoning: gpt-oss は既定 medium で思考トークンが
-  `max_output_tokens` を圧迫する。`reasoning_effort` を送れる
-  設定追加が要る。qwen3.8-27b は既定 none で map 向き
+  `max_output_tokens` を圧迫する。`reasoning_effort` の送信が
+  要るが、専用キーは増やさずプリセットの自動判定
+  （モデル名パターン）と汎用の `extra_body`（上級者向け）で
+  賄う（6.2 節）。qwen3.8-27b は既定 none で map 向き
   （ただし preview で入れ替わりが速い）。
 - JSON: gpt-oss は JSON mode と structured outputs に対応。
 
@@ -408,35 +411,33 @@ reduce は 14b 優先、次に 120b、最初に空いた方が担う
 
 ```json
 {
-  "workers": 3,
-  "map_parallel": 6,
   "providers": [
     {"name": "mistral-14b", "base_url": "https://api.mistral.ai/v1",
      "model": "ministral-14b-latest", "api_key_env": "MISTRAL_API_KEY",
-     "json_mode": true, "rpm": 2, "max_concurrency": 2,
+     "json_mode": true, "rpm": 2,
      "max_input_tokens": 12000, "max_output_tokens": 3000, "timeout_sec": 180},
     {"name": "mistral-8b", "base_url": "https://api.mistral.ai/v1",
      "model": "ministral-8b-latest", "api_key_env": "MISTRAL_API_KEY",
-     "json_mode": true, "rpm": 2, "max_concurrency": 2,
+     "json_mode": true, "rpm": 2,
      "max_input_tokens": 12000, "max_output_tokens": 3000, "timeout_sec": 180,
      "stages": ["map"]},
     {"name": "mistral-nemo", "base_url": "https://api.mistral.ai/v1",
      "model": "open-mistral-nemo", "api_key_env": "MISTRAL_API_KEY",
-     "json_mode": true, "rpm": 2, "max_concurrency": 2,
+     "json_mode": true, "rpm": 2,
      "max_input_tokens": 12000, "max_output_tokens": 3000, "timeout_sec": 180,
      "stages": ["map"]},
     {"name": "groq-120b", "base_url": "https://api.groq.com/openai/v1",
      "model": "openai/gpt-oss-120b", "api_key_env": "GROQ_API_KEY",
-     "json_mode": true, "rpm": 30, "tpm": 8000, "max_concurrency": 1,
+     "json_mode": true, "rpm": 30, "tpm": 8000,
      "max_input_tokens": 5500, "max_output_tokens": 1500, "timeout_sec": 120},
     {"name": "groq-20b", "base_url": "https://api.groq.com/openai/v1",
      "model": "openai/gpt-oss-20b", "api_key_env": "GROQ_API_KEY",
-     "json_mode": true, "rpm": 30, "tpm": 8000, "max_concurrency": 1,
+     "json_mode": true, "rpm": 30, "tpm": 8000,
      "max_input_tokens": 5500, "max_output_tokens": 1500, "timeout_sec": 120,
      "stages": ["map"]},
     {"name": "groq-qwen", "base_url": "https://api.groq.com/openai/v1",
      "model": "qwen/qwen3.8-27b", "api_key_env": "GROQ_API_KEY",
-     "json_mode": true, "rpm": 30, "tpm": 8000, "max_concurrency": 1,
+     "json_mode": true, "rpm": 30, "tpm": 8000,
      "max_input_tokens": 5500, "max_output_tokens": 1500, "timeout_sec": 120,
      "stages": ["map"]}
   ]
@@ -484,13 +485,14 @@ Mistral の大きな入力枠の未活用が起きる。専用前提で
 全モデルを常時参加させるには、材料化の工夫が要る。
 候補は3つ。
 
-1. **控えをサイズ決定から外す**（従来案）:
-   `use_when_wait_over_sec` 付きプロバイダを最小値計算から外す。
-   ただし専用前提ではしきい値を撤廃するので、
-   「控え」の印自体が消える。代わりに
-   「サイズ決定に参加しない」印（例: `size_exempt: true`）を
-   分離して持つ形になる。これだけでは Groq は大きなチャンクを
-   受け取れず、常時参加にならない。
+1. **サイズ決定を先頭プロバイダ基準に変える**:
+   チャンクと reduce 話題予算の大きさは、map / reduce を
+   担当するプロバイダのうちチェーン先頭（品質優先順位の最上位）の
+   入力・出力上限で決める。印（旧案の `size_exempt`）は増やさず、
+   並び順そのものが「主担当」の宣言になる。これだけでは Groq は
+   大きなチャンクを受け取れず常時参加にならないので、2 と組にする。
+   先頭が他より極端に小さい／大きい構成は起動時警告で知らせる
+   （6.5 節）。
 2. **大きなチャンクの非対称分割**（推奨）: チャンクは
    Mistral サイズ（7件）で作る。Groq の枠が空いていて
    Mistral が埋まっているとき、pending チャンクを
@@ -510,7 +512,7 @@ Mistral の大きな入力枠の未活用が起きる。専用前提で
    （ノートプールから担当分だけ切り取る）は最も効率的だが、
    DB チャンク claim（前メモ第3段階）とセットの大規模変更。
 
-推奨は 2 + 1 の印の分離。reduce 側も同じで、話題予算は
+推奨は 1（先頭基準）+ 2（非対称分割）。設定キーは増えない。reduce 側も同じで、話題予算は
 14b の入力枠で決め、120b が担う場合はその入力予算に
 収まる run のときだけ候補に入る（収まらなければ 14b 待ち。
 話題を落としてまで 120b に回さない）。
@@ -544,7 +546,8 @@ Groq 側と ministral-3b の品質主張はすべて推測として扱う。
   所要時間、実際の入出力トークン（reasoning 分を含む）。
   ministral-3b はここで合否を決める。
 - reduce は map 結果を固定してモデルだけ替える。
-- `reasoning_effort` を送れる設定追加は評価の前提になる
+- `reasoning_effort` の送信（プリセット自動判定か
+  `extra_body`）は評価の前提になる
   （gpt-oss の medium 既定のままでは出力枠の圧迫と
   所要時間が読みにくい）。
 
@@ -555,10 +558,12 @@ Groq 側と ministral-3b の品質主張はすべて推測として扱う。
 local が無い構成では `include_followers` 自体が無効化される
 現行仕様のまま。並行化では local の同時実行上限が律速に
 なり得るが、これはプライバシー要件として緩めない。
-local をチェーン先頭に置くと全リクエストが local へ行く
-（現行例の形）ので、ホスト型を主にする構成では
-「RequireLocal のときだけ使う」印（`local_only`）が
-設定追加の候補になる。専用枠の配分・日次予算は
+local の役割は並び順の規約で表し、印（旧案の `local_only`）は
+増やさない。ホスト型より前に置いた local は主担当
+（全リクエストを受ける。現行例の形）、ホスト型より後ろに
+置いた local は RequireLocal 専用として通常リクエストには
+使わない。導出した役割は起動時ログに出し、意図と違う並びに
+気づけるようにする（6.5 節）。専用枠の配分・日次予算は
 local には適用しない（枠の概念が無い）。
 
 ### 2.8 日次枠の管理（専用前提で新たに要るもの）
@@ -586,16 +591,21 @@ fedisum 自身が知らないと、配分も延期もできない。現行の確
   推定値（ペーシング用）ではなく実測 `usage` を積む。
   429 の `x-ratelimit-remaining-*` ヘッダが取れる場合は
   実値で補正する。
-- **予算の設定**: プロバイダごとに `rpd` / `tpd`（Groq）と
-  月次上限（Mistral、実値が分かったら）を設定に持ち、
-  残枠が次のリクエスト分を下回るプロバイダは配分から外す。
+- **予算の設定**: `rpd` / `tpd` のような項目は増やさない。
+  既知の無料枠（Groq の TPD 200,000）はホスト+モデル名の
+  プリセットで自動的に効かせ、未知の枠（Mistral 月次など）は
+  上級者向けの汎用キー `daily_token_budget` 1つで任意に
+  上書きできる形にする。RPD は律速にならないので数えない
+  （追跡だけする）。残枠が次のリクエスト分を下回る
+  プロバイダは配分から外す。
   全プロバイダが枠切れなら既存の `ErrBudget` 延期で
   リセット時刻まで待つ。リセット時刻は Groq の日次境界
   （UTC 0時と推測。429 ヘッダの reset 値で学習する形が確実）。
 - **reduce 枠の温存（理由の付け替え）**: 他用途のためではなく、
   map が日次枠を使い切って「あと reduce 1回で完成」の run が
   翌日まで止まるのを避けるため。Groq 各モデルで TPD の
-  一定割合（例: 15%）を reduce 用に残し、map はその手前で
+  一定割合（内部定数。例: 15%。設定には出さない）を
+  reduce 用に残し、map はその手前で
   他モデルへ寄せる。14b についても、reduce 待ち run がある間は
   map への新規投入を後回しにする完成優先の配分が要る。
 - **毎日のまとめ（daily）との関係**: daily は利用者が選んだ時刻
@@ -622,16 +632,15 @@ fedisum 自身が知らないと、配分も延期もできない。現行の確
    passive フォロー先の優先度付き並行（同時2〜4）。
    本文キャッシュは pipeline 側の材料化層として、
    不変条件のテストとセットで入れる。
-2. サイズ決定の印の分離（2.5 節の1）と大きなチャンクの
-   非対称分割（2.5 節の2）、`reasoning_effort` 等の
-   プロバイダ追加パラメータ。控え判定は無条件並行投入の
-   配分判定に置き換える。
+2. サイズ決定の先頭基準化（2.5 節の1）と大きなチャンクの
+   非対称分割（2.5 節の2）。並行数は導出にし（6.2 節）、
+   控え判定は無条件並行投入の配分判定に置き換える。
 3. 日次予算の追跡と配分（2.8 節）。専用枠を使い切る前提では
    これが無いと Groq の TPD 切れを事前に避けられない。
-4. 構成案C（全モデル常時参加）を既定の例として文書化し、
-   案Bは「Mistral の枠が使えない場合の代替」として併記。
-   `workers: 3`、`map_parallel: 6`、`max_concurrency` は
-   Mistral 各2・Groq 各1から始める。
+4. 構成案C（全モデル常時参加）を無料枠プリセット例として
+   文書化し、案Bは「Mistral の枠が使えない場合の代替」として
+   併記。並行数は導出値（ワーカー3、map 上限6、
+   Mistral 各2・Groq 各1相当）から始める。
 5. 品質評価（2.6 節、専用枠の残枠で実施）で Groq 側と
    ministral-3b の実測を取ってから、配分比率と
    3b の採否を確定する。Mistral 月次枠の実値確認は
@@ -644,15 +653,15 @@ fedisum 自身が知らないと、配分も延期もできない。現行の確
    優先度が上がった）。
 2. ministral-3b を map に参加させるか（品質評価で合否を
    決める前提で候補に入れるか、最初から外すか）。
-3. サイズ決定の印の分離と非対称分割（2.5 節）を入れるか。
+3. サイズ決定の先頭基準化と非対称分割（2.5 節）を入れるか。
 4. 日次予算の追跡（2.8 節）の形: `llm_state` 拡張か
-   `llm_usage` テーブルか。reduce 温存の割合。
+   `llm_usage` テーブルか。reduce 温存は内部定数でよいか。
 5. daily の枠確保の形（温存 / Mistral 主 / 時刻案内）。
 6. フォロー一覧キャッシュを持つか（原則持たない案）。
-7. 取得ゲートの既定値（ホスト同時数、開始間隔）と、
+7. 取得ゲートの上限は内部定数でよいか（6.6 節で削る案）。
    `MaxPassive` を残すか取得ゲートへ寄せるか。
-8. `local_only`（RequireLocal 専用プロバイダの印）を
-   設定に追加するか。
+8. 並行化を既定で自動有効にするか（6.4 節。安全側の
+   上限付きで自動、`parallel: 1` で直列に戻せる形を推奨）。
 9. structured outputs（JSON schema）のような
    プロバイダ固有機能をどこまで使うか。
 10. OpenCode Zen の有料 DeepSeek を控えとして参加させるか
@@ -697,3 +706,201 @@ fedisum 自身が知らないと、配分も延期もできない。現行の確
 - 参加させるなら構成案Cの控え（reduce の第二候補、または
   Mistral 停止時の map 代替）として置くのが自然。品質は
   日本語TL評価（2.6 節）で実測してから決める。
+
+## 6. 他の人が使うときの複雑さ対策（2026-12-06 追記）
+
+おきの懸念「この実装をほかのひとが使えるようにする時、
+難解になりすぎないか」への対策。原則は3つ。
+
+1. **新しい設定キーは、導出・プリセット・内部定数で代替できる
+   限り増やさない。** 増やすのは汎用の逃げ道
+   （`extra_body`、`daily_token_budget`、`parallel`）だけ。
+2. **書かなくても安全に効くものは既定で効かせ、書いたときだけ
+   効くのは危険側・上級者向けの調整だけにする。**
+3. **間違えたら起動時に分かるようにする。** 難解さは項目数より
+   「間違えたときに何が起きるか分からない」ことから来る。
+
+### 6.1 現行の設定表面の棚卸し
+
+`providers[]` の1件は現行で16項目ある
+（`internal/llm/llm.go` の `ProviderConfig`）。
+
+`name` / `base_url` / `model` / `api_key_env` / `local` /
+`json_mode` / `rpm` / `tpm` / `reset_tz` / `ratelimit` /
+`backoff_base_sec` / `stages` / `use_when_wait_over_sec` /
+`max_input_tokens` / `max_output_tokens` / `timeout_sec`
+
+ただし実際に必須なのは `base_url` と `model` だけで、
+`max_input_tokens`（既定6,000）/ `max_output_tokens`（既定1,500）/
+`timeout_sec`（既定180）/ `backoff_base_sec`（既定60）には既定値があり、
+`ratelimit` はホストから自動判定、`reset_tz` は既定 UTC
+（Gemini は自動）である。`fedisum.example.json` が難しく見えるのは、
+全項目を書いた例が1つだけ置かれていて、
+「どこまで省略できるか」が見えないためでもある。
+全体設定も同様で、必須は `base_url` と `providers` だけ
+（他は既定値あり）。現行でも入口は細い。問題は今回の設計が
+候補キーを9個近く増やそうとしていたことで、以下で潰す。
+
+### 6.2 設定項目の監査
+
+分類は「必須 / 既定値 / 導出・自動 / プリセット /
+内部定数 / 廃止・不要」。
+
+現行項目:
+
+| 項目 | 分類 | 形 |
+|---|---|---|
+| `base_url` / `model` | **必須** | これだけは書く |
+| `api_key_env` | 必須（ホスト型）/ 不要（local） | 既知ホストは慣例名（`MISTRAL_API_KEY` 等）をプリセットで補い、省略可にできる |
+| `name` | 導出 | 省略時はモデル名から生成。状態のキーなので、明示すれば安定する旨を文書化 |
+| `local` | 自動+明示上書き | ループバック宛は自動で local 扱い。それ以外は自己申告として明示（現行の警告は維持） |
+| `json_mode` | 既定値+プリセット | 既定 true に寄せる。対応しない提供元はプリセットで false。400 で弾かれたら外して再試行する自動フォールバックも候補 |
+| `max_input_tokens` / `max_output_tokens` / `timeout_sec` | 既定値+プリセット | 現行既定のまま。無料枠プリセットが実値を埋める |
+| `rpm` / `tpm` | プリセット+任意 | 既知無料枠は自動。未知のホスト型で未指定なら起動時警告（枠を守れない） |
+| `ratelimit` / `reset_tz` / `backoff_base_sec` | 自動・既定値 | 上級者向けとして表の末尾へ。通常は書かない |
+| `stages` | 任意 | 書くのは役割を分けたいときだけ。プリセットが埋める |
+| `use_when_wait_over_sec` | **廃止方向** | 専用前提でしきい値は撤廃済み（2 節）。後方互換で読み続けるが、例と説明からは外す |
+
+今回の候補キー:
+
+| 候補 | 結論 | 代替 |
+|---|---|---|
+| `workers` | 増やさない | プロバイダ枠の合計から導出（上限4程度）。全体の逃げ道は `parallel` 1つ（下記） |
+| `map_parallel` | 増やさない | 全体の同時実行枠を run 間で共有する形にし、1 run の上限は枠合計から導出 |
+| `max_concurrency` | 増やさない | local は1固定。ホスト型は開始間隔と平均応答時間（実測の移動平均）から自動調整（Little の法則: 必要同時数 ≒ 応答時間 ÷ 開始間隔、上限4）。Mistral 各2・Groq 各1はこの導出で出る |
+| `size_exempt` | 増やさない | サイズ決定を先頭プロバイダ基準に変更（2.5 節） |
+| `local_only` | 増やさない | 並び順の規約（ホスト型の後ろの local は RequireLocal 専用。2.7 節）+ 起動時ログで役割を表示 |
+| `rpd` / `tpd` | 増やさない | Groq TPD はプリセットで自動。未知の枠は汎用 `daily_token_budget` 1つ（任意・上級者向け）。RPD は数えない |
+| reduce 温存割合 | 内部定数 | 15%固定。利用者が調整する理由が薄い |
+| `reasoning_effort` | 増やさない | モデル名パターンのプリセット自動判定 + 汎用 `extra_body`（任意・上級者向け） |
+| 取得ゲートの上限群 | 内部定数 | ホスト同時2・資格情報同時2・全体4程度を内部定数に。`MaxPassive`（現行も設定キーではなく内部既定2）はそのまま |
+| `parallel`（新規・任意） | **1つだけ増やす** | 全体の同時実行上限。省略=自動導出、`1`=直列（現行挙動）。並行化を止めたい・絞りたい人の逃げ道 |
+
+結果として、**必須で書かせるのは全体で `base_url`、
+プロバイダごとに `base_url` と `model`（ホスト型は
+`api_key_env` も）の2〜3項目**で、並行化・日次予算・
+取得ゲートのために新たに書く項目は無い。
+
+プリセットの置き方: コードに `preset: "mistral-groq-free"` の
+ような展開機能は入れない（中身が見えず、枠の変更に追従する
+版管理が要る）。代わりに、コピーして使う設定例ファイルを
+段階別に用意する（6.3 節）。プリセット「値」
+（既知ホストの rpm/tpm/TPD/reasoning 等の自動補完）は
+コード側に持ち、書かれた値を上書きしない形にする。
+枠が変わったら自動補完の値だけを更新すればよく、
+利用者の設定ファイルは触らなくて済む。ただし自動補完が
+効いたことは起動時ログに出し、見えない魔法にしない。
+
+### 6.3 入口の段階化
+
+| 段階 | 形 | 設定の大きさ | 利用者が決めること |
+|---|---|---|---|
+| (a) 最小構成 | プロバイダ1つ | 全体で約10行。プロバイダ項目は2〜3 | どのモデルを使うか、キー |
+| (b) 無料枠プリセット | 構成案Cの例をコピー | 約60行（読むだけ。編集は `base_url` と環境変数名の確認だけ） | Mistral / Groq のキー取得と学習オプトアウト |
+| (c) 自分で振る | 全項目 | 現行 example 相当（118行）以上 | 役割分担・枠・並行の逃げ道 |
+
+(a) の例:
+
+```json
+{
+  "base_url": "https://sum.example.org",
+  "providers": [
+    {"base_url": "https://api.mistral.ai/v1",
+     "model": "ministral-14b-latest", "api_key_env": "MISTRAL_API_KEY"}
+  ]
+}
+```
+
+これで rpm 等はプリセット補完、並行数は導出（1モデルなので
+実質直列に近い）、日次予算も自動で効く。
+(b) は `fedisum.example.free.json` のような別ファイルにし、
+現行の全部入り example は (c) の資料として残す。
+README の説明順序は「最小構成で動かす → 無料枠プリセットで
+速くする → 項目表（上級者向け）」の順にし、項目表は
+必須・任意・上級者の3群に分けて書く。現行 README は
+項目表が先に来て、省略可能性が見えない。
+
+### 6.4 既定値の原則
+
+- **安全側の仕組みは書かなくても効く**: 日次予算（プリセット分）、
+  取得ゲート、同時実行上限の自動調整、起動時検証と警告。
+  これらは「守る」ためのものなので、opt-in にしない。
+- **並行化は上限付きで自動有効**にする。プロバイダが複数あれば
+  導出された枠の範囲で並行に使い、1つだけなら実質現行通り。
+  rpm/tpm と同時実行上限が守るので、既存設定のまま更新しても
+  枠を超える送信はしない。止めたい人は `parallel: 1`。
+  複数プロセス（serve + cron work）ではプロセスごとに導出が
+  走る分だけ合計が増えるので、導出の上限は小さく保ち、
+  その旨を文書化する（ペーシングがメモリ管理である現行の
+  割り切りと同じ）。
+- **危険側・品質に触るものは書いたときだけ**: `extra_body`、
+  `daily_token_budget` の上書き、`stages` の役割分担、
+  `include_followers`（現行通り）。
+- 既存設定の互換: 新キーはすべて省略可能で、旧キー
+  （`use_when_wait_over_sec`、旧 `rpd`/`tpd`）は読んで無視する
+  現行の扱いを維持する。
+
+### 6.5 設定ミスの検出
+
+現行で既にあるもの: stages の担当不在は起動エラー、
+プロバイダ名の重複はエラー、`local: true` で非プライベート
+アドレスなら警告、モデル消失・廃止予定の警告、
+API キー環境変数の欠落はエラー。
+
+足すべきもの（難解さ対策として優先度が高い順）:
+
+1. **未知キーの検出**: 現行は `json.Unmarshal` で未知キーを
+   黙って無視するので、`mx_concurrency` のようなタイプミスが
+   「書いたのに効かない」になる。未知キーは起動エラーにする
+   （廃止済みキーの許容リスト付き）。これが一番効く。
+2. **実効設定の表示**: 起動時に、導出したワーカー数・
+   プロバイダごとの同時実行上限・チャンクサイズ・日次予算・
+   local の役割（主担当か RequireLocal 専用か）を1行ずつ
+   ログに出す。自動化した分は見えるようにする。
+   あわせて `fedisum check` のような、起動せずに検証と
+   実効設定表示だけを行う口があると、設定を書く人の
+   試行錯誤が速くなる。
+3. **効かない設定の警告**:
+   - `include_followers: true` なのに local プロバイダが無い
+     （現行は黙って無効化される）→ 警告。
+   - `tpm` が `max_output_tokens` 以下（入力予算が潰れる）、
+     チャンク入力予算が固定分（900）以下で実質送れない
+     プロバイダ → 警告（そのプロバイダは永遠に選ばれない）。
+   - 先頭プロバイダの入力上限が他より極端に小さい
+     （チャンクが無駄に小さくなる）／大きい（他が分割なしでは
+     受け取れない）→ 警告。
+   - ホスト型で `rpm` もプリセットも無い（枠を守れない）→ 警告。
+   - reduce 担当の入力上限が小さく、話題の切り詰めが
+     常態化する構成 → 警告。
+4. **枠切れ・停止の理由表示**: 日次予算切れと 429 停止と
+   間隔待ちを利用者・運営者の両方に区別して出す
+   （2.8 節の遅延通知の区別とセット）。
+
+### 6.6 設計から削ったもの（理由つき）
+
+- **`workers` / `map_parallel` / `max_concurrency` の設定化**:
+  導出で足りる。3つの積で全体が決まる形は、利用者が
+  整合性を頭で計算しなければならず、難解さの元。
+  逃げ道は `parallel` 1つに寄せた。
+- **`size_exempt` / `local_only` の印**: 並び順という
+  既存の宣言で表せる。印を増やすと「順序と印のどちらが
+  勝つか」という新しい疑問が生まれる。
+- **取得ゲートの上限の設定化**: 相手サーバーへの配慮は
+  実装側の責任で、利用者が調整する理由が薄い。内部定数にし、
+  全体1つの上限（同時取得数）+ ホスト単位の開始間隔だけに
+  簡素化する。資格情報単位の枠は bot 共有の1枠だけ残す
+  （passive の公平性に効くため）。
+- **日次予算の一般化**: 強制するのは既知の Groq TPD
+  （プリセット）と明示された `daily_token_budget` だけ。
+  Mistral 月次のような未知の枠は追跡と表示までで止め、
+  汎用の予算エンジンにはしない。RPD は数えない。
+- **優先順位（reduce 先行・daily 後回し・aging）**: 前メモでも
+  後回しだったが、複雑さの観点でも当面入れない。
+  完成順序は reduce 温存（内部定数）で最低限守る。
+- **コード側プリセット展開**（`preset:` キー）: 中身が
+  見えない魔法になる。例ファイルのコピーで代替し、
+  自動補完は値の補完だけに留める。
+
+残る複雑さは、プロバイダを複数並べること自体と、
+無料枠の条件（学習オプトアウト、枠の変更）で、これは
+設定の形では消えない。README で段階化して見せるのが対処になる。
