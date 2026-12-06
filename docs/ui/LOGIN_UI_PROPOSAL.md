@@ -149,10 +149,10 @@ fediprobe 規則のホスト検証へ渡す**形にする:
   fedisum 側で http をエラーにするのは**意図的な差異**として明記する
 - ポート付きホスト等、ホスト自体の検証規則は fediprobe に揃える
 
-パーサの置き場所は未決定。未push の `internal/fedi` 抽象
-(Reader 等) と衝突しない形が望ましく、提案は
-「当面 `internal/web` の private 関数として置き、合流後に
-`internal/fedi` へ移動する」。判断待ち事項に残す。
+パーサの置き場所は決定済み (2026-12-06 おき): fediprobe 側に
+`ParseInput` として持ち、fedisum はそれを使う (Go/PHP 共通ベクタ
+`spec/inputs.json` で縛る)。fedisum 側は http を捨てる判断と
+許可ホスト・エラー文言だけを持つ。
 
 gate では補足文の末尾に「(このまとめのサーバーが最初から入って
 います)」を添える (初期値が持ち主のホストである理由の説明になる)。
@@ -230,7 +230,7 @@ gate なら対象の `/s/{pid}` へ。next はそのまま保つ)。
 | フェーズ | 内容 | 触る場所 |
 |---|---|---|
 | 1: 文言・テンプレートのみ | 案2 (遷移の説明)、案1 の補足文 (現行でも通る形の案内に留める)、案3 軽い代替案 (エラー文面の分割) | gate.html / index.html、`/login` のエラー文面 |
-| 2: 合流後 (小さなコード変更) | 案1 受理側パーサ (アプリ層でホスト抽出 → fediprobe 規則の検証、https のみ) と同時に補足文を `@user@host` 案内へ差し替え、案3 本案 (値を残す戻し)、案4 (ログイン済みアカウント数件の cookie と候補表示) | アプリ層パーサ (置き場所は未決定)、misskey.NormalizeHost、web の login / index / callback |
+| 2: 合流後 (小さなコード変更) | 案1 受理側パーサ (アプリ層でホスト抽出 → fediprobe 規則の検証、https のみ) と同時に補足文を `@user@host` 案内へ差し替え、案3 本案 (値を残す戻し)、案4 (ログイン済みアカウント数件の cookie と候補表示) | fediprobe の ParseInput、misskey.NormalizeHost、web の login / index / callback |
 
 ## 「Misskey サーバー」文言について (この設計案では変えない)
 
@@ -249,9 +249,6 @@ NormalizeHost を fediprobe 規則に揃える方針、エラー戻しの方針�
 
 残っている判断待ち:
 
-- パーサの置き場所: 当面 `internal/web` の private 関数として置き
-  合流後 `internal/fedi` へ移動する案でよいか
-  (未push の fedi 抽象と衝突しない形にしたい)
 - 案4 の保持件数: 何件まで残すか (例: 3〜5件)
 - 案4 の cookie 署名要否: 候補は表示と `/login` への送信にしか
   使わないが、改変された値がそのまま初期値・候補に出る。
