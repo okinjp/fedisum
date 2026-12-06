@@ -23,6 +23,13 @@
   Mistral 14b 主・Groq 120b 控え）だが、それには
   「控えプロバイダがチャンク／reduce の大きさを決めない」という
   サイズ決定の見直しが前提になる。
+- **2026-12-06 改訂（おきの決定）**: Mistral と Groq の無料枠は
+  他の用途と共有せず、**fedisum 専用として全量使える**前提に
+  置き換えた。枠を温存する理由が消えたので、控え判定の
+  しきい値は原則撤廃して無条件並行投入にし、Groq の3モデル
+  全て（120b 含む）を map にも参加させる。評価も専用枠の中で
+  行う。推奨構成は混合案のまま、ただし「控え」ではなく
+  「全モデル常時参加」の形に変わる（2 節）。
 
 ## 0. 前提と見積もりの物差し
 
@@ -76,6 +83,7 @@ Mistral は repo の実測を優先する（README「Mistral Studio Free を
 | `ministral-14b-latest` | 2 RPM | 日本語 TL 評価で最良（実測） |
 | `ministral-8b-latest` | 2 RPM | |
 | `open-mistral-nemo` | 2 RPM | モデル一覧に無くても応答する（2026-12-05 実測） |
+| `ministral-3b-latest` | 2 RPM（Ministral 系として） | 候補。品質未実測（2.1 節） |
 | `mistral-small` 等の主要モデル | 上限 0 RPM（429 code 1300） | Free では使えない |
 
 TPM・日次／月次トークン上限は repo に実測が無い。429 の解釈には
@@ -96,6 +104,13 @@ Groq の rate limits ページを引いた複数の二次情報で一致。
 | `openai/gpt-oss-120b` | 30 | 1,000 | 8,000 | 200,000 | reasoning、JSON mode / structured outputs 対応 |
 | `openai/gpt-oss-20b` | 30 | 1,000 | 8,000 | 200,000 | reasoning（low/medium/high、既定 medium） |
 | `qwen/qwen3.8-27b` | 30 | 1,000 | 8,000 | 200,000 | preview。reasoning は既定 none、low/medium/high 可 |
+
+前提（2026-12-06 決定）: 上の Mistral 3モデル（+3b 候補）と
+Groq 3モデルの無料枠は、他の用途と共有しない fedisum 専用枠として
+全量使える。したがって「枠を温存する」「評価枠を別に用意する」
+といった配慮は不要で、残る制約は枠そのものの大きさと、
+品質・完成順序のための割り振りだけになる。ただし Mistral の
+月次枠の量は専用前提でも不明なままである（下記）。
 
 TPM が律速になる計算が要点。fedisum のペーシングは
 「推定入力 + `max_output_tokens`」を1リクエストのトークン数として
@@ -267,202 +282,268 @@ API 呼び出しが増える。形としては、フォロー先を frontier の
 独立に運用したくなった時点で、claim 条件の拡張として
 段階的に寄せれば足りる。
 
-## 2. Mistral と Groq のモデル割り振り
+## 2. Mistral と Groq のモデル割り振り（専用枠前提）
 
-### 2.1 構成案A: Mistral 中心（現行例の並行版）
+専用前提で変わるのは主に3点。控え判定のしきい値
+（`use_when_wait_over_sec`）は原則撤廃して全モデル無条件並行、
+Groq 120b も map に参加、評価は専用枠の中で行う。
+枠を温存する理由が消えた分、割り振りの目的は
+「品質の良いモデルを優先しつつ、完成が遅れない順序で
+全枠を使い切る」ことに絞られる。
 
-14b を主（map + reduce）、8b / nemo を map 控え。
-並行化に合わせて控えのしきい値を下げる
-（直列前提の300/600秒では、並行でも控えがほとんど使われない）。
+並行数の推奨値（専用前提）:
+
+- `workers: 3`（run 間の並行。取得段階の上限と DB が先に効く）
+- `map_parallel: 6`（1 run の map ファンアウト上限。
+  プロバイダ枠の合計が実質の上限で、複数 run では
+  チャンク単位の公平配分が要る。前メモの優先順位の話）
+- `max_concurrency`: Mistral は各2（開始間隔30秒に対し
+  応答が30秒を超えると1では RPM 枠を余らせるため）、
+  Groq は各1（TPM ペーシング約52秒に対し応答約10秒で足りる。
+  小さいチャンクを多用するなら2）
+
+### 2.1 構成案A: Mistral 中心（専用版）
+
+14b / 8b / nemo を全て map に無条件参加させ、reduce は
+14b 優先（完成順序のため、reduce 待ちが近い run の map に
+14b を使い切らない配分が要る。2.8 節）。
+`ministral-3b-latest` は4つ目の開始枠（合計8開始/分）として
+候補に入れるが、3b の日本語要約と JSON 安定性は未実測で、
+品質を落としてまで枠を増やす価値があるかは評価次第。
+入れるなら map 専用・優先度最下位で、評価で不合格なら外す。
 
 ```json
 {
-  "workers": 2,
-  "map_parallel": 3,
+  "workers": 3,
+  "map_parallel": 6,
   "providers": [
     {"name": "mistral-14b", "base_url": "https://api.mistral.ai/v1",
      "model": "ministral-14b-latest", "api_key_env": "MISTRAL_API_KEY",
-     "json_mode": true, "rpm": 2, "max_concurrency": 1,
+     "json_mode": true, "rpm": 2, "max_concurrency": 2,
      "max_input_tokens": 12000, "max_output_tokens": 3000, "timeout_sec": 180},
     {"name": "mistral-8b", "base_url": "https://api.mistral.ai/v1",
      "model": "ministral-8b-latest", "api_key_env": "MISTRAL_API_KEY",
-     "json_mode": true, "rpm": 2, "max_concurrency": 1,
+     "json_mode": true, "rpm": 2, "max_concurrency": 2,
      "max_input_tokens": 12000, "max_output_tokens": 3000, "timeout_sec": 180,
-     "stages": ["map"], "use_when_wait_over_sec": 60},
+     "stages": ["map"]},
     {"name": "mistral-nemo", "base_url": "https://api.mistral.ai/v1",
      "model": "open-mistral-nemo", "api_key_env": "MISTRAL_API_KEY",
-     "json_mode": true, "rpm": 2, "max_concurrency": 1,
+     "json_mode": true, "rpm": 2, "max_concurrency": 2,
      "max_input_tokens": 12000, "max_output_tokens": 3000, "timeout_sec": 180,
-     "stages": ["map"], "use_when_wait_over_sec": 120}
+     "stages": ["map"]},
+    {"name": "mistral-3b", "base_url": "https://api.mistral.ai/v1",
+     "model": "ministral-3b-latest", "api_key_env": "MISTRAL_API_KEY",
+     "json_mode": true, "rpm": 2, "max_concurrency": 2,
+     "max_input_tokens": 12000, "max_output_tokens": 3000, "timeout_sec": 180,
+     "stages": ["map"]}
   ]
 }
 ```
 
-- 標準 run: map 7チャンクを3モデル並行（開始間隔30秒×3枠）で
-  約80秒、reduce は 14b の次枠で約30秒待ち+20秒。
-  合計 **約2分**（直列・控えなしの約5分20秒から短縮）。
-- 1日の捌き: RPM だけなら合計6開始/分で律速にならないが、
-  月次トークン枠が不明なので日次容量は
-  「月次枠 ÷ 約98,000トークン/run ÷ 30日」の式でしか言えない。
-  Admin panel の実値確認が前提条件になる。
+- 標準 run: map 7チャンクを3モデル並行で約80秒、
+  reduce 約50秒、合計 **約2分**。3b を足すと map 約50秒、
+  合計 **約1分半**。
+- 1日の捌き: RPM だけなら律速にならないが、月次トークン枠が
+  不明なので日次容量は「月次枠 ÷ 約98,000トークン/run ÷ 30日」
+  の式でしか言えない。**専用前提でもここは不明なままで、
+  Admin panel での月次枠確認が容量決定の鍵**である点は変わらない。
+  むしろ専用で全量使う前提になった分、確認の優先度は上がる。
 - 品質: 14b が日本語 TL 評価で最良という実測がある唯一の構成。
-  map の一部が 8b / nemo に回る混在は現行でも起きている。
 - 弱点: 枠の実態が読めない。主要モデルが上限0という実測は、
   Free の条件が予告なく変わり得ることの証拠でもある。
 
-### 2.2 構成案B: Groq 中心
+### 2.2 構成案B: Groq 中心（専用版）
 
-120b を reduce 専用に温存し、map は 20b と qwen で分担する。
+専用前提では 120b を reduce に温存する理由が
+「他用途のため」から「完成順序のため」に弱まるので、
+120b も map に参加させる。reduce は3モデルのうち
+最初に空いたものが担う（ただし日次予算の温存は 2.8 節）。
 
 ```json
 {
-  "workers": 2,
-  "map_parallel": 4,
+  "workers": 3,
+  "map_parallel": 6,
   "providers": [
     {"name": "groq-120b", "base_url": "https://api.groq.com/openai/v1",
      "model": "openai/gpt-oss-120b", "api_key_env": "GROQ_API_KEY",
      "json_mode": true, "rpm": 30, "tpm": 8000, "max_concurrency": 1,
-     "max_input_tokens": 6500, "max_output_tokens": 1500, "timeout_sec": 120,
-     "stages": ["reduce"]},
+     "max_input_tokens": 5500, "max_output_tokens": 1500, "timeout_sec": 120},
     {"name": "groq-20b", "base_url": "https://api.groq.com/openai/v1",
      "model": "openai/gpt-oss-20b", "api_key_env": "GROQ_API_KEY",
-     "json_mode": true, "rpm": 30, "tpm": 8000, "max_concurrency": 2,
+     "json_mode": true, "rpm": 30, "tpm": 8000, "max_concurrency": 1,
      "max_input_tokens": 5500, "max_output_tokens": 1500, "timeout_sec": 120,
      "stages": ["map"]},
     {"name": "groq-qwen", "base_url": "https://api.groq.com/openai/v1",
      "model": "qwen/qwen3.8-27b", "api_key_env": "GROQ_API_KEY",
-     "json_mode": true, "rpm": 30, "tpm": 8000, "max_concurrency": 2,
+     "json_mode": true, "rpm": 30, "tpm": 8000, "max_concurrency": 1,
      "max_input_tokens": 5500, "max_output_tokens": 1500, "timeout_sec": 120,
      "stages": ["map"]}
   ]
 }
 ```
 
-- 標準 run: map 16チャンクを2モデル並行。1件のペーシング間隔
-  約52.5秒が律速で、map 約6分20秒、reduce は入力を
-  予算5,600（6,500−900）に切り詰めて約1分。
-  合計 **約7分**。120b も map に回せば約4分半だが、
-  reduce の温存と引き換えになる。
-- 1日の捌き: TPD が律速。map 2モデルの合計400,000トークン/日を
-  map 分約100,000トークン/run で割って **約4 run/日**。
-  120b も map に使えば約5 run/日だが reduce 枠を食う。
-  RPD 1,000 は律速にならない（17リクエスト/run で約58 run 分）。
+- 標準 run: map 16チャンクを3モデル並行。ペーシング間隔
+  約52.5秒が律速で map 約4分半、reduce 約1分、合計 **約5分半**
+  （120b 温存版の約7分から短縮）。
+- 1日の捌き: TPD 合計600,000トークン/日 ÷ 約112,000/run で
+  **約5 run/日**。これが専用前提でも変わらない Groq の天井。
+  RPD 合計3,000 は律速にならない。
 - reduce 入力の切り詰めが品質面の代償。話題 JSON が
   約8,000〜11,000トークンある標準 run では、重みの低い話題から
   半分近くが落ちる。map の話題数を絞るプロンプト調整か、
-  reduce の2段化（話題をグループごとに統合してから最終統合）が
-  対処候補だが、リクエスト数とトークンは増える。
+  reduce の2段化が対処候補だが、トークンは増える。
 - reasoning: gpt-oss は既定 medium で思考トークンが
-  `max_output_tokens` を圧迫する。現行クライアントは
-  `reasoning_effort` を送れないので、map では low を送れる
-  設定追加（プロバイダごとの追加パラメータ）が要る。
-  qwen3.8-27b は既定 none で思考なし、map 向きの素性は良い
-  （ただし preview で、モデル入れ替わりが速い）。
+  `max_output_tokens` を圧迫する。`reasoning_effort` を送れる
+  設定追加が要る。qwen3.8-27b は既定 none で map 向き
+  （ただし preview で入れ替わりが速い）。
 - JSON: gpt-oss は JSON mode と structured outputs に対応。
-  現行の `json_mode: true`（json_object）で足りるが、
-  schema 固定の structured outputs に寄せると JSON 再試行が
-  減る可能性がある（プロバイダ固有機能をどこまで使うかは判断事項）。
 
-### 2.3 構成案C: 混合（推奨）
+### 2.3 構成案C: 混合・全モデル常時参加（推奨）
 
-map は Mistral の大きな入力枠で少なく大きく、reduce は
-Mistral 14b 主・Groq 120b 控え。Groq の枠は
-「Mistral が止まったとき」と「reduce の待ちが長いとき」に温存する。
+Mistral 3モデル（+3b 候補）と Groq 3モデルを全て常時参加させる。
+map の主材料は Mistral サイズの大きなチャンクで、Groq は
+チャンクを非対称に分割して小さい側を担う（2.5 節）。
+reduce は 14b 優先、次に 120b、最初に空いた方が担う
+（ヘッジ同時送信はしない）。
 
 ```json
 {
-  "workers": 2,
-  "map_parallel": 3,
+  "workers": 3,
+  "map_parallel": 6,
   "providers": [
     {"name": "mistral-14b", "base_url": "https://api.mistral.ai/v1",
      "model": "ministral-14b-latest", "api_key_env": "MISTRAL_API_KEY",
-     "json_mode": true, "rpm": 2, "max_concurrency": 1,
+     "json_mode": true, "rpm": 2, "max_concurrency": 2,
      "max_input_tokens": 12000, "max_output_tokens": 3000, "timeout_sec": 180},
     {"name": "mistral-8b", "base_url": "https://api.mistral.ai/v1",
      "model": "ministral-8b-latest", "api_key_env": "MISTRAL_API_KEY",
-     "json_mode": true, "rpm": 2, "max_concurrency": 1,
+     "json_mode": true, "rpm": 2, "max_concurrency": 2,
      "max_input_tokens": 12000, "max_output_tokens": 3000, "timeout_sec": 180,
-     "stages": ["map"], "use_when_wait_over_sec": 60},
+     "stages": ["map"]},
     {"name": "mistral-nemo", "base_url": "https://api.mistral.ai/v1",
      "model": "open-mistral-nemo", "api_key_env": "MISTRAL_API_KEY",
-     "json_mode": true, "rpm": 2, "max_concurrency": 1,
+     "json_mode": true, "rpm": 2, "max_concurrency": 2,
      "max_input_tokens": 12000, "max_output_tokens": 3000, "timeout_sec": 180,
-     "stages": ["map"], "use_when_wait_over_sec": 120},
+     "stages": ["map"]},
     {"name": "groq-120b", "base_url": "https://api.groq.com/openai/v1",
      "model": "openai/gpt-oss-120b", "api_key_env": "GROQ_API_KEY",
      "json_mode": true, "rpm": 30, "tpm": 8000, "max_concurrency": 1,
-     "max_input_tokens": 6500, "max_output_tokens": 1500, "timeout_sec": 120,
-     "stages": ["reduce"], "use_when_wait_over_sec": 180}
+     "max_input_tokens": 5500, "max_output_tokens": 1500, "timeout_sec": 120},
+    {"name": "groq-20b", "base_url": "https://api.groq.com/openai/v1",
+     "model": "openai/gpt-oss-20b", "api_key_env": "GROQ_API_KEY",
+     "json_mode": true, "rpm": 30, "tpm": 8000, "max_concurrency": 1,
+     "max_input_tokens": 5500, "max_output_tokens": 1500, "timeout_sec": 120,
+     "stages": ["map"]},
+    {"name": "groq-qwen", "base_url": "https://api.groq.com/openai/v1",
+     "model": "qwen/qwen3.8-27b", "api_key_env": "GROQ_API_KEY",
+     "json_mode": true, "rpm": 30, "tpm": 8000, "max_concurrency": 1,
+     "max_input_tokens": 5500, "max_output_tokens": 1500, "timeout_sec": 120,
+     "stages": ["map"]}
   ]
 }
 ```
 
-- 標準 run は案Aと同じ **約2分**。Groq は通常使われず、
-  Mistral が日次／月次で止まったときに reduce だけでも
-  完成させられる（map は Mistral の復帰待ちになる。
-  Groq に map 控えを足すとチャンクが小さくなる問題は 2.5 節）。
-- Groq の TPD 消費は reduce のみで約11,000トークン/run、
-  控えとしてなら1日十数 run 分の温存になる。
-- 前提条件: 2.5 節のサイズ決定の見直しが無いと、
-  Groq 120b の入力予算6,500が reduce の話題予算を
-  5,600に切り詰めてしまう（案Bと同じ代償が常時発生する）。
+- 標準 run: map 7チャンク相当を6モデルで分担して約60秒、
+  reduce 約30秒、合計 **約1分半**（案Aの約2分から短縮。
+  3b を足せばさらに数十秒）。
+- 1日の捌き: Groq の担当分は1 run あたり約25,000トークンで、
+  TPD 合計600,000 は **約20 run/日分の補助**に相当する。
+  それを超えると Groq が日次で止まり、Mistral のみの
+  案A相当（約2分/run）に落ちるだけで、止まりはしない。
+  全体の天井は Mistral 月次枠次第（不明。確認が鍵）。
+- Groq の TPD は日次で消える（使わなければ失われる）一方、
+  Mistral の月次枠は月内で繰り越せる。したがって配分は
+  「品質優先で Mistral 主、Groq 補助」を基本としつつ、
+  その日の Groq 残枠が余りそうなら Groq の担当割合を上げる
+  （期限切れ前の使い切り）のが、専用枠の無駄のない使い方になる。
+  逆に Mistral 月次枠が小さいと分かった場合は、Groq を
+  主に寄せて Mistral を reduce と大きなチャンクに温存する
+  配分に切り替える。配分比率は月次枠の実値で決める。
 
-### 2.4 比較表
+### 2.4 比較表（専用前提）
 
 標準 run（1,000件）での見積もり。応答時間と品質は推測を含む。
 
-| | A: Mistral 中心 | B: Groq 中心 | C: 混合（推奨） |
+| | A: Mistral 中心 | B: Groq 中心 | C: 混合・全参加（推奨） |
 |---|---|---|---|
-| 1 run の所要（並行時） | 約2分 | 約7分（120b も map で約4分半） | 約2分 |
-| 捌ける run 数/日 | 不明（月次枠次第） | 約4（120b 併用で約5） | Mistral 次第。Groq は控えで十数 run 分 |
-| チャンク数 | 7 | 16 | 7 |
-| reduce 入力の切り詰め | なし | あり（話題が落ちる） | サイズ見直しが前提 |
-| 品質の根拠 | 14b が日本語評価で最良（実測） | 未実測。120b は推測で高品質 | A と同じ |
+| 1 run の所要（並行時） | 約2分（3b 込み約1分半） | 約5分半 | 約1分半 |
+| 捌ける run 数/日 | 不明（月次枠次第） | 約5（TPD 合計60万が天井） | Groq 補助は約20 run/日分、全体は Mistral 月次枠次第 |
+| チャンク数 | 7 | 16 | 7（Groq 分は分割） |
+| reduce 入力の切り詰め | なし | あり（話題が落ちる） | なし（サイズ見直し前提） |
+| 品質の根拠 | 14b が日本語評価で最良（実測） | 未実測 | A と同じ |
 | 枠の読みやすさ | 低い（組織ごとに違う） | 高い（公開値） | 中 |
-| 主なリスク | Free 条件の変更 | TPD の小ささ、preview の入れ替わり | 構成の複雑さ |
+| 主なリスク | Free 条件の変更 | TPD の小ささ | 構成の複雑さ、日次予算管理が要る |
 
-### 2.5 サイズ決定の見直し（割り振りの前提）
+### 2.5 チャンクサイズ問題と材料化の工夫
 
 現行は「map 担当の最小入力・出力上限でチャンクを作る」
 「reduce 担当の最小入力上限で話題を切り詰める」ため、
-控えとして小さいプロバイダを1つ足すだけで全体が小さくなる。
-割り振りを自由にするには、次のどちらかが要る。
+Groq を map に混ぜると全体のチャンクが Groq サイズ
+（16チャンク）に揃い、固定分900×件数の無駄と
+Mistral の大きな入力枠の未活用が起きる。専用前提で
+全モデルを常時参加させるには、材料化の工夫が要る。
+候補は3つ。
 
-1. **控えをサイズ決定から外す**: `use_when_wait_over_sec` 付き
-   プロバイダは `MaxInputTokensFor` / `MaxOutputTokensFor` の
-   最小値計算に入れない。控えに回ったリクエストが大きすぎれば
-   現行通りそのプロバイダは飛ばされ（`Complete` の入力上限
-   チェック）、次の候補か延期になる。map では「控えが使えない
-   チャンクがある」ことを許容する代わりに、主の大きさを保てる。
-   Groq を map 控えにしても大きなチャンクは送れないので、
-   控えとしての価値は小さいチャンクと reduce に限られる。
-2. **チャンクをプロバイダ別に作る**: map の割り当て時に
-   チャンクを分割・結合する。公平性と進捗管理が複雑になり、
-   DB チャンク claim（前メモ第3段階）とセットの話になる。
+1. **控えをサイズ決定から外す**（従来案）:
+   `use_when_wait_over_sec` 付きプロバイダを最小値計算から外す。
+   ただし専用前提ではしきい値を撤廃するので、
+   「控え」の印自体が消える。代わりに
+   「サイズ決定に参加しない」印（例: `size_exempt: true`）を
+   分離して持つ形になる。これだけでは Groq は大きなチャンクを
+   受け取れず、常時参加にならない。
+2. **大きなチャンクの非対称分割**（推奨）: チャンクは
+   Mistral サイズ（7件）で作る。Groq の枠が空いていて
+   Mistral が埋まっているとき、pending チャンクを
+   Groq が受け取れる大きさ（本文約4,600トークン分）と
+   残りに分割し、小さい側を Groq、残りを Mistral へ回す。
+   `SplitChunk` は切り詰め対策として既にあり、分割の
+   仕組み自体は再利用できる。小さい側は誰でも受け取れるので、
+   分割しすぎても詰まらない（Mistral が小さいチャンクを
+   担う効率低下だけ）。逆方向（小さいチャンクの結合）は
+   仕組みが無いので、最初から大きく作って割る方が素直である。
+3. **小さい単位で刻んで束ねる**: Groq サイズの単位
+   （約65ノート、16単位）で刻み、Mistral へは2単位を
+   1リクエストに束ねる。Mistral の入力枠11,100に対し
+   2単位で9,200と約83%の利用率で、固定分の無駄も残る。
+   割り当ては単純になるが、2 の方が効率が良い。
+   プロバイダごとにチャンクサイズを変える完全な動的割り当て
+   （ノートプールから担当分だけ切り取る）は最も効率的だが、
+   DB チャンク claim（前メモ第3段階）とセットの大規模変更。
 
-推奨は1。実装は小さく、案Cの前提条件を満たす。
-あわせて、控え判定の backlog 見積もりも並行化に合わせて
-見直しが要る。現行の予想待ちは開始間隔（rpm）だけを見ており、
-TPM 律速の Groq や同時実行上限で待つ分が入っていない。
-予想待ちは「プロバイダごとに、開始間隔・TPM・同時実行上限の
-どれで待つか」を織り込んだ形にし、backlog は件数ではなく
-残トークン量でも数えるのが素直である。
+推奨は 2 + 1 の印の分離。reduce 側も同じで、話題予算は
+14b の入力枠で決め、120b が担う場合はその入力予算に
+収まる run のときだけ候補に入る（収まらなければ 14b 待ち。
+話題を落としてまで 120b に回さない）。
 
-### 2.6 品質と評価のやり方
+あわせて、並行投入の配分判定（旧・控え判定の backlog 見積もり）は
+「予想待ちがしきい値を超えたら控えを使う」から
+「空いている枠に、品質優先順位と残枠（日次予算・期限）で
+割り当てる」に置き換わる。予想待ちの見積もり自体は、
+利用者への目安表示と日次予算の配分に使う。
+
+### 2.6 品質と評価のやり方（専用枠の中で）
 
 実測があるのは ministral-14b の日本語 TL 評価だけ。
-Groq 側の品質主張はすべて推測として扱う。評価するなら:
+Groq 側と ministral-3b の品質主張はすべて推測として扱う。
+評価は専用枠の中で行う。枠の確保の仕方:
 
-- 日本語 TL の評価セット（既存の評価で使った素材があればそれ）を
-  固定し、同じチャンク入力を各モデルへ送って比べる。
-  測るのは JSON 有効率と再試行回数、話題の網羅（引用ノートの
-  取りこぼし）、見出しの日本語の自然さ、所要時間、
-  実際の入出力トークン（reasoning 分を含む）。
+- Groq の TPD は日次で消えるので、その日の残枠が余る
+  時間帯（リセット前）に評価を寄せれば、本番容量を
+  ほぼ食わずに評価できる。日次予算の追跡（2.8 節）が
+  あれば「残枠の何割まで評価に使ってよいか」を機械的に決められる。
+- Mistral は月次枠なので評価分も月次消費になる。
+  評価セット1回分（チャンク数件×モデル数）の上限を決め、
+  月次枠の実値が分かるまでは小規模に留める。
+- 評価リクエストも日次予算の追跡に数え、区別できる印を付ける。
+
+評価の中身:
+
+- 日本語 TL の評価セットを固定し、同じチャンク入力を
+  各モデルへ送って比べる。測るのは JSON 有効率と再試行回数、
+  話題の網羅（引用ノートの取りこぼし）、見出しの日本語の自然さ、
+  所要時間、実際の入出力トークン（reasoning 分を含む）。
+  ministral-3b はここで合否を決める。
 - reduce は map 結果を固定してモデルだけ替える。
-  話題の統合漏れと見出し品質を見る。
-- 評価の API 消費は本番枠と分ける。てんぷろんの Groq コネクタの
-  枠を fedisum 評価に使う前提にはしない。評価用に別途
-  キーを用意するか、Mistral 側の枠で評価するかを先に決める。
 - `reasoning_effort` を送れる設定追加は評価の前提になる
   （gpt-oss の medium 既定のままでは出力枠の圧迫と
   所要時間が読みにくい）。
@@ -470,19 +551,70 @@ Groq 側の品質主張はすべて推測として扱う。評価するなら:
 ### 2.7 RequireLocal との両立
 
 フォロワー限定ノートを含むチャンクと、その reduce は
-`local: true` のプロバイダだけが担う。Mistral / Groq の
-どちらを主にする構成でも、local が無い構成では
-`include_followers` 自体が無効化される現行仕様のまま。
-並行化では local の同時実行上限が律速になり得るが、
-これはプライバシー要件として緩めない。
+`local: true` のプロバイダだけが担う。専用枠の構成でも、
+local が無い構成では `include_followers` 自体が無効化される
+現行仕様のまま。並行化では local の同時実行上限が律速に
+なり得るが、これはプライバシー要件として緩めない。
 local をチェーン先頭に置くと全リクエストが local へ行く
-（現行例の形）ので、ホスト型を主にする構成では local を
-`stages` なしの最後尾に置くか、RequireLocal 専用の
-置き方を文書化する必要がある。現行のチェーン順序だけでは
-「通常はホスト型、RequireLocal のときだけ local」を
-表現できない（local が先にあれば常に local が選ばれる）。
-`local_only` のような「RequireLocal のときだけ使う」印が
-設定追加の候補になる。
+（現行例の形）ので、ホスト型を主にする構成では
+「RequireLocal のときだけ使う」印（`local_only`）が
+設定追加の候補になる。専用枠の配分・日次予算は
+local には適用しない（枠の概念が無い）。
+
+### 2.8 日次枠の管理（専用前提で新たに要るもの）
+
+専用枠を使い切る前提では、「枠がいつ・どれだけ残っているか」を
+fedisum 自身が知らないと、配分も延期もできない。現行の確認結果:
+
+- `llm_state` にあるのは停止時刻（`until`）・連続失敗数・
+  `disabled` だけで、消費量の追跡は無い。429 が来て初めて
+  止まる形で、TPD の残量は分からない。
+- レスポンスの `usage`（prompt / completion トークン）は
+  クライアントが既に読んで `Response.InTok / OutTok` に
+  入れているが、集計には使われていない。
+- 利用者クォータは `runs_per_day`（既定3回、アカウント単位、
+  24時間ローリング窓、daily は数えない）で、回数だけを見る。
+  トークン量（ノート数）では重み付けされていない。
+
+設計に含めるもの:
+
+- **消費の追跡**: プロバイダごとに日次（Groq）と月次（Mistral）の
+  リクエスト数・入出力トークンを DB に積算する。
+  `llm_state` の JSON に足すか、`llm_usage` テーブル
+  （provider × 期間キー）を新設するか。書き込みは LLM
+  リクエストごとで、run あたり十数回程度なら負荷は小さい。
+  推定値（ペーシング用）ではなく実測 `usage` を積む。
+  429 の `x-ratelimit-remaining-*` ヘッダが取れる場合は
+  実値で補正する。
+- **予算の設定**: プロバイダごとに `rpd` / `tpd`（Groq）と
+  月次上限（Mistral、実値が分かったら）を設定に持ち、
+  残枠が次のリクエスト分を下回るプロバイダは配分から外す。
+  全プロバイダが枠切れなら既存の `ErrBudget` 延期で
+  リセット時刻まで待つ。リセット時刻は Groq の日次境界
+  （UTC 0時と推測。429 ヘッダの reset 値で学習する形が確実）。
+- **reduce 枠の温存（理由の付け替え）**: 他用途のためではなく、
+  map が日次枠を使い切って「あと reduce 1回で完成」の run が
+  翌日まで止まるのを避けるため。Groq 各モデルで TPD の
+  一定割合（例: 15%）を reduce 用に残し、map はその手前で
+  他モデルへ寄せる。14b についても、reduce 待ち run がある間は
+  map への新規投入を後回しにする完成優先の配分が要る。
+- **毎日のまとめ（daily）との関係**: daily は利用者が選んだ時刻
+  （サーバー現地時間）に走り、`runs_per_day` には数えない。
+  Groq のリセット（UTC 0時 = JST 9時と推測）直後は枠が
+  満タンで、夕方〜夜に走る daily はその日の消費の後になる。
+  daily を確実に届けるなら、daily 用に枠を温存するか、
+  daily は Mistral 主で組むか、実行時刻の案内で
+  リセット後に寄せるか、のいずれかが要る。
+  run の期限は既定24時間なので、枠切れで翌リセットまで
+  延期しても期限内には収まることが多いが、遅延通知の
+  文言は「混み合っている」ではなく枠切れとして区別したい。
+- **利用者間の公平性**: 専用枠は全体で有限なので、
+  `runs_per_day` の回数クォータだけでは、大きな run
+  （2,000件）ばかりの利用者が枠を食う形を防げない。
+  当面は回数クォータ + 配分の公平性（run 間のラウンドロビン、
+  前メモの優先順位）で足りるか、トークン重み付けクォータが
+  要るかは、利用者数と枠の実値次第。枠切れ時の延期は
+  全利用者に等しく効く形（先着で使い切らない配分）が望ましい。
 
 ## 3. 推奨と段階
 
@@ -490,32 +622,41 @@ local をチェーン先頭に置くと全リクエストが local へ行く
    passive フォロー先の優先度付き並行（同時2〜4）。
    本文キャッシュは pipeline 側の材料化層として、
    不変条件のテストとセットで入れる。
-2. サイズ決定から控えを外す（2.5 節の1）と、
-   `reasoning_effort` 等のプロバイダ追加パラメータ。
-3. 構成案Cを既定の例として文書化し、案Bは
-   「Mistral の枠が読めない／使えない場合の代替」として併記。
-   どちらも `workers: 2`、`map_parallel: 3〜4`、
-   `max_concurrency` はプロバイダごとに1〜2から始める。
-4. 品質評価（2.6 節）で Groq 側の実測を取ってから、
-   既定の割り振りを確定する。
+2. サイズ決定の印の分離（2.5 節の1）と大きなチャンクの
+   非対称分割（2.5 節の2）、`reasoning_effort` 等の
+   プロバイダ追加パラメータ。控え判定は無条件並行投入の
+   配分判定に置き換える。
+3. 日次予算の追跡と配分（2.8 節）。専用枠を使い切る前提では
+   これが無いと Groq の TPD 切れを事前に避けられない。
+4. 構成案C（全モデル常時参加）を既定の例として文書化し、
+   案Bは「Mistral の枠が使えない場合の代替」として併記。
+   `workers: 3`、`map_parallel: 6`、`max_concurrency` は
+   Mistral 各2・Groq 各1から始める。
+5. 品質評価（2.6 節、専用枠の残枠で実施）で Groq 側と
+   ministral-3b の実測を取ってから、配分比率と
+   3b の採否を確定する。Mistral 月次枠の実値確認は
+   容量決定の前提として並行して進める。
 
 ## 4. おきの判断待ち事項
 
-1. 構成案は C（混合）でよいか。Mistral の月次枠を
-   Admin panel で確認できるか（案A/C の日次容量が決まる）。
-2. Groq の品質評価をやるか。やる場合の API 枠の用意の仕方。
-3. サイズ決定から控えを外す見直し（2.5 節）を入れるか。
-   控えが大きなチャンクを担えない代償の許容。
-4. フォロー一覧キャッシュを持つか（原則持たない案）。
-   持つ場合の TTL と可視性再確認の形。
-5. 取得ゲートの既定値（ホスト同時数、開始間隔）と、
+1. Mistral の月次枠を Admin panel で確認できるか
+   （案A/C の日次容量と配分比率が決まる。専用前提で
+   優先度が上がった）。
+2. ministral-3b を map に参加させるか（品質評価で合否を
+   決める前提で候補に入れるか、最初から外すか）。
+3. サイズ決定の印の分離と非対称分割（2.5 節）を入れるか。
+4. 日次予算の追跡（2.8 節）の形: `llm_state` 拡張か
+   `llm_usage` テーブルか。reduce 温存の割合。
+5. daily の枠確保の形（温存 / Mistral 主 / 時刻案内）。
+6. フォロー一覧キャッシュを持つか（原則持たない案）。
+7. 取得ゲートの既定値（ホスト同時数、開始間隔）と、
    `MaxPassive` を残すか取得ゲートへ寄せるか。
-6. `local_only`（RequireLocal 専用プロバイダの印）を
+8. `local_only`（RequireLocal 専用プロバイダの印）を
    設定に追加するか。
-7. structured outputs（JSON schema）のような
+9. structured outputs（JSON schema）のような
    プロバイダ固有機能をどこまで使うか。
-8. OpenCode Zen の有料 DeepSeek を控えとして参加させるか
-   （5 節。無料枠は API として使えないため対象外）。
+10. OpenCode Zen の有料 DeepSeek を控えとして参加させるか
+    （5 節。無料枠は API として使えないため対象外）。
 
 ## 5. OpenCode の無料枠（DeepSeek 等）は参加できるか（2026-12-06 追記）
 
