@@ -27,14 +27,20 @@ type Config struct {
 	// AllowPrivateHosts lifts the SSRF guard (internal/netguard) so
 	// Misskey hosts resolving to non-public addresses can be used.
 	// Local development / LAN self-hosting only; default false.
-	AllowPrivateHosts bool  `json:"allow_private_hosts"`
-	MaxNotes          int   `json:"max_notes"`         // default 2000
-	ChunkNotes        int   `json:"chunk_notes"`       // notes per map chunk; 0 (default) = from max_output_tokens
-	MaxPeriodDays     int   `json:"max_period_days"`   // default 7
-	RunsPerDay        int   `json:"runs_per_day"`      // per account, default 3
-	IncludeHome       *bool `json:"include_home"`      // default true (Misskey "home" is public on profiles)
-	IncludeFollowers  bool  `json:"include_followers"` // honored only with a local provider
-	SessionDays       int   `json:"session_days"`      // web login lifetime, default 30
+	AllowPrivateHosts bool `json:"allow_private_hosts"`
+	MaxNotes          int  `json:"max_notes"`   // default 2000
+	ChunkNotes        int  `json:"chunk_notes"` // notes per map chunk; 0 (default) = from max_output_tokens
+	// Parallel caps the map requests one step keeps in flight across the
+	// providers. 0 (default) = derived from the providers (each paced one
+	// adds up to 4, each unpaced / local one 1, at most 6 in all; their
+	// rpm / tpm still decide when each request may start); 1 = one request
+	// at a time, as before 2026-12.
+	Parallel         int   `json:"parallel,omitempty"`
+	MaxPeriodDays    int   `json:"max_period_days"`   // default 7
+	RunsPerDay       int   `json:"runs_per_day"`      // per account, default 3
+	IncludeHome      *bool `json:"include_home"`      // default true (Misskey "home" is public on profiles)
+	IncludeFollowers bool  `json:"include_followers"` // honored only with a local provider
+	SessionDays      int   `json:"session_days"`      // web login lifetime, default 30
 	// Retention: how long results and run records are kept (spec "保持").
 	// The 2026-11-27 key keep_raw_days is gone (intermediate data is deleted
 	// when a run ends); an old config that still has it is accepted and the
@@ -101,7 +107,7 @@ func load(path string, getenv func(string) string, requireEnv bool) (*Config, er
 	if c.SessionDays == 0 {
 		c.SessionDays = 30
 	}
-	if c.SessionDays < 0 || c.MaxNotes < 0 || c.MaxPeriodDays < 0 || c.RunsPerDay < 0 || c.ChunkNotes < 0 {
+	if c.SessionDays < 0 || c.MaxNotes < 0 || c.MaxPeriodDays < 0 || c.RunsPerDay < 0 || c.ChunkNotes < 0 || c.Parallel < 0 {
 		return nil, errors.New("config: numeric settings must not be negative")
 	}
 	// host names are compared lowercase everywhere

@@ -30,14 +30,20 @@ type CheckReport struct {
 	Env []EnvStatus
 	// Providers is the effective provider chain (defaults applied).
 	Providers []ProviderCheck
-	// Smallest input / output budgets among the providers serving each
-	// stage: a chunk is sized to fit whichever provider serves it.
+	// Input / output budgets of the head of each stage (llm.Chain.Head: the
+	// first provider serving it that is not a use_when_wait_over_sec
+	// fallback): chunks and the reduce input are sized for it. Smaller
+	// providers later in the chain take pieces split off the chunks.
 	MapInput, MapOutput       int
 	ReduceInput, ReduceOutput int
-	// LocalMapInput / LocalMapOutput are the same over local providers
-	// only (followers-only chunks); 0 when there is no local provider.
+	MapHead, ReduceHead       string
+	// LocalMapInput / LocalMapOutput are the same for the first local
+	// provider (followers-only chunks); 0 when there is no local provider.
 	LocalMapInput, LocalMapOutput int
-	HasLocal                      bool
+	// MapParallel is how many map requests one step may keep in flight
+	// (llm.Chain.Fanout with the config's parallel).
+	MapParallel int
+	HasLocal    bool
 	// IncludeFollowersEffective: include_followers is set and a local
 	// provider exists to honour it.
 	IncludeFollowersEffective bool
@@ -315,22 +321,6 @@ func (r *CheckReport) checkProviders() {
 		if p.Local {
 			r.HasLocal = true
 		}
-		serves := func(stage string) bool {
-			return len(p.Stages) == 0 || slices.Contains(p.Stages, stage)
-		}
-		if serves(llm.StageMap) {
-			r.MapInput = minPositive(r.MapInput, pc.InputBudget)
-			r.MapOutput = minPositive(r.MapOutput, eff.MaxOutputTokens)
-			if p.Local {
-				r.LocalMapInput = minPositive(r.LocalMapInput, pc.InputBudget)
-				r.LocalMapOutput = minPositive(r.LocalMapOutput, eff.MaxOutputTokens)
-			}
-		}
-		if serves(llm.StageReduce) {
-			r.ReduceInput = minPositive(r.ReduceInput, pc.InputBudget)
-			r.ReduceOutput = minPositive(r.ReduceOutput, eff.MaxOutputTokens)
-		}
-
 		// Per-provider warnings.
 		u, err := url.Parse(p.BaseURL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -357,6 +347,7 @@ func (r *CheckReport) checkProviders() {
 			r.Warnings = append(r.Warnings, fmt.Sprintf("provider %s: stages lists %q twice", p.Name, dup))
 		}
 	}
+	r.sizes(cfg)
 	for _, w := range cfg.LocalWarnings(nil) {
 		r.Warnings = append(r.Warnings, w+" (check does not resolve host names; serve / work resolve and may not warn)")
 	}
@@ -364,6 +355,35 @@ func (r *CheckReport) checkProviders() {
 	if cfg.IncludeFollowers && !r.HasLocal {
 		r.Warnings = append(r.Warnings, "include_followers is true but no provider is local, so followers-only notes are never included (the setting has no effect)")
 	}
+}
+
+// sizes fills the head budgets and the derived parallelism from the chain
+// as serve / work will build it.
+func (r *CheckReport) sizes(cfg *Config) {
+	ch := &llm.Chain{}
+	for _, p := range cfg.Providers {
+		ch.Providers = append(ch.Providers, llm.NewProvider(p, ""))
+	}
+	if h := ch.Head(false, llm.StageMap); h != nil {
+		r.MapHead, r.MapInput, r.MapOutput = h.Config().Name, h.InputBudget(), h.Config().MaxOutputTokens
+		for _, p := range ch.Providers {
+			c := p.Config()
+			if p == h || (len(c.Stages) > 0 && !slices.Contains(c.Stages, llm.StageMap)) {
+				continue
+			}
+			if p.InputBudget() >= 2*h.InputBudget() {
+				r.Warnings = append(r.Warnings, fmt.Sprintf("provider %s: its input budget %d is at least twice that of the map head %s (%d); chunks are sized for the first provider in chain order, so put the larger provider first if it should take most of the work", c.Name, p.InputBudget(), r.MapHead, r.MapInput))
+				break
+			}
+		}
+	}
+	if h := ch.Head(false, llm.StageReduce); h != nil {
+		r.ReduceHead, r.ReduceInput, r.ReduceOutput = h.Config().Name, h.InputBudget(), h.Config().MaxOutputTokens
+	}
+	if h := ch.Head(true, llm.StageMap); h != nil {
+		r.LocalMapInput, r.LocalMapOutput = h.InputBudget(), h.Config().MaxOutputTokens
+	}
+	r.MapParallel = ch.Fanout(cfg.Parallel)
 }
 
 func minPositive(cur, v int) int {

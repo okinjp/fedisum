@@ -66,6 +66,10 @@ type limiter struct {
 	paceUntil time.Time // in-memory RPM/TPM spacing
 	fails     int       // Fails seen by the last reserve (to know whether a success must write)
 	disabled  bool      // Disabled seen by the last reserve
+	// penalized is when this process last recorded a stop. A success of a
+	// request sent before it (several requests can be in flight at once)
+	// does not clear the stop's backoff counter.
+	penalized time.Time
 }
 
 func newLimiter(cfg ProviderConfig) *limiter {
@@ -147,9 +151,19 @@ func (l *limiter) pace(t time.Time) {
 
 // succeeded clears the backoff counter, writing only when it was set.
 func (l *limiter) succeeded(ctx context.Context) error {
+	return l.succeededSince(ctx, time.Time{})
+}
+
+// succeededSince is succeeded for a request sent at start: a success of a
+// request that was already in flight when this process recorded a stop
+// clears nothing (the stop is newer news). A zero start always clears.
+func (l *limiter) succeededSince(ctx context.Context, start time.Time) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.fails == 0 && !l.disabled {
+		return nil
+	}
+	if !start.IsZero() && start.Before(l.penalized) {
 		return nil
 	}
 	if err := l.store.UpdateLLMState(ctx, l.cfg.Name, func(st *State) error {
@@ -172,8 +186,12 @@ func (l *limiter) penalize(ctx context.Context, now time.Time, v Verdict) (time.
 		applyVerdict(st, now, v, l.backoffBase(), l.loc)
 		until = fromSecs(st.Until)
 		l.fails = st.Fails
+		l.disabled = st.Disabled
 		return nil
 	})
+	if now.After(l.penalized) {
+		l.penalized = now
+	}
 	if err != nil {
 		return time.Time{}, fmt.Errorf("llm state %s: %w", l.cfg.Name, err)
 	}

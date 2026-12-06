@@ -69,6 +69,10 @@ type Request struct {
 	Messages        []Message
 	EstInputTokens  int
 	MaxOutputTokens int
+	// NeedOutputTokens skips providers whose max_output_tokens is smaller
+	// (a map chunk sized for the head's output limit would be cut off on
+	// them). 0 = any.
+	NeedOutputTokens int
 	// RequireLocal restricts the chain to Local providers (for non-public notes).
 	RequireLocal bool
 	// Stage is the pipeline step (StageMap, StageReduce); providers whose
@@ -125,6 +129,7 @@ type Provider struct {
 	http   *http.Client
 	lim    *limiter
 	rl     RateLimitParser
+	fl     flight // requests in flight (this process)
 }
 
 func NewProvider(cfg ProviderConfig, apiKey string) *Provider {
@@ -156,46 +161,64 @@ type Chain struct {
 	Log       *slog.Logger // optional: rate-limit stops are logged here
 }
 
-// MaxOutputTokens is the smallest max_output_tokens in the chain (only the
-// Local providers when requireLocal), so that a chunk sized for it fits
-// whichever provider ends up serving it.
+// MaxOutputTokens is the max_output_tokens of the chain's head (only the
+// Local providers when requireLocal): see MaxOutputTokensFor.
 func (c *Chain) MaxOutputTokens(requireLocal bool) int {
 	return c.MaxOutputTokensFor(requireLocal, "")
 }
 
-// MaxOutputTokensFor is MaxOutputTokens over the providers serving stage.
+// MaxOutputTokensFor is the max_output_tokens of the head of the providers
+// serving stage (Head): map chunks are sized for it. A later provider with a
+// smaller output limit is not given chunks it cannot answer
+// (Request.NeedOutputTokens) and serves smaller pieces split off them
+// instead (ReserveSmaller).
 func (c *Chain) MaxOutputTokensFor(requireLocal bool, stage string) int {
-	m := 0
-	for _, p := range c.Providers {
-		if requireLocal && !p.cfg.Local || !p.serves(stage) {
-			continue
-		}
-		if o := p.cfg.MaxOutputTokens; m == 0 || o < m {
-			m = o
-		}
+	if p := c.Head(requireLocal, stage); p != nil {
+		return p.cfg.MaxOutputTokens
 	}
-	return m
+	return 0
 }
 
-// MaxInputTokens is the smallest input budget in the chain, so that a chunk
-// built once fits whichever provider ends up serving it. A provider's budget
-// is InputBudget.
+// MaxInputTokens is the input budget of the chain's head: see
+// MaxInputTokensFor.
 func (c *Chain) MaxInputTokens(requireLocal bool) int {
 	return c.MaxInputTokensFor(requireLocal, "")
 }
 
-// MaxInputTokensFor is MaxInputTokens over the providers serving stage.
+// MaxInputTokensFor is the input budget (InputBudget) of the head of the
+// providers serving stage: chunks and the reduce input are sized for it.
+// Until 2026-12 this was the smallest budget of all of them, so one small
+// provider anywhere in the chain shrank every chunk; now the order of the
+// chain says which provider is the main one. A later provider with a
+// smaller budget is skipped for requests that do not fit it (Complete) and
+// takes pieces split off them instead (ReserveSmaller); one with a larger
+// budget simply has room to spare.
 func (c *Chain) MaxInputTokensFor(requireLocal bool, stage string) int {
-	m := 0
+	if p := c.Head(requireLocal, stage); p != nil {
+		return p.InputBudget()
+	}
+	return 0
+}
+
+// Head is the provider whose limits size the requests of stage: the first
+// one in chain order that serves stage (and is Local, when requireLocal)
+// and is not a use_when_wait_over_sec fallback; a fallback only when there
+// is nothing else. Fallbacks and later, smaller providers never decide the
+// size. nil when no provider serves stage.
+func (c *Chain) Head(requireLocal bool, stage string) *Provider {
+	var first *Provider
 	for _, p := range c.Providers {
 		if requireLocal && !p.cfg.Local || !p.serves(stage) {
 			continue
 		}
-		if b := p.InputBudget(); m == 0 || b < m {
-			m = b
+		if first == nil {
+			first = p
+		}
+		if p.cfg.UseWhenWaitOverSec == 0 {
+			return p
 		}
 	}
-	return m
+	return first
 }
 
 // InputBudget is the most input tokens one request to this provider may
@@ -248,7 +271,11 @@ func (c *Chain) HasConditional() bool {
 
 // Complete sends the request to the first provider in chain order that can
 // take it now. Providers that do not serve the stage, need more input than
-// their budget, or are not Local when RequireLocal are skipped.
+// their budget, have a smaller max_output_tokens than NeedOutputTokens, or
+// are not Local when RequireLocal are skipped. A provider that fails with
+// an error other than a stop (429, 401/403, model gone) is skipped for the
+// rest of this call and the next one is tried; a stopped one is recorded
+// (llm_state) and counts toward the ErrBudget wait.
 //
 // A provider with use_when_wait_over_sec is a fallback for long queues:
 // on reaching it (every earlier provider was busy, stopped or failed) the
@@ -261,104 +288,39 @@ func (c *Chain) HasConditional() bool {
 // when wait exceeds the threshold. Otherwise the request waits for the
 // earlier providers (ErrBudget with their time). A fallback with no
 // unconditional provider before it is always used.
+//
+// Complete sends one request at a time; the map step sends several at once
+// through Reserve / ReserveSmaller and Slot.Send, which apply the same
+// rules.
 func (c *Chain) Complete(ctx context.Context, r Request) (*Response, error) {
-	var earliest time.Time
+	failed := map[*Provider]bool{}
+	stops := map[*Provider]int{}
 	var lastErr error
-	allDisabled, stopped := true, 0
-	// what the earlier unconditional providers offer (for the estimate)
-	var primFree time.Time
-	primRPM, primN, primUnpaced := 0, 0, false
-	for _, p := range c.Providers {
-		if r.RequireLocal && !p.cfg.Local || !p.serves(r.Stage) {
-			continue
+	for {
+		s, err := c.pick(ctx, r, func(p *Provider) bool { return failed[p] }, 0)
+		if errors.Is(err, ErrNoProvider) && lastErr != nil {
+			return nil, lastErr
 		}
-		if r.EstInputTokens > p.InputBudget() {
-			continue
-		}
-		if t := p.cfg.UseWhenWaitOverSec; t > 0 && primN > 0 {
-			now := time.Now()
-			wait := time.Duration(0)
-			if primFree.After(now) {
-				wait = primFree.Sub(now)
-			}
-			if !primUnpaced && primRPM > 0 {
-				wait += time.Duration(float64(r.Backlog) * float64(time.Minute) / float64(primRPM))
-			}
-			if wait <= time.Duration(t)*time.Second {
-				continue // short queue: wait for the earlier providers
-			}
-			if c.Log != nil {
-				c.Log.Debug("llm fallback", "provider", p.cfg.Name, "est_wait", wait.Round(time.Second).String(), "backlog", r.Backlog)
-			}
-		}
-		// note this provider's availability for later fallbacks' estimate
-		markPrim := func(free time.Time) {
-			if p.cfg.UseWhenWaitOverSec > 0 {
-				return
-			}
-			primN++
-			if p.cfg.RPM > 0 {
-				primRPM += p.cfg.RPM
-			} else {
-				primUnpaced = true
-			}
-			if primFree.IsZero() || free.Before(primFree) {
-				primFree = free
-			}
-		}
-		maxOut := r.MaxOutputTokens
-		if maxOut == 0 || maxOut > p.cfg.MaxOutputTokens {
-			maxOut = p.cfg.MaxOutputTokens
-		}
-		cost := r.EstInputTokens + maxOut
-		ok, at, disabled, err := p.lim.reserve(ctx, time.Now(), cost, c.Log)
 		if err != nil {
 			return nil, err
 		}
-		if !ok {
-			markPrim(at)
-			stopped++
-			allDisabled = allDisabled && disabled
-			if earliest.IsZero() || at.Before(earliest) {
-				earliest = at
-			}
-			continue
+		res, err := s.Send(ctx, r.Messages)
+		if err == nil {
+			return res, nil
 		}
-		res, err := p.complete(ctx, r.Messages, maxOut)
-		if err != nil {
-			var he *httpError
-			if errors.As(err, &he) && he.verdict != nil {
-				now := time.Now()
-				until, perr := p.lim.penalize(ctx, now, *he.verdict)
-				if perr != nil {
-					return nil, perr
-				}
-				c.logStop(p, he, until, now)
-				markPrim(until)
-				stopped++
-				allDisabled = allDisabled && he.verdict.Kind == VerdictDisabled
-				if earliest.IsZero() || until.Before(earliest) {
-					earliest = until
-				}
-			} else {
-				markPrim(time.Now())
-				allDisabled = false
-			}
-			lastErr = fmt.Errorf("%s: %w", p.cfg.Name, err)
-			continue
+		var se *SendError
+		if !errors.As(err, &se) {
+			return nil, err // the stop could not be recorded
 		}
-		if err := p.lim.succeeded(ctx); err != nil {
-			return nil, err
+		lastErr = se
+		stops[s.p]++
+		// a stopped provider is left in: its recorded stop makes pick report
+		// it as waiting (the ErrBudget time); twice in one call means the
+		// stop did not hold, so it is skipped like a failure
+		if !se.Stopped || stops[s.p] > 1 {
+			failed[s.p] = true
 		}
-		return res, nil
 	}
-	if !earliest.IsZero() {
-		return nil, &ErrBudget{RetryAt: earliest, Disabled: stopped > 0 && allDisabled}
-	}
-	if lastErr != nil {
-		return nil, lastErr
-	}
-	return nil, errors.New("llm: no provider can serve this request")
 }
 
 // httpError is a non-2xx reply. verdict is set for the replies that stop

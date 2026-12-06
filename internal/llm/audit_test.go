@@ -136,8 +136,9 @@ func TestInputBudgetFromTPM(t *testing.T) {
 		t.Errorf("tpm below max_output is ignored: %d", b)
 	}
 	ch := &Chain{Providers: []*Provider{p, q}}
-	if m := ch.MaxInputTokens(false); m != 5000 {
-		t.Errorf("chain min %d", m)
+	// the head (first provider) sizes requests, not the smallest budget
+	if m := ch.MaxInputTokens(false); m != 6500 {
+		t.Errorf("chain head %d", m)
 	}
 	if m := ch.MaxInputTokens(true); m != 5000 {
 		t.Errorf("local only %d", m)

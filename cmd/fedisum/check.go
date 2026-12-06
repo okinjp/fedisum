@@ -53,16 +53,18 @@ func runCheck(path string, strict bool, out io.Writer) int {
 				p.InputBudget, c.MaxOutputTokens, c.TimeoutSec)
 		}
 		_ = tw.Flush()
-		fmt.Fprintf(out, "smallest budgets: map input %d / output %d, reduce input %d / output %d\n",
-			r.MapInput, r.MapOutput, r.ReduceInput, r.ReduceOutput)
+		fmt.Fprintf(out, "sizes (from the first provider of each step): map %s input %d / output %d, reduce %s input %d / output %d\n",
+			r.MapHead, r.MapInput, r.MapOutput, r.ReduceHead, r.ReduceInput, r.ReduceOutput)
+		fmt.Fprintf(out, "map requests in flight per step: up to %d (parallel: %s; smaller providers take pieces split off the chunks)\n",
+			r.MapParallel, autoOr(cfg.Parallel))
 		if cfg.ChunkNotes > 0 {
 			fmt.Fprintf(out, "chunk_notes: %d notes per map chunk (the token budget above also caps a chunk)\n", cfg.ChunkNotes)
 		} else {
-			fmt.Fprintf(out, "chunk_notes: auto, %d notes per map chunk (from the smallest map max_output_tokens %d; the token budget above also caps a chunk)\n",
+			fmt.Fprintf(out, "chunk_notes: auto, %d notes per map chunk (from the map head's max_output_tokens %d; the token budget above also caps a chunk)\n",
 				pipeline.AutoChunkNotes(r.MapOutput), r.MapOutput)
 		}
 		if r.IncludeFollowersEffective {
-			fmt.Fprintf(out, "followers-only chunks go to local providers only: smallest local map input %d / output %d, auto chunk %d notes\n",
+			fmt.Fprintf(out, "followers-only chunks go to local providers only: first local provider's map input %d / output %d, auto chunk %d notes\n",
 				r.LocalMapInput, r.LocalMapOutput, pipeline.AutoChunkNotes(r.LocalMapOutput))
 		}
 
@@ -95,6 +97,13 @@ func runCheck(path string, strict bool, out io.Writer) int {
 		fmt.Fprintln(out, "check: ok")
 		return 0
 	}
+}
+
+func autoOr(n int) string {
+	if n == 0 {
+		return "auto"
+	}
+	return fmt.Sprint(n)
 }
 
 func orDash(n int) string {

@@ -742,6 +742,24 @@ func (s *Store) NextChunk(ctx context.Context, runID string) (*Chunk, error) {
 	return &c, err
 }
 
+// PendingChunks lists the run's chunks still to be mapped, by index.
+func (s *Store) PendingChunks(ctx context.Context, runID string) ([]Chunk, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT idx,note_ids,state,result_json FROM run_chunks WHERE run_id=? AND state='pending' ORDER BY idx`, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Chunk
+	for rows.Next() {
+		var c Chunk
+		if err := rows.Scan(&c.Idx, &c.NoteIDs, &c.State, &c.ResultJSON); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
 // LLMBacklog estimates how many LLM requests are waiting system-wide: the
 // pending map chunks of every run plus one reduce per run in mapping or
 // reducing. Runs not yet chunked are not counted (their size is unknown).
@@ -755,33 +773,44 @@ func (s *Store) LLMBacklog(ctx context.Context) (int, error) {
 
 // SplitChunk replaces a pending chunk's notes with first and appends a new
 // pending chunk with second (after the last index), for a map reply that
-// did not fit. The run must still exist.
-func (s *Store) SplitChunk(ctx context.Context, runID string, idx int, first, second []string) error {
+// did not fit or a piece cut to fit a smaller provider. It returns the new
+// chunk's index. The run must still exist, and the chunk must still be
+// pending (ErrNotFound otherwise: nothing changes). Callers that split
+// from several goroutines serialize the calls (the map step does all its
+// writes from one goroutine), so indexes never collide.
+func (s *Store) SplitChunk(ctx context.Context, runID string, idx int, first, second []string) (int, error) {
 	a, _ := json.Marshal(first)
 	b, _ := json.Marshal(second)
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer tx.Rollback()
 	if err := s.runAlive(ctx, tx, runID); err != nil {
-		return err
+		return 0, err
 	}
 	var last int
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(idx),0) FROM run_chunks WHERE run_id=?`, runID).Scan(&last); err != nil {
-		return err
+		return 0, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE run_chunks SET note_ids=? WHERE run_id=? AND idx=? AND state='pending'`, string(a), runID, idx); err != nil {
-		return err
+	res, err := tx.ExecContext(ctx, `UPDATE run_chunks SET note_ids=? WHERE run_id=? AND idx=? AND state='pending'`, string(a), runID, idx)
+	if err != nil {
+		return 0, err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return 0, ErrNotFound
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO run_chunks(run_id,idx,note_ids,state) VALUES(?,?,?,'pending')`, runID, last+1, string(b)); err != nil {
-		return err
+		return 0, err
 	}
-	return tx.Commit()
+	return last + 1, tx.Commit()
 }
 
+// DoneChunk stores a pending chunk's map result. A chunk that is no longer
+// pending (a second worker finished it first after a lease ran out) keeps
+// its first result.
 func (s *Store) DoneChunk(ctx context.Context, runID string, idx int, result string) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE run_chunks SET state='done', result_json=? WHERE run_id=? AND idx=?`, result, runID, idx)
+	_, err := s.DB.ExecContext(ctx, `UPDATE run_chunks SET state='done', result_json=? WHERE run_id=? AND idx=? AND state='pending'`, result, runID, idx)
 	return err
 }
 

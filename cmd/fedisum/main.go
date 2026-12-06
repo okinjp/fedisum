@@ -71,6 +71,7 @@ import (
 
 	"gitlab.com/okin-jp-group/fedisum/internal/bot"
 	"gitlab.com/okin-jp-group/fedisum/internal/config"
+	"gitlab.com/okin-jp-group/fedisum/internal/llm"
 	"gitlab.com/okin-jp-group/fedisum/internal/misskey"
 	"gitlab.com/okin-jp-group/fedisum/internal/norm"
 	"gitlab.com/okin-jp-group/fedisum/internal/pipeline"
@@ -209,9 +210,15 @@ func main() {
 	}
 	chain.UseState(st) // provider rate-limit state survives restarts and is shared with cron "work"
 	chain.Log = log
+	if h, rh := chain.Head(false, llm.StageMap), chain.Head(false, llm.StageReduce); h != nil && rh != nil {
+		// what the chain order decides (sizes come from the head of each step)
+		log.Info("llm chain", "providers", len(chain.Providers), "map_head", h.Config().Name, "map_input", h.InputBudget(),
+			"reduce_head", rh.Config().Name, "reduce_input", rh.InputBudget(), "map_parallel", chain.Fanout(cfg.Parallel))
+	}
 	eng := &pipeline.Engine{Store: st, Box: box, LLM: chain, Log: log, Opt: pipeline.Options{
 		MaxNotes:          cfg.MaxNotes,
 		ChunkNotes:        cfg.ChunkNotes,
+		Parallel:          cfg.Parallel,
 		BaseURL:           cfg.BaseURL,
 		ExcerptChars:      cfg.Retention.ExcerptChars,
 		Policy:            norm.Policy{IncludeHome: *cfg.IncludeHome, IncludeFollowers: cfg.IncludeFollowers},

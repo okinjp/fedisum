@@ -31,7 +31,7 @@ import (
 
 type Options struct {
 	MaxNotes     int           // per run, default 2000
-	ChunkNotes   int           // max notes per map chunk; 0 = AutoChunkNotes(smallest max_output_tokens)
+	ChunkNotes   int           // max notes per map chunk; 0 = AutoChunkNotes(max_output_tokens of the map head)
 	MaxMentions  int           // default 100
 	PageDelay    time.Duration // between timeline pages, default 1s
 	AuthorTTL    time.Duration // author_cache freshness, default 24h
@@ -54,6 +54,14 @@ type Options struct {
 	// AllowPrivateHosts lifts the SSRF guard on Misskey / Mastodon connections
 	// (allow_private_hosts config).
 	AllowPrivateHosts bool
+	// Parallel caps the map requests one step keeps in flight (the config's
+	// "parallel"): 0 = derived from the providers (llm.Chain.Fanout), 1 = one
+	// chunk per step as before 2026-12.
+	Parallel int
+	// MapStepWindow is how long one map step keeps starting requests
+	// (default mapStepWindow); it then waits for the ones in flight and
+	// ends, so other runs get their turn. Not a config key (tests shorten it).
+	MapStepWindow time.Duration
 }
 
 type Engine struct {
@@ -122,6 +130,9 @@ func (e *Engine) defaults() {
 	}
 	if e.Opt.ExcerptChars == 0 {
 		e.Opt.ExcerptChars = DefaultExcerptChars
+	}
+	if e.Opt.MapStepWindow == 0 {
+		e.Opt.MapStepWindow = mapStepWindow
 	}
 	// followers-only notes may only ever go to a local model
 	if e.Opt.Policy.IncludeFollowers && !e.LLM.HasLocal() {
@@ -703,93 +714,6 @@ func (r *noteRefs) UnmarshalJSON(b []byte) error {
 type mapOut struct {
 	Topics []mapTopic `json:"topics"`
 	Failed bool       `json:"failed,omitempty"` // stored for a chunk dropped after JSON retries
-}
-
-func (e *Engine) stepMap(ctx context.Context, r *store.Run) error {
-	ch, err := e.Store.NextChunk(ctx, r.ID)
-	if errors.Is(err, store.ErrNotFound) {
-		return e.Store.Advance(ctx, r.ID, store.StateReducing, nil, 0)
-	}
-	if err != nil {
-		return err
-	}
-	var ids []string
-	_ = json.Unmarshal([]byte(ch.NoteIDs), &ids)
-	all, err := e.included(ctx, r.ID)
-	if err != nil {
-		return err
-	}
-	byID := map[string]norm.NormNote{}
-	for _, n := range all {
-		byID[n.ID] = n
-	}
-	var lines []string
-	valid := map[string]bool{}
-	byRef := map[string]string{} // per-chunk number → note ID
-	var present []string
-	needLocal := false
-	for _, id := range ids {
-		n, ok := byID[id]
-		if !ok {
-			continue
-		}
-		if n.NeedsLocal() {
-			needLocal = true
-		}
-		valid[id] = true
-		present = append(present, id)
-		ref := strconv.Itoa(len(present))
-		byRef[ref] = id
-		lines = append(lines, norm.LineRef(n, ref))
-	}
-	input := strings.Join(lines, "\n")
-	var out mapOut
-	err = e.completeJSON(ctx, llm.Request{
-		Messages:       []llm.Message{{Role: "system", Content: promptsFor(r.Lang).mapSystem}, {Role: "user", Content: input}},
-		EstInputTokens: norm.EstimateTokens(input) + promptOverhead,
-		RequireLocal:   needLocal,
-		Stage:          llm.StageMap,
-	}, &out)
-	if errors.Is(err, llm.ErrTruncated) {
-		// the reply did not fit in max_output_tokens: split the chunk in
-		// two and map the halves separately (a single note is dropped)
-		if len(present) >= 2 {
-			e.Log.Warn("map chunk split: reply truncated", "run", r.ID, "chunk", ch.Idx, "notes", len(present))
-			if err := e.Store.SplitChunk(ctx, r.ID, ch.Idx, present[:len(present)/2], present[len(present)/2:]); err != nil {
-				return err
-			}
-			return e.Store.Advance(ctx, r.ID, store.StateMapping, nil, 0)
-		}
-		err = errBadJSON
-	}
-	if errors.Is(err, errBadJSON) {
-		// the model could not produce valid JSON for this chunk after the
-		// retries: go on without it (the result records it)
-		e.Log.Warn("map chunk dropped: no valid JSON", "run", r.ID, "chunk", ch.Idx)
-		if err := e.Store.DoneChunk(ctx, r.ID, ch.Idx, `{"topics":[],"failed":true}`); err != nil {
-			return err
-		}
-		return e.Store.Advance(ctx, r.ID, store.StateMapping, nil, 0)
-	}
-	if err != nil {
-		return err
-	}
-	clean := mapOut{}
-	for _, t := range out.Topics {
-		t.NoteIDs = filterIDs(resolveRefs(t.NoteIDs, byRef), valid, 0)
-		if len(t.NoteIDs) == 0 || strings.TrimSpace(t.Title) == "" {
-			continue // hallucinated or empty topic
-		}
-		if t.Weight < 1 || t.Weight > 5 {
-			t.Weight = 1
-		}
-		clean.Topics = append(clean.Topics, t)
-	}
-	j, _ := json.Marshal(clean)
-	if err := e.Store.DoneChunk(ctx, r.ID, ch.Idx, string(j)); err != nil {
-		return err
-	}
-	return e.Store.Advance(ctx, r.ID, store.StateMapping, nil, 0)
 }
 
 func decode(content string, v any) error {
