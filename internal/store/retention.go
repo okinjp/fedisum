@@ -35,19 +35,21 @@ var ErrRunGone = errors.New("run deleted or finished")
 // still exists and is unfinished, so rows written after it cannot outlive
 // a concurrent delete. The first statement writes (SQLite then holds its
 // write lock before the read; its affected-row count is not used, as MySQL
-// reports 0 for an unchanged row) and the read locks the row on MySQL.
-func (s *Store) runAlive(ctx context.Context, tx *sql.Tx, runID string) error {
+// reports 0 for an unchanged row) and the read locks the row on MySQL and
+// PostgreSQL. On PostgreSQL the UPDATE itself takes the row lock even
+// though the value does not change, and under READ COMMITTED it waits for
+// a concurrent deleter and then re-checks, so a deleted run reads as gone.
+func (s *Store) runAlive(ctx context.Context, tx *Tx, runID string) error {
 	if _, err := tx.ExecContext(ctx, `UPDATE runs SET updated_ms=updated_ms WHERE id=?`, runID); err != nil {
 		return err
 	}
-	var n int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE id=? AND state NOT IN ('done','failed')`+s.Dialect.ForUpdate(), runID).Scan(&n); err != nil {
-		return err
-	}
-	if n != 1 {
+	// Not COUNT(*): PostgreSQL rejects FOR UPDATE with an aggregate.
+	var id string
+	err := tx.QueryRowContext(ctx, `SELECT id FROM runs WHERE id=? AND state NOT IN ('done','failed')`+s.Dialect.ForUpdate(), runID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
 		return ErrRunGone
 	}
-	return nil
+	return err
 }
 
 func deleteIntermediate(ctx context.Context, x execer, runID string) error {
@@ -144,7 +146,7 @@ func (s *Store) expireRun(ctx context.Context, id string, cut int64) (bool, erro
 	defer tx.Rollback()
 	now := Now()
 	// the conditional write takes SQLite's write lock and locks the row on
-	// MySQL; only a run still eligible changes
+	// MySQL and PostgreSQL; only a run still eligible changes
 	res, err := tx.ExecContext(ctx, `UPDATE runs SET state='failed', error=?, attempts=0, next_ms=?, updated_ms=? WHERE id=? AND state NOT IN ('done','failed','delivering') AND created_ms < ?`,
 		ErrExpired, now, now, id, cut)
 	if err != nil {

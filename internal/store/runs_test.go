@@ -360,8 +360,8 @@ func TestMigrateBackfillsOwnerKeys(t *testing.T) {
 
 func TestOpenDB(t *testing.T) {
 	s, _ := openTest(t)
-	o := OpenDB(s.DB, MySQL)
-	if o.Dialect != MySQL || o.DB != s.DB {
+	o := OpenDB(s.DB.SQLDB(), MySQL)
+	if o.Dialect != MySQL || o.DB.SQLDB() != s.DB.SQLDB() {
 		t.Error("OpenDB")
 	}
 }

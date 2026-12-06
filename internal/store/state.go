@@ -18,8 +18,10 @@ var _ llm.StateStore = (*Store)(nil)
 // UpdateLLMState reads the provider's state, applies fn and writes it back
 // in one transaction. The transaction starts with a write (insert-or-ignore
 // of the row), which takes SQLite's write lock (waiting up to busy_timeout)
-// or MySQL's row lock before the read, so two processes never both read
-// the old state and overwrite each other.
+// or MySQL's and PostgreSQL's row lock before the read, so two processes
+// never both read the old state and overwrite each other. (On PostgreSQL a
+// concurrent first insert makes the insert-or-ignore wait, and the
+// SELECT ... FOR UPDATE after it then reads the winner's row.)
 func (s *Store) UpdateLLMState(ctx context.Context, provider string, fn func(*llm.State) error) (err error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
