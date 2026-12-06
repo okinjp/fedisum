@@ -464,6 +464,13 @@ func (s *Store) SetDailyHour(ctx context.Context, accountID string, hour int) er
 	return err
 }
 
+// SetSettingsJSON replaces the account's settings blob (opaque here; the
+// web layer owns its shape, e.g. {"zatsu":true,"zatsu_mode":"short"}).
+func (s *Store) SetSettingsJSON(ctx context.Context, accountID, settings string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE accounts SET settings_json=? WHERE id=?`, settings, accountID)
+	return err
+}
+
 // DueDaily lists the accounts whose daily summary is at hour and has not
 // been started since slotStartMs (the start of that hour today).
 func (s *Store) DueDaily(ctx context.Context, hour int, slotStartMs int64) ([]*Account, error) {

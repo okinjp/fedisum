@@ -45,7 +45,7 @@ func TestSummaryDownload(t *testing.T) {
 	seedSummary(t, e, a.ID, "r1", exportResult())
 
 	page := e.do("GET", "/s/p-r1", nil, nil, ck).Body.String()
-	for _, want := range []string{`href="/s/p-r1?dl=md"`, `href="/s/p-r1?dl=json"`, `id="t0"`, `href="#t1"`, `href="#notable"`, `href="#mentions"`, `class="card tocsp"`, `class="tocpc"`, `会話 3件`} {
+	for _, want := range []string{`href="/s/p-r1?dl=md"`, `href="/s/p-r1?dl=json"`, `id="t0"`, `href="#t1"`, `href="#notable"`, `href="#mentions"`, `class="card tocsp"`, `class="card tocpc"`, `会話 3件`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %s", want)
 		}

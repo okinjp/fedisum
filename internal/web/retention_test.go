@@ -20,7 +20,7 @@ func TestExpiredResult410(t *testing.T) {
 	e.finishedRun("r1", a.ID, "pub1", pipeline.Result{Version: 2, Headline: "h", Topics: []pipeline.Topic{{Title: "t", Notes: []pipeline.NoteRef{{URL: "https://x/notes/1", Excerpt: "抜粋の文字列", CW: true, Author: "@a"}}}}})
 	_ = e.st.Advance(e.ctx, "r1", store.StateDone, nil, 0)
 	rec := e.do("GET", "/s/pub1", nil, nil, ck)
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "[CW] 抜粋の文字列") || !strings.Contains(rec.Body.String(), "ごろに削除します") {
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "[CW] 抜粋の文字列") || !strings.Contains(rec.Body.String(), "削除予定") {
 		t.Fatalf("live page: %d %s", rec.Code, rec.Body.String())
 	}
 	_, _ = e.st.DB.Exec(`UPDATE runs SET finished_ms=? WHERE id='r1'`, store.Now()-6*24*3600*1000)

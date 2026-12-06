@@ -85,7 +85,7 @@ func TestDeleteSummary(t *testing.T) {
 	a, c := e.login("dave")
 	_, other := e.login("erin")
 	e.finishedRun("r1", a.ID, "pub1", pipeline.Result{Headline: "h"})
-	if !strings.Contains(e.do("GET", "/s/pub1", nil, nil, c).Body.String(), "このまとめ(") || strings.Contains(e.do("GET", "/s/pub1", nil, nil, c).Body.String(), "/delete") {
+	if !strings.Contains(e.do("GET", "/s/pub1", nil, nil, c).Body.String(), "削除予定") || strings.Contains(e.do("GET", "/s/pub1", nil, nil, c).Body.String(), "/delete") {
 		t.Error("delivering: page or button")
 	}
 	if rec := e.do("POST", "/s/pub1/delete", url.Values{"csrf": {e.box.Sign("unregister:sess-dave")}, "confirm": {"1"}}, nil, c); rec.Code != 409 {

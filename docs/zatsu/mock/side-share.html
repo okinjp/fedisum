@@ -1,0 +1,63 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>不在中のまとめ</title><style>
+:root{--bg:#f9f7fc;--card:#fff;--bd:#e6e2f0;--tx:#222;--mu:#6b6b6b;--pu:#705dd6;--on:#fff;--lk:#47309c;--red:#c9372c;--ib:#c8c8c2;--tag:#705dd6;--tagb:#705dd6;--dy:#178a64;--dyb:#21c08b;--imp:#c77d00;--mbg:#fff8e8;--mbd:#e8c57a;--mbar:#c77d00;--mtx:#5a3d00;color-scheme:light}
+[data-theme=dark]{--bg:#1b1b1d;--card:#242427;--bd:#333;--tx:#ddd;--mu:#999;--pu:#705dd6;--on:#fff;--lk:#b1a6e9;--red:#e5534b;--ib:#555;--tag:#b1a6e9;--tagb:#8e81e0;--dy:#21c08b;--dyb:#21c08b;--imp:#e0a030;--mbg:#2c2618;--mbd:#5c4a20;--mbar:#e0a030;--mtx:#f0d9a8;color-scheme:dark}
+@media (prefers-color-scheme:dark){[data-theme=auto]{--bg:#1b1b1d;--card:#242427;--bd:#333;--tx:#ddd;--mu:#999;--pu:#705dd6;--on:#fff;--lk:#b1a6e9;--red:#e5534b;--ib:#555;--tag:#b1a6e9;--tagb:#8e81e0;--dy:#21c08b;--dyb:#21c08b;--imp:#e0a030;--mbg:#2c2618;--mbd:#5c4a20;--mbar:#e0a030;--mtx:#f0d9a8;color-scheme:dark}}
+body{font-family:system-ui,-apple-system,"Hiragino Sans",sans-serif;max-width:42rem;margin:2rem auto;padding:0 1rem;line-height:1.7;color:var(--tx);background:var(--bg)}
+h1{font-size:1.4rem;display:flex;align-items:center;gap:.6rem}h1::before{content:"";flex:none;width:2rem;height:2rem;background:url(/logo.svg) center/contain no-repeat}h2{font-size:1.1rem;margin-top:2rem}
+h1 .sub::before{content:" — "}h1 .sub{font-weight:inherit}h1 .made{font-weight:400;font-size:.8em;color:var(--mu)}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:.9rem 1.2rem;margin:1rem 0}
+.card p,.card form,.card ul{margin:.5rem 0}.card h2{margin:0 0 .5rem}
+.card>:first-child{margin-top:0}.card>:last-child{margin-bottom:0}
+.row{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}.row form{margin:0}.row .end{margin-left:auto}
+.muted{color:var(--mu);font-size:.9rem}.tag{display:inline-block;font-size:.75rem;line-height:1.5;padding:0 .4em;border-radius:4px;border:1px solid var(--tagb);color:var(--tag)}.tag.daily{border-color:var(--dyb);color:var(--dy)}.imp{color:var(--imp);font-size:.8rem;letter-spacing:1px}
+a{color:var(--lk)}
+.maint{background:var(--mbg);border:1px solid var(--mbd);border-left:5px solid var(--mbar);border-radius:10px;color:var(--mtx);padding:.7rem 1rem;margin:1rem 0}.maint p{margin:.25rem 0}.maint .mh{font-weight:bold}.maint a{color:inherit;overflow-wrap:anywhere}
+input,select,button{font:inherit;line-height:1.4;padding:.3rem .6rem;border:1px solid var(--ib);border-radius:6px;background:var(--card);color:var(--tx)}
+button{cursor:pointer;padding:.3rem .9rem}button:disabled{opacity:.5;cursor:default}
+button.pri{background:var(--pu);border-color:var(--pu);color:var(--on)}button.danger{color:var(--red);border-color:var(--red)}
+label{display:inline-flex;gap:.4rem;align-items:center}
+ul.refs{padding-left:1.1rem;margin:.4rem 0}ul.recent{list-style:none;padding:0}ul.recent li{padding:.5rem 0;border-bottom:1px solid var(--bd)}
+h2.rec{font-size:.95rem;margin:0}
+.foot p{margin:0}.foot{display:flex;flex-wrap:wrap;gap:.5rem 1rem;align-items:center;justify-content:space-between;margin:1rem 0}
+.theme{display:flex;gap:.5rem;align-items:center;margin:0}.seg{display:inline-flex;border:1px solid var(--ib);border-radius:6px;padding:1px}
+.seg button{border:0;border-radius:5px;background:none;font-size:.75rem;line-height:1.2;padding:.2rem 0;width:3.2rem}
+[data-theme=auto] .seg [value=auto],[data-theme=light] .seg [value=light],[data-theme=dark] .seg [value=dark]{background:var(--pu);color:var(--on)}
+.side p{margin:.4rem 0}
+ol.toc{padding-left:1.4rem;margin:.5rem 0}ol.toc li{margin:.15rem 0}ul.toc2{list-style:none;padding:0;margin:.5rem 0 0;border-top:1px solid var(--bd);padding-top:.4rem}.toc a{text-decoration:none}.toc a:hover,.toc2 a:hover{text-decoration:underline}.toc2 a{text-decoration:none}
+details.tocsp summary{cursor:pointer;font-weight:bold}.tocpc{display:none}[id]{scroll-margin-top:1rem}
+@media (min-width:900px){body.wide{max-width:64rem}.cols{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:0 1.5rem;align-items:start}.cols.sum{grid-template-columns:minmax(0,7fr) minmax(0,4fr);grid-template-rows:auto 1fr}.sum>.main{grid-column:1;grid-row:1/span 2}.sum>.side{grid-column:2;grid-row:1}.sum>.side2{grid-column:2;grid-row:2}.cols.sum{grid-template-rows:auto auto auto 1fr}.sum>.main{grid-row:1/span 4}.sum>.zatsuside{grid-column:2;grid-row:2}.sum>.side2{grid-row:3}.sum>.tocpc{display:block;grid-column:2;grid-row:4;align-self:stretch}.tocpc nav{position:sticky;top:1rem;margin-top:0}details.tocsp{display:none}}
+@media (max-width:599px){h1{font-size:1.3rem}h1 .sub{display:block;font-size:.8rem;font-weight:400;color:var(--mu);line-height:1.4}h1 .sub::before{content:none}label.host{display:flex;flex-direction:column;align-items:stretch;gap:.2rem;width:100%;margin-bottom:.6rem}button.pri{width:100%;min-height:44px}.row .end{margin-left:0}}
+
+.zatsuside textarea{width:100%;box-sizing:border-box;font:inherit;font-size:.9rem;line-height:1.6;padding:.5rem;border:1px solid var(--ib);border-radius:6px;background:var(--bg);color:var(--tx);resize:vertical}
+.zatsuside .share{display:inline-block;padding:.3rem .9rem;border:1px solid var(--pu);border-radius:6px;background:var(--pu);color:var(--on);text-decoration:none}
+h1::before{display:none}
+.zatsuside .seg button{width:auto;padding:.2rem .7rem}.zatsuside .seg button[value=dark]{background:var(--pu);color:var(--on)}
+</style></head>
+<body class="wide">
+<h1><span>不在中のまとめ<span class="sub made">2026-12-06 12:00 作成</span></span></h1>
+<div class="cols sum">
+<aside class="side card"><p class="muted">@you@misskey.io · 12-05 12:00 〜 12-06 12:00<br>412件中 380件を要約(非公開 12 / bot・#nobot 8 / 短文 12)</p>
+<p class="muted dl">ダウンロード: <a href="#">Markdown</a> · <a href="#">JSON</a></p></aside>
+<div class="main">
+<div class="card"><p>今日は雨とパンとサーバーの話題が中心でした。</p></div>
+<div class="card"><h2>雨の日の過ごし方 <span class="imp">●●●</span></h2><p>雨の日に家で本を読む話や、洗濯物の乾きにくさへの対処が多く出ていました。</p>
+<ul class="refs"><li><a href="#">@alice@misskey.io</a> <span class="muted">雨の音を聞きながら本を読むのが好きだ</span></li>
+<li><a href="#">@bob@other.example</a> <span class="muted">部屋干し用の除湿機を買うべきか悩んでいる</span></li></ul></div>
+<div class="card"><h2>食べものの話 <span class="imp">●●</span></h2><p>焼きたてのパンやプリン、味噌汁のアレンジなど、台所まわりの小さな工夫が集まっていました。</p>
+<ul class="refs"><li><a href="#">@carol@misskey.io</a> <span class="muted">味噌汁に卵を落とすのが最近のブーム</span></li></ul></div>
+<h2>あなた宛てのメンション(1件)</h2>
+<div class="card"><a href="#">@dan@other.example</a> <span class="muted">その本、続きも面白いですよ</span></div>
+</div>
+<aside class="zatsuside card"><h2 class="rec">雑まとめ</h2>
+<p class="row"><span class="seg"><button>大盛り一杯</button><button value="dark">小鉢三つ</button></span></p>
+<p>新しい曲を覚えたくて、掃除をして、洗濯物を干していたら次は調味料を半分にしてみる、お茶にしたり料理に使ったりして。 <a href="#">投稿</a></p>
+<p>家でゆっくりするのも捨てがたい、自転車で川沿いを走った、ゲームの新ステージが難しくて窓の外では雨が降っている、風が気持ちよくて。 <a href="#">投稿</a></p>
+<p>新しいレシピを試したら、洗濯物がよく乾いて気持ちがいい、電車が遅れていて仕事の山を越えたので、図書館で借りた本が面白くて。 <a href="#">投稿</a></p>
+<p class="muted">素材ノートの文片を機械的につないだ、意味の通らない文章です。著者名・メンション・URLは含みません。ホーム可視性のノートの文片も混ざります。</p>
+<details><summary class="muted">コピー用テキスト</summary>
+<p><textarea readonly rows="5">雑まとめ: 新しい曲を覚えたくて、掃除をして、洗濯物を干していたら次は調味料を半分にしてみる、お茶にしたり料理に使ったりして。</textarea></p></details>
+</aside>
+<aside class="side2"><p class="muted">このまとめは 2026-12-13 ごろに削除します。</p></aside>
+<aside class="tocpc"><nav class="card"><h2 class="rec">目次</h2><ol class="toc"><li><a href="#">雨の日の過ごし方</a></li><li><a href="#">食べものの話</a></li></ol></nav></aside>
+</div>
+</body></html>

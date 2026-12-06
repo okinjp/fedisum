@@ -32,24 +32,37 @@
 </form>
 <p class="muted">読んだかどうかに関わらず、毎日この時間帯に直近24時間をまとめて{{if .BotDM}}ダイレクト投稿{{else}}通知{{end}}でお送りします({{.TZ}})。混み具合や API の制限で、届くのが時間帯の終わりより遅れることがあります。「前回以降」の起点は動かさず、1日の実行回数にも数えません。</p>
 </div>
+<div class="card">
+<h2>雑まとめ</h2>
+<form method="post" action="/zatsu-settings">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<p><label><input type="checkbox" name="zatsu" value="on"{{if .ZatsuOn}} checked{{end}}> まとめの横に雑まとめを出す</label></p>
+<p><label><input type="radio" name="mode" value="long"{{if eq .ZatsuMode "long"}} checked{{end}}> 大盛り一杯(約100字を1つ)</label>
+<label><input type="radio" name="mode" value="short"{{if eq .ZatsuMode "short"}} checked{{end}}> 小鉢三つ(約60字を3つ)</label></p>
+<button{{if frozen}} disabled{{end}}>保存</button>
+</form>
+<p class="muted">素材ノートの文片を機械的につないだ、意味の通らない文章です。著者名・メンション・URLは含みません。自分のサーバーへ投稿もできます。</p>
+</div>
 </div>
 {{if .Recent}}<div class="card">
 <h2>これまでのまとめ</h2>
 <ul class="recent">{{range .Recent}}
 <li>{{if .Daily}}<span class="tag daily">毎日</span>{{else}}<span class="tag">手動</span>{{end}} <a href="{{.URL}}">{{ms .SinceMs}} 〜 {{ms .UntilMs}}</a>{{if .Passive}} <span class="muted">(簡易)</span>{{end}}<br><span class="muted">{{.Headline}}</span></li>{{end}}
 </ul>
-<p class="muted">まとめは{{.ResultDays}}日保存されます。</p>
 </div>{{end}}
 </div>
 <div class="card">
-<p class="muted">まとめ(要約・元ノートの URL・各ノートの先頭数十文字)は {{.ResultDays}}日で削除します。ノートの本文そのものは保存しません。</p>
 <form method="post" action="/unregister">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <button class="danger"{{if frozen}} disabled{{end}}>登録を解除してデータを削除</button>
 </form>
 <p class="muted">アクセストークン・ミュート設定・まとめ・実行中のまとめをすぐに削除します。bot から届いたダイレクト投稿は Misskey 側に残るので、不要ならご自身で削除してください。トークンはサーバーの「設定 → API」からも取り消せます。</p>
 </div>
-<p class="muted">要約するのは公開・ホームのノートだけです。フォロワー限定・ダイレクトのノートは件数だけ数えます。bot と、プロフィールに #nobot がある人のノートは除きます。</p>
+<ul class="muted notes">
+<li>まとめは{{.ResultDays}}日で削除します。ノートの本文そのものは保存しません</li>
+<li>要約するのは公開・ホームのノートだけです。bot と #nobot のノートは除きます</li>
+<li>詳しくは <a href="/about">about</a> へ</li>
+</ul>
 {{else}}
 <div class="card">
 <form method="post" action="/login">

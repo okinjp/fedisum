@@ -207,12 +207,12 @@ func TestPassivePageGating(t *testing.T) {
 	if rec.Code != 200 {
 		t.Fatalf("page: %d\n%s", rec.Code, body)
 	}
-	for _, want := range []string{"keep1", "keep2", "rn2", "エディタ", "ノート 8件・話題 1件を非表示", "ミュート対象の話題に触れている"} {
+	for _, want := range []string{"keep1", "keep2", "rn2", "エディタ", "簡易モードについて", "擬似タイムラインです", "チャンネル・リスト・自分の投稿・メンションは含みません", "ミュート対象の話題に触れている"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page lacks %q", want)
 		}
 	}
-	for _, gone := range []string{"muted1", "blocked1", "inst1", "word1", "hard1", "muted2", "速報", "rn1", "ch1note"} {
+	for _, gone := range []string{"muted1", "blocked1", "inst1", "word1", "hard1", "muted2", "速報", "rn1", "ch1note", "を非表示にしました", "簡易モードでは、あなた宛てのメンションは取得しません"} {
 		if strings.Contains(body, gone) {
 			t.Errorf("page shows filtered %q", gone)
 		}

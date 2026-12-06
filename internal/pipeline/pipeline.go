@@ -26,6 +26,7 @@ import (
 	"gitlab.com/okin-jp-group/fedisum/internal/norm"
 	"gitlab.com/okin-jp-group/fedisum/internal/secret"
 	"gitlab.com/okin-jp-group/fedisum/internal/store"
+	"gitlab.com/okin-jp-group/fedisum/internal/zatsu"
 )
 
 type Options struct {
@@ -1111,6 +1112,16 @@ type Stats struct {
 	// 0 = the timeline reached the period's start.
 	FeedFromMs int64 `json:"feed_from_ms,omitempty"`
 }
+
+// Excluded is how many fetched notes were not summarized (private,
+// bot/#nobot, too short, merged replies, ...), for the one-line display.
+func (s Stats) Excluded() int {
+	if n := s.Fetched - s.Summarized; n > 0 {
+		return n
+	}
+	return 0
+}
+
 type Result struct {
 	Version int    `json:"version"` // ResultVersion
 	RunID   string `json:"run_id"`
@@ -1129,9 +1140,17 @@ type Result struct {
 	Coverage *Coverage `json:"coverage,omitempty"`
 	Stats    Stats     `json:"stats"`
 	Headline string    `json:"headline"`
-	Topics   []Topic   `json:"topics"`
-	Notable  []Notable `json:"notable"`
-	Mentions []NoteRef `json:"mentions"`
+	// Zatsu is the 雑まとめ (see internal/zatsu): joke texts stitched
+	// mechanically from the summarized notes' fragments at finish time —
+	// Zatsu is the long one (大盛り一杯), ZatsuShorts the short ones
+	// (小鉢三つ). Shown in the summary page's side column only when the
+	// owner turned it on; never in the DM, the daily summary text or the
+	// downloads. Absent when there was not enough safe material.
+	Zatsu       string    `json:"zatsu,omitempty"`
+	ZatsuShorts []string  `json:"zatsu_shorts,omitempty"`
+	Topics      []Topic   `json:"topics"`
+	Notable     []Notable `json:"notable"`
+	Mentions    []NoteRef `json:"mentions"`
 }
 
 func (e *Engine) finish(ctx context.Context, src Source, r *store.Run, out reduceOut) error {
@@ -1151,12 +1170,14 @@ func (e *Engine) finish(ctx context.Context, src Source, r *store.Run, out reduc
 		}
 	}
 	private := false
+	var included []norm.NormNote
 	for i, rn := range rows {
 		byID[notes[i].ID] = notes[i]
 		switch rn.Excluded.String {
 		case "":
 			st.Summarized++
 			private = private || notes[i].NeedsLocal() || notes[i].LoginOnly()
+			included = append(included, notes[i])
 		case norm.ExcludedThread:
 			st.MergedReplies++
 			private = private || notes[i].LoginOnly() // merged into a summarized conversation
@@ -1235,6 +1256,10 @@ func (e *Engine) finish(ctx context.Context, src Source, r *store.Run, out reduc
 		return err
 	}
 	res.Stats = st
+	// 雑まとめ: built here, at finish time, from the notes just summarized
+	// (never at display time, so a run's page is stable). Deterministic in
+	// the run ID. See internal/zatsu for the safety rules.
+	res.Zatsu, res.ZatsuShorts = zatsu.FromNotes(included, r.ID)
 	sj, _ := json.Marshal(st)
 	rj, _ := json.Marshal(res)
 	pid := secret.RandomID(16)
