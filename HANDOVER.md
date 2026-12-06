@@ -141,9 +141,10 @@ input-parser 側を取れば解決する。
   デッドロック1213、同時Migrate索引競合1061、TEXT 64KB上限。
   MEDIUMTEXT化は PG に無い型のため方言別スキーマ型が要る)
 - `tenpu/passive-visibility-design`: passive と
-  followingVisibility の設計検討 (docs/PASSIVE_VISIBILITY_DESIGN.md、
-  実装なし)。推奨は設定値を見て fedisum 側でも断る案。
-  おきの判断待ち
+  followingVisibility の設計検討+実装済み (0c31c7d)。
+  おきの決定「設定値を尊重する」: public でない依頼者には
+  サーバーが一覧を返しても使わず断る (二段構え判定)。
+  security-design と about.html で合流競合の可能性
 
 ### fediprobe
 
