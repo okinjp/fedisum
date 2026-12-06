@@ -18,6 +18,7 @@ Misskey のホームタイムラインを「前回見たとき以降」でまと
 CGO_ENABLED=0 go build -trimpath -o fedisum ./cmd/fedisum
 export FEDISUM_SECRET=$(./fedisum genkey)   # トークン暗号化とクッキー署名の鍵。なくすと全員再ログイン(交換は「鍵のローテーション」)
 cp fedisum.example.json fedisum.json       # base_url と providers を編集
+./fedisum check                            # 設定を検証(下記)
 ./fedisum migrate
 ./fedisum serve                            # Web + ワーカー
 ```
@@ -27,6 +28,15 @@ cp fedisum.example.json fedisum.json       # base_url と providers を編集
 cron だけで動かす場合は `serve` の代わりに Web を別に立て、`fedisum work -for 50s` を毎分実行してもよい。`serve` と cron の `work` を同時に動かしても、同じ run のステップやメンションを二重に処理しません(run はリース、メンションは処理中の記録で排他。DM は1回だけ送る)。
 
 定時実行(決まった時刻に自動でまとめる)は v1 にはありません。
+
+### 設定の検証(`fedisum check`)
+
+`./fedisum check -config fedisum.json` は、DB を開かずネットワークにも出ずに設定を検証し、既定値を補った実効設定(providers の並びと実効の入力上限、チャンクの大きさの決まり方、保持期間、bot / passive の有効無効、必要な環境変数が設定されているか)を表示します。環境変数の値は表示しません。
+
+- 未知のキー(タイプミス)はエラーです。設定の読み込み自体は未知キーを無視するので、書いたつもりの設定が効いていないことに気づけます。廃止済みの旧キー(`retention.keep_raw_days`、providers の `rpd` / `tpd`)は「無視される」警告になります
+- 効かない設定は警告です(例: `include_followers: true` なのに `local` な provider が無い、`tpm` が `max_output_tokens` 以下、`base_url` が公開ホストで http、`allowed_hosts` が空で全サーバー許可、ホスト型 provider に `rpm` / `tpm` が無い)
+- 環境変数が未設定なのは警告です(配備前に設定だけ確かめる使い方のため)。設定されているが形式が違う `FEDISUM_SECRET` はエラーです
+- 終了コードはエラーで 1、警告だけなら 0。`-strict` を付けると警告でも 1 になります(CI 向け)
 
 ### Docker
 
@@ -53,6 +63,7 @@ docker compose kill -s HUP fedisum                   # 設定の再読み込み(
 |---|---|
 | `Connection reset by peer`、ログは `listening addr=127.0.0.1:8080` | `listen` を `0.0.0.0:8080` にして `docker compose restart` |
 | `invalid character ... looking for beginning of value` | `fedisum.json` の構文エラー。`]` や `}` の直前の余分なカンマが多い |
+| `error: providers[1].rpmm: unknown key`(`fedisum check`) | 設定キーのタイプミス。読み込みでは無視されるので、直すまでその設定は効いていない |
 | `config: env XXX is empty` | `bot.token_env` や `api_key_env` に書いた名前の環境変数が `fedisum.env` にない(名前の書き間違いを含む) |
 | ログインで `bad origin: request from ..., base_url is ...` | ブラウザで開いている URL と `base_url` が違う(CSRF 対策で POST を拒否)。リバースプロキシ経由なら公開 URL を `base_url` に、手元の試験なら `http://127.0.0.1:8080` にして restart。MiAuth の戻り先も `base_url` |
 | 設定を直したのに反映されない | `fedisum.json` は `docker compose restart`(対象キーは SIGHUP でも可)。`fedisum.env` は `docker compose up -d --force-recreate` が必要 |

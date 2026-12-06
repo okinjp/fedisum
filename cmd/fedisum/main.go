@@ -1,6 +1,10 @@
 // Command fedisum summarizes a Misskey home timeline for the time you were away.
 //
 //	fedisum genkey                    print a new FEDISUM_SECRET
+//	fedisum check    -config c.json   validate the config offline and print
+//	                 the effective settings; unknown keys are errors,
+//	                 settings that would not take effect are warnings
+//	                 (-strict: warnings also exit 1). No DB, no network.
 //	fedisum migrate  -config c.json   create/upgrade the database
 //	fedisum serve    -config c.json   web UI + background worker
 //	                 (SIGHUP re-reads max_period_days / runs_per_day)
@@ -92,6 +96,7 @@ func main() {
 	wait := fs.Duration("wait", 20*time.Minute, "freeze: how long to wait for steps in progress")
 	message := fs.String("message", "", "freeze: a note from the administrator on every page's maintenance banner (up to 200 characters; \"\" deletes it)")
 	dropActive := fs.Bool("drop-active", false, "import: fail unfinished runs (not counted) instead of resuming them")
+	strict := fs.Bool("strict", false, "check: exit 1 on warnings too")
 	_ = fs.Parse(os.Args[2:])
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
@@ -106,6 +111,8 @@ func main() {
 	case "version":
 		fmt.Println(version)
 		return
+	case "check":
+		os.Exit(runCheck(*cfgPath, *strict, os.Stdout))
 	case "migrate", "serve", "work", "addtoken", "reduce", "rekey", "export", "import", "freeze", "unfreeze":
 	default:
 		usage()
@@ -430,7 +437,7 @@ func lookupIP(host string) ([]net.IP, error) {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: fedisum {genkey|migrate|serve|work|addtoken|reduce|rekey|export|import|freeze|unfreeze|version} [-config fedisum.json]")
+	fmt.Fprintln(os.Stderr, "usage: fedisum {genkey|check|migrate|serve|work|addtoken|reduce|rekey|export|import|freeze|unfreeze|version} [-config fedisum.json]")
 	os.Exit(2)
 }
 

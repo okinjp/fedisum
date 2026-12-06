@@ -128,10 +128,10 @@ type Provider struct {
 }
 
 func NewProvider(cfg ProviderConfig, apiKey string) *Provider {
-	to := time.Duration(cfg.TimeoutSec) * time.Second
-	if to == 0 {
-		to = 180 * time.Second
+	if cfg.TimeoutSec == 0 {
+		cfg.TimeoutSec = 180
 	}
+	to := time.Duration(cfg.TimeoutSec) * time.Second
 	if cfg.MaxInputTokens == 0 {
 		cfg.MaxInputTokens = 6000
 	}

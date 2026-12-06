@@ -1,0 +1,101 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"text/tabwriter"
+
+	"gitlab.com/okin-jp-group/fedisum/internal/config"
+	"gitlab.com/okin-jp-group/fedisum/internal/pipeline"
+)
+
+// runCheck implements `fedisum check`: validate the config offline
+// (no database, no network), print the effective settings after
+// defaults, and report errors and warnings. Exit code 1 when there
+// are errors, or warnings under -strict.
+func runCheck(path string, strict bool, out io.Writer) int {
+	r := config.Check(path, os.Getenv)
+	fmt.Fprintf(out, "config: %s\n", path)
+	if cfg := r.Config; cfg != nil {
+		fmt.Fprintf(out, "listen: %s\nbase_url: %s\ndb: %s\napp_name: %s\n",
+			cfg.Listen, cfg.BaseURL, cfg.DB, cfg.AppName)
+		if len(cfg.AllowedHosts) == 0 {
+			fmt.Fprintln(out, "allowed_hosts: (any Misskey server)")
+		} else {
+			fmt.Fprintf(out, "allowed_hosts: %s\n", strings.Join(cfg.AllowedHosts, ", "))
+		}
+		fmt.Fprintf(out, "max_notes: %d  max_period_days: %d  runs_per_day: %d  session_days: %d\n",
+			cfg.MaxNotes, cfg.MaxPeriodDays, cfg.RunsPerDay, cfg.SessionDays)
+		fmt.Fprintf(out, "include_home: %v  include_followers: %v (effective: %v)\n",
+			*cfg.IncludeHome, cfg.IncludeFollowers, r.IncludeFollowersEffective)
+		fmt.Fprintf(out, "retention: result %dd, run meta %dd, excerpt %d chars, max run %dh\n",
+			cfg.Retention.ResultDays, cfg.Retention.RunMetaDays, cfg.Retention.ExcerptChars, cfg.Retention.MaxRunHours)
+		if cfg.Bot == nil {
+			fmt.Fprintln(out, "bot: off")
+		} else {
+			fmt.Fprintf(out, "bot: %s (passive: %v, max_following: %d, poll: %ds, max_mention_age: %s, passive_lang: %s)\n",
+				cfg.Bot.Host, *cfg.Bot.Passive, cfg.Bot.MaxFollowing, cfg.Bot.PollSec, cfg.Bot.MaxMentionAge, cfg.Bot.PassiveLang)
+		}
+
+		fmt.Fprintln(out, "\nproviders (in order; the first that can take a request serves it):")
+		tw := tabwriter.NewWriter(out, 2, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "  name\tmodel\tstages\tlocal\trpm\ttpm\tinput budget\tmax output\ttimeout")
+		for _, p := range r.Providers {
+			c := p.Config
+			fmt.Fprintf(tw, "  %s\t%s\t%s\t%v\t%s\t%s\t%d\t%d\t%ds\n",
+				c.Name, c.Model, p.Stages, c.Local, orDash(c.RPM), orDash(c.TPM),
+				p.InputBudget, c.MaxOutputTokens, c.TimeoutSec)
+		}
+		_ = tw.Flush()
+		fmt.Fprintf(out, "smallest budgets: map input %d / output %d, reduce input %d / output %d\n",
+			r.MapInput, r.MapOutput, r.ReduceInput, r.ReduceOutput)
+		if cfg.ChunkNotes > 0 {
+			fmt.Fprintf(out, "chunk_notes: %d notes per map chunk (the token budget above also caps a chunk)\n", cfg.ChunkNotes)
+		} else {
+			fmt.Fprintf(out, "chunk_notes: auto, %d notes per map chunk (from the smallest map max_output_tokens %d; the token budget above also caps a chunk)\n",
+				pipeline.AutoChunkNotes(r.MapOutput), r.MapOutput)
+		}
+		if r.IncludeFollowersEffective {
+			fmt.Fprintf(out, "followers-only chunks go to local providers only: smallest local map input %d / output %d, auto chunk %d notes\n",
+				r.LocalMapInput, r.LocalMapOutput, pipeline.AutoChunkNotes(r.LocalMapOutput))
+		}
+
+		fmt.Fprintln(out, "\nenvironment (values are never shown):")
+		for _, e := range r.Env {
+			state := "set"
+			if !e.Set {
+				state = "NOT SET"
+			}
+			fmt.Fprintf(out, "  %s: %s (%s)\n", e.Name, state, e.Role)
+		}
+	}
+	for _, e := range r.Errors {
+		fmt.Fprintf(out, "error: %s\n", e)
+	}
+	for _, w := range r.Warnings {
+		fmt.Fprintf(out, "warning: %s\n", w)
+	}
+	switch {
+	case len(r.Errors) > 0:
+		fmt.Fprintf(out, "check: %d error(s), %d warning(s)\n", len(r.Errors), len(r.Warnings))
+		return 1
+	case len(r.Warnings) > 0 && strict:
+		fmt.Fprintf(out, "check: ok, but %d warning(s) (-strict)\n", len(r.Warnings))
+		return 1
+	case len(r.Warnings) > 0:
+		fmt.Fprintf(out, "check: ok (%d warning(s))\n", len(r.Warnings))
+		return 0
+	default:
+		fmt.Fprintln(out, "check: ok")
+		return 0
+	}
+}
+
+func orDash(n int) string {
+	if n == 0 {
+		return "-"
+	}
+	return fmt.Sprint(n)
+}
