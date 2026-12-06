@@ -20,9 +20,25 @@ import (
 	_ "modernc.org/sqlite" // pure-Go SQLite, keeps CGO_ENABLED=0
 )
 
+// schemaMetaDDL is the table of the schema version (migrate.go): one row,
+// id=1. It is created before anything else, so that Migrate can read the
+// version first; it is also part of schemaTmpl, so that the schema lists
+// it (export.go, the PHP port).
+const schemaMetaDDL = `
+CREATE TABLE IF NOT EXISTS schema_meta (
+  id SMALLINT PRIMARY KEY,
+  version INT NOT NULL,
+  updated_ms BIGINT NOT NULL
+);`
+
 // schemaTmpl is the base DDL; {cursor} becomes the quoted column name and
 // {text} the dialect's long-text type (see Dialect.textType).
-const schemaTmpl = `
+//
+// It is always the latest schema: a fresh database gets it from the
+// baseline (version 1) and then runs every versioned step, so a step that
+// adds a column also adds it here and must tolerate finding it already
+// there (see migrate.go).
+const schemaTmpl = schemaMetaDDL + `
 CREATE TABLE IF NOT EXISTS miauth_sessions (
   session VARCHAR(64) PRIMARY KEY,
   host VARCHAR(255) NOT NULL,
@@ -153,7 +169,9 @@ CREATE TABLE IF NOT EXISTS web_sessions (
 // query that fails while the change is missing; the statements are plain
 // ALTER TABLE ... ADD COLUMN, which SQLite, MySQL and PostgreSQL all accept.
 // (On PostgreSQL a failed probe is outside any transaction, so it does not
-// poison the statements after it.)
+// poison the statements after it.) They are part of the baseline (schema
+// version 1, see baseline): add no entries; later changes are versioned
+// steps in migrate.go.
 // schema is the base DDL in the dialect's form: {cursor} becomes the
 // backtick-quoted column name (the DB wrapper turns the backticks into
 // double quotes for PostgreSQL) and {text} the dialect's long-text type.
@@ -260,7 +278,13 @@ const (
 	ModePassive = "passive" // no user token; the bot rebuilds a timeline from the follow graph
 )
 
-func (s *Store) Migrate(ctx context.Context) error {
+// baseline is schema version 1: everything Migrate did before the
+// schema had a version. It brings a database written by any earlier
+// fedisum (or an empty one) to version 1, and is idempotent, so it is run
+// as a whole on every database that has no version recorded yet
+// (migrate.go). The probe migrations above belong to it; changes after
+// version 1 are versioned steps (migrate.go), not new entries here.
+func (s *Store) baseline(ctx context.Context) error {
 	// Older databases lack the new columns, and CREATE INDEX/TABLE below do
 	// not need them, so upgrade the columns first, then (re)apply the schema.
 	for _, m := range migrations {

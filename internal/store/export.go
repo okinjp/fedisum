@@ -81,6 +81,7 @@ var exportTables = []string{
 var notExported = map[string]string{
 	"web_sessions":    "logins: users sign in again on the new server",
 	"miauth_sessions": "sign-ins in progress (15 minutes)",
+	"schema_meta":     "the schema version of this database; the importing server's Migrate sets its own",
 }
 
 // Header is the first line of an export.

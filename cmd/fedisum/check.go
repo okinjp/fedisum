@@ -9,6 +9,7 @@ import (
 
 	"gitlab.com/okin-jp-group/fedisum/internal/config"
 	"gitlab.com/okin-jp-group/fedisum/internal/pipeline"
+	"gitlab.com/okin-jp-group/fedisum/internal/store"
 )
 
 // runCheck implements `fedisum check`: validate the config offline
@@ -21,6 +22,9 @@ func runCheck(path string, strict bool, out io.Writer) int {
 	if cfg := r.Config; cfg != nil {
 		fmt.Fprintf(out, "listen: %s\nbase_url: %s\ndb: %s\napp_name: %s\n",
 			cfg.Listen, cfg.BaseURL, cfg.DB, cfg.AppName)
+		// check opens no database by design; the database's own version
+		// is what `fedisum migrate -dry-run` shows.
+		fmt.Fprintf(out, "schema version of this build: %d (the database's: fedisum migrate -dry-run)\n", store.SchemaVersion())
 		if len(cfg.AllowedHosts) == 0 {
 			fmt.Fprintln(out, "allowed_hosts: (any Misskey server)")
 		} else {

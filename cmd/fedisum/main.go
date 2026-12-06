@@ -5,7 +5,12 @@
 //	                 the effective settings; unknown keys are errors,
 //	                 settings that would not take effect are warnings
 //	                 (-strict: warnings also exit 1). No DB, no network.
-//	fedisum migrate  -config c.json   create/upgrade the database
+//	fedisum migrate  -config c.json [-dry-run]
+//	                 create the database or upgrade its schema (serve and
+//	                 work also do this at every start) and print the
+//	                 schema version. -dry-run prints the current and
+//	                 target versions and what would run, writing nothing.
+//	                 A database upgraded by a newer fedisum is refused.
 //	fedisum serve    -config c.json   web UI + background worker
 //	                 (SIGHUP re-reads max_period_days / runs_per_day)
 //	fedisum work     -config c.json   process due steps for -for, then exit (cron)
@@ -97,6 +102,7 @@ func main() {
 	message := fs.String("message", "", "freeze: a note from the administrator on every page's maintenance banner (up to 200 characters; \"\" deletes it)")
 	dropActive := fs.Bool("drop-active", false, "import: fail unfinished runs (not counted) instead of resuming them")
 	strict := fs.Bool("strict", false, "check: exit 1 on warnings too")
+	dryRun := fs.Bool("dry-run", false, "migrate: show what would run, change nothing")
 	_ = fs.Parse(os.Args[2:])
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
@@ -124,6 +130,12 @@ func main() {
 	}
 	// live holds the settings a SIGHUP reloads (serve only); every run start
 	// reads its limits through limits().
+	if cmd == "migrate" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		code := runMigrate(ctx, cfg.DB, cfg.Retention.ExcerptChars, *dryRun, os.Stdout)
+		stop()
+		os.Exit(code)
+	}
 	live := config.NewLive(cfg)
 	limits := func() pipeline.Limits { return pipelineLimits(live.Limits()) }
 	if cmd == "serve" || cmd == "work" {
@@ -146,9 +158,6 @@ func main() {
 		fatal(log, err)
 	} else if ms.Converted+ms.Deleted > 0 {
 		log.Info("results migrated", "converted", ms.Converted, "deleted", ms.Deleted)
-	}
-	if cmd == "migrate" {
-		return
 	}
 	if cmd == "freeze" || cmd == "unfreeze" {
 		var msg *string // nil: -message not given, keep the one set before
