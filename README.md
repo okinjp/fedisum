@@ -134,7 +134,8 @@ bot トークンの権限は `read:account`, `write:notes`(passive の `users/fo
 | `runs_per_day` | 3 | 1人あたり直近24時間の上限(SIGHUP で再読み込み可) |
 | `max_period_days` | 7 | 期間の上限(日、SIGHUP で再読み込み可) |
 | `icon_url` | `{base_url}/icon.png` | MiAuth の同意画面に出すアイコン。空なら同梱ロゴ |
-| `chunk_notes` | 0(自動) | map 1回あたりのノート上限。0 ならチェーン内で最小の `max_output_tokens` から決める(1500→75、2000→106、3000→168、10〜200)。出力が `max_output_tokens` で切れたチャンクは半分に分けて再実行する |
+| `chunk_notes` | 0(自動) | map 1回あたりのノート上限。0 なら map を担う先頭のプロバイダの `max_output_tokens` から決める(1500→75、2000→106、3000→168、10〜200)。出力が `max_output_tokens` で切れたチャンクは半分に分けて再実行する |
+| `parallel` | 0(自動) | map で同時に送るリクエストの上限。0 ならプロバイダ構成から導出(下の「並行と分割」)。`1` で従来どおり1件ずつ |
 | `session_days` | 30 | ログインの有効日数 |
 | `retention.result_days` | 7 | まとめ(要約・元ノートの URL・抜粋)を、run の終了から何日で削除するか。過ぎたページは 410 |
 | `retention.run_meta_days` | 30 | 本文なしの run 記録(状態・期間・件数・依頼者キー)を何日で削除するか。`result_days` 以上 |
@@ -233,29 +234,58 @@ Docker では `fedisum.env` を書き換えて `docker compose up -d --force-rec
 | `name` / `base_url` / `model` | 名前(DB の状態のキー)、OpenAI 互換のベース URL、モデル |
 | `api_key_env` | API キーを入れた環境変数名(キーは設定ファイルに書かない) |
 | `local` / `json_mode` | このホストで完結するか / `response_format: json_object` を送るか |
-| `max_input_tokens` / `max_output_tokens` / `timeout_sec` | 1リクエストの入力上限(既定 6000)・出力上限(既定 1500)・タイムアウト(既定 180)。`tpm` があるときの入力上限は `min(max_input_tokens, tpm − max_output_tokens)`(チャンクの大きさもこれで決まる) |
+| `max_input_tokens` / `max_output_tokens` / `timeout_sec` | 1リクエストの入力上限(既定 6000)・出力上限(既定 1500)・タイムアウト(既定 180)。`tpm` があるときの入力上限は `min(max_input_tokens, tpm − max_output_tokens)`(先頭のプロバイダではチャンクの大きさもこれで決まる) |
 | `rpm` | 1プロセス内で次の送信まで 60/rpm 秒あける(0 = あけない) |
 | `tpm` | 1プロセス内で、t トークン(推定入力 + max_tokens)送ったら次まで 60×t/tpm 秒あける |
 | `ratelimit` | 429 の読み方: `auto`(既定。`base_url` のホストで判定: `generativelanguage.googleapis.com` → gemini、`api.mistral.ai` → mistral、他 → openai)/ `openai` / `gemini` / `mistral` |
 | `reset_tz` | そのプロバイダの日次リセットのタイムゾーン(IANA 名)。理由の分からない 429 の待ちはこの0時を越えない。既定 UTC、Gemini は `America/Los_Angeles` |
 | `backoff_base_sec` | 理由の分からない 429 の最初の待ち(既定 60)。続くたびに倍、最大 1日、ただし次のリセット時刻まで |
 | `stages` | 担当する段階: `["map"]`(チャンクごとの要約だけ)/ `["reduce"]`(話題の統合だけ)。省略で両方。どちらの段階にも最低1つのプロバイダが必要 |
-| `use_when_wait_over_sec` | 混雑時だけ使う控え。下の「フォールバックの戦略」参照。0(既定)= 常に順番どおり使う |
+| `use_when_wait_over_sec` | 混雑時だけ使う控え(互換のため残している)。下の「並行と分割」参照。0(既定)= 常に順番どおり使う |
 
-### フォールバックの戦略
+### 並行と分割(2026-12)
 
-プロバイダは上から順に試し、送れるもの(止まっておらず、`rpm`/`tpm` の間隔も空いている)に送ります。`use_when_wait_over_sec` を付けたプロバイダだけは、そこに来た時点で「待ち行列を、それより上の条件なしプロバイダだけで捌いたら何秒待つか」を見積もり、しきい値を超えたときだけ使います。
+プロバイダは上から順に見て、送れるもの(止まっておらず、`rpm` / `tpm` の間隔が空いていて、同時実行の枠も空いている)に送ります。map は複数のチャンクを同時に、別々のプロバイダへ送ります。
+
+- **大きさは先頭で決まる**: チャンクの大きさ(入力上限と、`chunk_notes` 自動のノート数)と reduce に渡す話題の量は、その段階を担う最初のプロバイダ(`use_when_wait_over_sec` の付いていないもの)の枠で決まります。並び順が「主担当」の宣言です。入力や出力の枠が足りないプロバイダには、その要求は送りません
+- **非対称分割**: 先頭に合うプロバイダが全部埋まっていて、小さいプロバイダが空いているときは、チャンクの先頭からそのプロバイダに入る分だけを切り出して送り、残りは次に空いたプロバイダへ回します。reduce は割りません(入力が収まらないプロバイダは使わず、先頭が空くのを待ちます。話題を落としてまで小さいプロバイダには回しません)
+- **同時数は導出**: プロバイダごとの同時実行は、`rpm` / `tpm` の無いもの(ローカルなど)は 1、あるものは応答時間の移動平均 ÷ 開始間隔(最大 4)。1ステップで同時に飛ばす map の合計は最大 6(`parallel` で下げられる)。開始間隔と 429 の停止はこれまでどおり守る
+- **ステップ**: map の1ステップは 60秒まで新しい送信を始め、飛行中のものを待って終わります(他の run の順番が来る)。続きは次のステップで、空き時刻まで延期されるだけで sleep はしません。結果はチャンクの番号ごとに保存するので、同じチャンクなら完成するまとめは1件ずつ送った場合と同じです
+- **失敗時**: 429 / 401 / 403 / モデル消失のプロバイダは止めて(DB に記録)他へ回し、5xx や通信エラーのプロバイダはそのチャンクだけ外して他で再試行します。全プロバイダが待ちなら、一番早い空き時刻まで run を延期します
+- **複数プロセス**(serve + cron の work)では、間隔と同時実行数はプロセスごとに数えるので、合計はプロセス数倍になり得ます(超過は提供元の 429 で止まる。従来と同じ割り切り)
+- フォロワー限定ノートを含むチャンクと、その run の reduce は `local: true` のプロバイダだけが担います(並行時も同じ)
+
+`use_when_wait_over_sec`(混雑時だけ使う控え)は互換のため残っています。そこに来た時点で「待ち行列を、それより上の条件なしプロバイダだけで捌いたら何秒待つか」を見積もり、しきい値を超えたときだけ使います。
 
 ```
 予想待ち = (上のプロバイダが空く一番早い時刻 − 今) + 待ち件数 × 60 ÷ (上のプロバイダの rpm の合計)
 待ち件数 = 全 run の未処理 map チャンク数 + map/reduce 中の run 数(reduce 1回分ずつ)
 ```
 
-- 上のどれかに `rpm` が無い(ローカルなど)と待ち件数の項は 0 になり、空き時刻だけで判断する。上が止まっている(429 や 1日停止)ならその解除時刻までが待ちになるので、控えがすぐ使われる
-- しきい値以下なら控えは使わず、ジョブは上のプロバイダが空くまで延期(品質を優先し、混んだときだけ速さを取る)
-- 例(fedisum.example.json): 主は `ministral-14b-latest`(2 RPM)。控えに `ministral-8b-latest`(300秒超)と `open-mistral-nemo`(600秒超)を `stages: ["map"]` で置く。チャンク10件で予想 5分を超えるので 8b も使い始め、20件超で nemo も加わり合計 6 RPM。話題の統合(reduce)は常に 14b
-- Mistral の上限がモデル別でなく組織共通だった場合は、控えの送信が 429 になり、その応答に従って止まるだけで害はない
-- チャンクの大きさ(`chunk_notes` 自動・入力上限)は map を担当するプロバイダの中で一番小さい値に合わせる。控えの `max_output_tokens` を主より小さくするとチャンクも小さくなる
+- 上のどれかに `rpm` が無い(ローカルなど)と待ち件数の項は 0 になり、空き時刻だけで判断する。しきい値以下なら控えは使わず、上が空くまで延期
+- 控えはチャンクの大きさを決めない
+
+### 例: Mistral + Groq の無料枠(fedisum.example.json、構成案C)
+
+例の設定は Mistral 3モデルと Groq 3モデルを全部常に参加させる構成です(docs/MODEL_ASSIGNMENT_DESIGN.md 2.3 節)。
+
+| name | model | 担当 | rpm / tpm | 入力 / 出力 |
+|---|---|---|---|---|
+| `mistral-14b` | `ministral-14b-latest` | map + reduce(先頭) | 2 / - | 12000 / 3000 |
+| `mistral-8b` | `ministral-8b-latest` | map | 2 / - | 12000 / 3000 |
+| `mistral-nemo` | `open-mistral-nemo` | map | 2 / - | 12000 / 3000 |
+| `groq-120b` | `openai/gpt-oss-120b` | map + reduce(2番手) | 30 / 8000 | 5500 / 1500 |
+| `groq-20b` | `openai/gpt-oss-20b` | map | 30 / 8000 | 5500 / 1500 |
+| `groq-qwen` | `qwen/qwen3.8-27b` | map | 30 / 8000 | 5500 / 1500 |
+
+- チャンクは先頭の Mistral の大きさ(本文約 11,100 トークン、168 ノートまで)で作り、Mistral が埋まっている間は Groq がチャンクを割った小さい側(本文約 4,600 トークン、75 ノートまで)を受け持ちます。reduce は 14b が優先で、14b が間隔待ちのときは入力が 5,500 トークンに収まる場合だけ 120b が担います
+- Groq の数値(30 RPM / 8,000 TPM、ほかに 1日 1,000 リクエスト・200,000 トークン)は公式の Free プランの表(https://console.groq.com/docs/rate-limits 、2026-12-06 確認)。`qwen/qwen3.8-27b` は Preview モデル(予告なく終了しうる。https://console.groq.com/docs/models)。組織ごとの実際の値は Groq の Limits ページが正
+- Groq の 1日の上限(TPD 200,000 / モデル)は fedisum では数えていません。使い切ると 429 で止まり、残りは Mistral だけで進みます
+- **要確認**: Mistral の `rpm: 2` は repo での実測(2026-11)。公式は数値を公開しておらず、Admin panel → API → Rate limits の値が正(https://docs.mistral.ai/admin/billing-usage/usage-limits)。同ページは「Free mode は API を含まない(402)」としており、Free で使えるかどうか自体も組織の状態次第です
+- **要確認**: `open-mistral-nemo` は公式のモデル一覧で 2026-07-31 廃止扱い、`/v1/models` にも載っていません(2026-12-06 確認)。応答する間は使い、消えたら 1日止めて他へ回します(下の「モデル名の変更・廃止」)。置き換え先の公式案内は `ministral-8b-latest`
+- **要確認**: gpt-oss は推論(reasoning)トークンが `max_output_tokens` の 1500 に含まれます。既定の推論量では出力が切れることがあり、そのときはチャンクを半分に分けて再実行します(`reasoning_effort` の指定はまだ実装していません)
+- `max_input_tokens` / `max_output_tokens` は fedisum 側の1回あたりの上限で、モデルの文脈長(Ministral 256K、Groq 131K)ではありません
+- ローカルの LLM(Ollama / llama.cpp など)を使うときは `"local": true` のプロバイダを足します。先頭に置けば大きさを決める主担当になり、後ろに置けば空いたときに順番で使われます。`include_followers: true` のフォロワー限定ノートは local のプロバイダだけが扱います(旧例の `{"name": "local", "base_url": "http://127.0.0.1:11434/v1", "model": "qwen3:30b-a3b", "local": true, "json_mode": true, "max_input_tokens": 12000, "timeout_sec": 600}` など)
 
 ### モデル名の変更・廃止
 
@@ -263,7 +293,7 @@ Docker では `fedisum.env` を書き換えて `docker compose up -d --force-rec
 - `-latest` などの別名は提供元の更新に自動で追従するが、中身が黙って変わる(JSON の安定性や要約の質が変わりうる)。固定したいときは日付付きの ID を書く
 - モデルが無くなったとき(404、または 400 で `invalid_model` / `model_not_found` / `Invalid model` などを含む応答)は、401/403 と同じく 1日止めて警告ログ `llm provider stopped for a day (check key, model name and access)`(reason `model not found (renamed or retired?)`)を出し、次のプロバイダへ回す。すべて止まったら依頼者に一度だけ「遅れている」と通知し、ジョブは延期。応答本文は保存しない
 - 起動時と以後 24時間ごとに各プロバイダの `GET {base_url}/models` を確認し、設定のモデルが一覧に無ければ `llm model not in the provider's model list: it may have been renamed or retired`、廃止予定日が載っていれば(Mistral の `deprecation`)`llm model is scheduled for retirement`(`retires` と `replacement`)を警告ログに出す。別名(`aliases`)と `models/` 接頭辞は一致とみなす。一覧の無いサーバー(ローカル等)は debug ログだけ。一覧に無くても応答するモデルがある(2026-12-05 時点の Mistral の `open-mistral-nemo`)ので、警告は「廃止の可能性」の意味で、送信は止めない
-- 控えを並べておけば、主のモデルが消えても要約は止まらない(主が止まっている間は待ちが 1日になるので控えが常に使われる)
+- 複数のプロバイダを並べておけば、主のモデルが消えても要約は止まらない(止まったプロバイダは 1日使われず、他が受け持つ)
 
 止める時刻の決め方:
 

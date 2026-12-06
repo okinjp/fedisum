@@ -154,13 +154,13 @@ func TestCheckExampleConfig(t *testing.T) {
 	if len(r.Providers) != 6 {
 		t.Fatalf("providers: %d", len(r.Providers))
 	}
-	// The example is a menu of providers, not a recommendation: the
-	// only warning is the empty allowed_hosts.
+	// The example is the free-tier set (MODEL_ASSIGNMENT_DESIGN.md 2.3,
+	// Mistral + Groq): the only warning is the empty allowed_hosts.
 	if len(r.Warnings) != 1 || !hasLine(r.Warnings, "allowed_hosts is empty") {
 		t.Errorf("example warnings: %v", r.Warnings)
 	}
-	// sizes come from the first provider (local), not Groq's 5500
-	if r.MapInput != 12000 || r.MapOutput != 1500 || r.MapHead != "local" || r.ReduceHead != "local" || r.MapParallel != 6 {
+	// sizes come from the first provider (Mistral), not Groq's 5500
+	if r.MapInput != 12000 || r.MapOutput != 3000 || r.MapHead != "mistral-14b" || r.ReduceHead != "mistral-14b" || r.MapParallel != 6 {
 		t.Errorf("map head %s %d / %d, reduce head %s, parallel %d", r.MapHead, r.MapInput, r.MapOutput, r.ReduceHead, r.MapParallel)
 	}
 	if _, err := os.Stat(filepath.Join("..", "..", "fedisum.example.json")); err != nil {

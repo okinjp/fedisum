@@ -5,9 +5,14 @@
 >   `fedi.Reader` は Me / Home / Mentions / Authors の読み取り専用で、passive は Reader の外のまま (本文の前提どおり)。
 > - Mastodon の `edited_at` はまだ読んでいない (internal/mastodon の Status に無い)。編集検知を入れるなら追加が要る。
 > - kmyblue の `login` 公開範囲 (norm の Vis="login") は本文キャッシュに書き込まない (BODY_CACHE_POLICY に追記済み)。
-> - 現行 `Chain.MaxInputTokensFor` は「その段階を担う全プロバイダの最小入力枠」でチャンクを決め、`Chain.Complete` は先頭から空いている1つを選ぶ直列フォールバック。
->   よって 2.3 節の構成案C をそのまま現行コードに入れると、Groq (約5,500) に合わせて Mistral のチャンクまで小さくなり、並行もしない。
->   サンプル (fedisum.example.json) に「全力版」を載せるのは 2.5 節のサイズ決定見直しと並行化の実装後にする。
+> - ~~現行 `Chain.MaxInputTokensFor` は「その段階を担う全プロバイダの最小入力枠」でチャンクを決め、`Chain.Complete` は先頭から空いている1つを選ぶ直列フォールバック。~~
+>   **2026-12-06 実装済み**(この注記の時点の問題は解消):
+>   - サイズ決定の先頭基準化(MODEL_ASSIGNMENT 2.5 節の1): `Chain.Head`(その段階を担う最初の、`use_when_wait_over_sec` でないプロバイダ)の入力・出力枠でチャンクと reduce 話題予算を決める。RequireLocal は最初の local。入らないプロバイダは `EstInputTokens` と新設の `NeedOutputTokens` で飛ばす(`Complete` の既存の飛ばし方と同じ扱い)。印のキー(`size_exempt`)は増やしていない。
+>   - 大きなチャンクの非対称分割(同2): 先頭に合うプロバイダが全部埋まっているとき、`Chain.ReserveSmaller` で空いた小さいプロバイダを取り、入る分だけ `SplitChunk` で切り出して送る。reduce は割らない(収まらなければ先頭待ち)。
+>   - map の並行化(LLM_PARALLEL 2.2 (a) ステップ内ファンアウト + 2.3 プロバイダ同時実行上限): `Chain.Reserve` / `Slot.Send` で1ステップ最大 `Fanout` 件(導出、上限6)。同時実行上限は rpm/tpm なし=1、ありは応答時間の移動平均÷開始間隔(最大4)。DB 書き込みは1ゴルーチンで直列、`MapStepWindow`(60秒)で新規送信を止めて飛行中を待ってステップ終了(sleep なし、next_ms で再開)。一部成功・一部予算待ちは成功分を確定して最も早い空き時刻まで延期。`DoneChunk` は pending のときだけ書く。DB スキーマ変更なし。
+>   - 逃げ道は全体設定 `parallel`(任意、0=自動、1=従来の1件ずつ)だけ(6.4 節)。`use_when_wait_over_sec` は互換のため従来どおり読むが、構成案C では使わない。
+>   - サンプル (fedisum.example.json) を構成案C(Mistral 3 + Groq 3)に差し替え。Groq の数値は公式 Free プランの表で確認、Mistral の rpm と nemo の可用性は「要確認」(README の例の節)。
+>   - 未実装のまま: ワーカープール(LLM_PARALLEL 第1段階、run 間の並行)、DB チャンク claim(第3段階)、日次予算の追跡と reduce 温存(MODEL_ASSIGNMENT 2.8、4 節の判断待ち)、ministral-3b の参加、daily 枠の確保、取得ゲート、`reasoning_effort` / `extra_body`、未知キーの検出、ペーシングのプロセス間共有。
 
 2026-12-06、おきの依頼で現行設計をコードから再確認し、複数の
 プロバイダを並行に使えるかを検討した記録。土台は main（`ffeff3b`）。
