@@ -140,6 +140,10 @@ input-parser 側を取れば解決する。
   の断りが発動しない。MySQL の修正候補3件 (CreateRunOnce
   デッドロック1213、同時Migrate索引競合1061、TEXT 64KB上限。
   MEDIUMTEXT化は PG に無い型のため方言別スキーマ型が要る)
+- `tenpu/passive-visibility-design`: passive と
+  followingVisibility の設計検討 (docs/PASSIVE_VISIBILITY_DESIGN.md、
+  実装なし)。推奨は設定値を見て fedisum 側でも断る案。
+  おきの判断待ち
 
 ### fediprobe
 
