@@ -60,11 +60,12 @@ func TestZatsuSideCard(t *testing.T) {
 		}
 	}
 
-	// Anonymous viewers see the card (owner opted in) but no share link.
+	// Summary pages need the owner's login: anonymous viewers get the
+	// 401 gate, with neither the card nor the share link.
 	rec = e.do("GET", "/s/withz", nil, nil)
 	body = rec.Body.String()
-	if !strings.Contains(body, "雑まとめ") || strings.Contains(body, "/share?text=") {
-		t.Errorf("anonymous view: card = %v, share = %v", strings.Contains(body, "雑まとめ"), strings.Contains(body, "/share?text="))
+	if rec.Code != http.StatusUnauthorized || strings.Contains(body, "雑まとめ") || strings.Contains(body, "/share?text=") {
+		t.Errorf("anonymous view: code = %d, card = %v, share = %v", rec.Code, strings.Contains(body, "雑まとめ"), strings.Contains(body, "/share?text="))
 	}
 
 	// A summary without 雑まとめ material shows no card even when on.

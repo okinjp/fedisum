@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"gitlab.com/okin-jp-group/fedisum/internal/netguard"
 )
 
 var UserAgent = "fedisum"
@@ -22,12 +24,42 @@ type Client struct {
 	Host  string
 	Token string
 	HTTP  *http.Client
-	// Scheme is "https" in production; tests may set "http".
+	// Scheme is "https" in production; tests may set "http" (loopback
+	// test servers). As in internal/misskey, the SSRF guard applies to
+	// https only.
 	Scheme string
+	// AllowPrivate lifts the SSRF guard for https too (allow_private_hosts).
+	AllowPrivate bool
+	// defaultTransport is the Transport New installed, so httpClient can
+	// tell a caller-replaced Transport (tests) from the default.
+	defaultTransport http.RoundTripper
 }
 
-func New(host, token string) *Client {
-	return &Client{Host: host, Token: token, HTTP: &http.Client{Timeout: 30 * time.Second}, Scheme: "https"}
+// New returns a client whose https connections refuse non-public
+// addresses and do not follow redirects (internal/netguard).
+func New(host, token string) *Client { return NewAllowPrivate(host, token, false) }
+
+func NewAllowPrivate(host, token string, allowPrivate bool) *Client {
+	hc := netguard.HTTPClient(30*time.Second, allowPrivate)
+	return &Client{Host: host, Token: token, Scheme: "https", AllowPrivate: allowPrivate,
+		HTTP: hc, defaultTransport: hc.Transport}
+}
+
+// httpClient picks the client for one request, the same way as
+// internal/misskey: a caller-supplied transport is used as-is, and the
+// guarded default is swapped for a plain one only for http test clients.
+func (c *Client) httpClient() *http.Client {
+	if c.HTTP != nil && c.HTTP.Transport != nil && c.HTTP.Transport != c.defaultTransport {
+		return c.HTTP
+	}
+	if c.Scheme == "http" && !c.AllowPrivate {
+		return &http.Client{Timeout: 30 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	}
+	if c.HTTP != nil {
+		return c.HTTP
+	}
+	return netguard.HTTPClient(30*time.Second, c.AllowPrivate)
 }
 
 func (c *Client) base() string { return c.Scheme + "://" + c.Host }
@@ -65,7 +97,7 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, out any) (s
 	if c.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Token)
 	}
-	res, err := c.HTTP.Do(req)
+	res, err := c.httpClient().Do(req)
 	if err != nil {
 		return "", err
 	}

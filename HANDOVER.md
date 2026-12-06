@@ -8,11 +8,15 @@
 
 ## 状態
 
-- GitLab 上の main は `ffeff3b` でクリーン
-- 向こうの手元に未push のコミットが3つある (2026-12-06 おき経由で
-  ハッシュと要約を受領。要約は下に転記)。差分そのものはまだ届いていない
+- (2026-12-06 20:37 追記) 下の3コミットは main に push 済み
+  (origin/main=0a0043c)。その上に tenpu/* を推奨順で合流した
+- 合流時の追加修正: internal/mastodon にも netguard (SSRF ガード、
+  allow_private_hosts) を適用。TestZatsuSideCard を「匿名は 401 で
+  カードも共有リンクも出ない」期待へ書き換え。ログイン入力は fedisum 内
+  実装+fediprobe spec/inputs.json を共通ベクタに (fediprobe は import
+  しない、おき決定)
 
-## 未push コミット (要約の転記)
+## Mastodon 読み取りの3コミット (要約の転記、push 済み)
 
 ### b8ff443 — Reader 抽象化と通知の bot 必須化
 
@@ -196,6 +200,82 @@ handover)。土台の大きいものから、docs は最後。
   ホストのみ契約は不変、http は Scheme で返しアプリが判断
 - `tenpu/handover-verify`: HANDOVER + PHP CurlTransport の
   名前解決順序修正 + 入力パーサ検討メモ
+
+## tenpu/zatsu-matome ブランチ (2026-12-06、てんぷろん)
+
+おき承認済み (作り方は案B=機械式、名称は「雑まとめ」) で、DESIGN_NOTES.md
+2件目の実装。main (`ffeff3b`) から切った。内容:
+
+- `internal/zatsu` (新規): 雑まとめ生成。本来のまとめと同じ素材集合
+  (screening を通った included ノート) から文片を作り、run ID を
+  シードに決定的にシャッフルして継ぎ合わせる。LLM は使わない
+  - 素材は公開・ホームのみにさらに絞る。CW ノートは CW 文だけ
+  - 文片は句読点・助詞境界の簡易分割 (2〜24字)
+  - 安全: `@`・`＠` を含む文片、URL を含む文片、著者の acct と
+    ユーザ名を含む文片は捨てる。素材が文片6個未満なら作らない
+- `internal/pipeline`: `Result` に `Zatsu` (`zatsu,omitempty`) を追加し、
+  `finish()` で included ノートから生成して result_json に保存する。
+  **DB スキーマ変更なし** (result_json は JSON ブロブのため)。
+  `Redo` でも同じシード・同じ素材なので同じ文が再生成される
+- `internal/web/templates/summary.html`: 末尾 (メンション節の後、
+  メインカラム内) に `<details>` の折りたたみ「雑まとめ(おふざけ)」を
+  追加。おふざけであることと、著者名・メンション・URL を含まない旨を
+  明記。bot DM・毎日のまとめ文面・ダウンロード (md/json) には混ぜない
+  (export は別の構造体から作るため自動的に対象外)
+- テスト: `internal/zatsu/zatsu_test.go` (決定性・メンション/著者/URL
+  除外・CW 本文の非混入・followers 除外・素材不足) と
+  `internal/web/zatsu_test.go` (節の表示/非表示)。全パッケージ通過
+
+### 未push 3コミットと合流したときの注意
+
+- `finish()` は b8ff443 (Reader 抽象化) でも触られる可能性が高い。
+  衝突したら、向こうの finish に「included ノートの収集」と
+  `res.Zatsu = zatsu.FromNotes(included, r.ID)` の2箇所を移せばよい
+- 7291b23 (Mastodon 対応) の norm.FromStatus が作る NormNote でも
+  そのまま動く想定 (Vis が public/home のものだけ素材になる。
+  Mastodon の CW は spoiler_text → CW 扱いなので見出しだけになる)。
+  ただし Mastodon ノートの Text にメンション (@user@host) が
+  含まれる場合、文片ごと捨てるので素材は減る (安全側)
+- 0a0043c の runs.feed_short 等とは無関係。DB 変更なし
+
+### 雑まとめの長さ・サイド表示・共有の探索 (2026-12-06 追記)
+
+おきの懸念 (長さ・数の見当が付かない) と追加案 (ON にすると
+まとめのサイドに出て、共有できる) への探索を
+`docs/zatsu/ZATSU_EXPLORE.md` にまとめた。要点: fastnews 実物の
+中央値は102字で、現行「文片16個」は実素材換算で約200字と長く、
+1個・目標約100字 (文片24字まで) が推し。サイド表示+共有の
+モック (デスクトップ/モバイル) 付き。共有を入れると素材を
+公開のみに絞るか、ON/OFF を表示だけに効かせるか等の判断が要る。
+実装はまだしていない。
+
+### 雑まとめ 第2版 (2026-12-06、おき承認で実装)
+
+探索 (`docs/zatsu/ZATSU_EXPLORE.md`) の結果を受けて作り直した:
+
+- 生成: 文片上限24字のまま目標文字数で止める。大盛り一杯
+  (約100字×1) と小鉢三つ (約60字×3) の両方を、同じシャッフル
+  済み文片プールから重ねずに作る。`Result.Zatsu` (大盛り) +
+  `Result.ZatsuShorts` (小鉢) に保存。旧結果 (Zatsu のみ) も読める。
+- 素材: 公開+ホームのまま (ホームはプロフィールから読めるため、
+  カードに「ホーム可視性の文片も混ざります」と明記して共有は
+  本人判断)。CW ノートは見出しも含めて素材から除外に変更。
+- 表示: メイン末尾の折りたたみから、サイド列の目次の後のカードへ。
+  目次と雑まとめはどちらも折りたたみカード (初期は開) で、
+  まとめて sticky 追従する (最大高さ+内部スクロール付き)。
+  スマホでは本文・メンションの後、削除期限の前に来る。
+  タイトルは「雑まとめ」のみ ((おふざけ) は付けない)。
+  大盛り一杯 / 小鉢三つ はセグメント型リンクで切り替え
+  (`?zatsu=long|short`、JSなし)。
+- ON/OFF: `accounts.settings_json` の `{"zatsu":bool,
+  "zatsu_mode":"long"|"short"}`。生成は常時、表示と共有だけ
+  ON で開く (passive・過去のまとめにも出せる)。設定フォームは
+  トップページの「毎日のまとめ」の下。
+- 共有: 本人ログイン中だけ、各文に「投稿」リンク
+  (`https://{host}/share?text=雑まとめ: …&visibility=home`) と
+  コピー用テキスト。まとめページの URL は入れない。
+- 合流時の注意は従来通り `finish()` の2箇所
+  (included 収集と `res.Zatsu, res.ZatsuShorts = ...`)。
 
 ## 設計メモの索引
 

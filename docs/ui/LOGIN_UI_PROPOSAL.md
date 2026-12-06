@@ -154,6 +154,13 @@ fediprobe 規則のホスト検証へ渡す**形にする:
 `spec/inputs.json` で縛る)。fedisum 側は http を捨てる判断と
 許可ホスト・エラー文言だけを持つ。
 
+**更新 (2026-12-06 20:37 おき)**: fedisum は fediprobe を import しない
+(SECURITY_DESIGN / SUPPLY_CHAIN の方針に合わせる)。入力の解釈と
+OAuth エンドポイント・PKCE の判定は fedisum 内に実装し、fediprobe の
+`spec/inputs.json` を共通テストベクタとして読み込んで同じ結果になる
+ことを縛る (internal/netguard と addresses.json の関係と同じ)。
+上の「fedisum はそれを使う」はこの形に読み替える。
+
 gate では補足文の末尾に「(このまとめのサーバーが最初から入って
 います)」を添える (初期値が持ち主のホストである理由の説明になる)。
 
@@ -230,7 +237,7 @@ gate なら対象の `/s/{pid}` へ。next はそのまま保つ)。
 | フェーズ | 内容 | 触る場所 |
 |---|---|---|
 | 1: 文言・テンプレートのみ | 案2 (遷移の説明)、案1 の補足文 (現行でも通る形の案内に留める)、案3 軽い代替案 (エラー文面の分割) | gate.html / index.html、`/login` のエラー文面 |
-| 2: 合流後 (小さなコード変更) | 案1 受理側パーサ (アプリ層でホスト抽出 → fediprobe 規則の検証、https のみ) と同時に補足文を `@user@host` 案内へ差し替え、案3 本案 (値を残す戻し)、案4 (ログイン済みアカウント数件の cookie と候補表示) | fediprobe の ParseInput、misskey.NormalizeHost、web の login / index / callback |
+| 2: 合流後 (小さなコード変更) | 案1 受理側パーサ (アプリ層でホスト抽出 → fediprobe 規則の検証、https のみ) と同時に補足文を `@user@host` 案内へ差し替え、案3 本案 (値を残す戻し)、案4 (ログイン済みアカウント数件の cookie と候補表示) | fedisum 内の入力パーサ (fediprobe spec/inputs.json で検証)、misskey.NormalizeHost、web の login / index / callback |
 
 ## 「Misskey サーバー」文言について (この設計案では変えない)
 

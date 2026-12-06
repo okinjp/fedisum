@@ -51,7 +51,7 @@ type Options struct {
 	// ExcerptChars is how much of each note's text a result keeps
 	// (retention.excerpt_chars, default 40).
 	ExcerptChars int
-	// AllowPrivateHosts lifts the SSRF guard on Misskey connections
+	// AllowPrivateHosts lifts the SSRF guard on Misskey / Mastodon connections
 	// (allow_private_hosts config).
 	AllowPrivateHosts bool
 }
@@ -97,7 +97,10 @@ func (e *Engine) defaults() {
 		}
 	}
 	if e.NewMastodon == nil {
-		e.NewMastodon = mastodon.New
+		allow := e.Opt.AllowPrivateHosts
+		e.NewMastodon = func(host, token string) *mastodon.Client {
+			return mastodon.NewAllowPrivate(host, token, allow)
+		}
 	}
 	if e.Log == nil {
 		e.Log = slog.Default()
