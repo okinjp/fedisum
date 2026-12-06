@@ -52,11 +52,12 @@
 </div>{{end}}
 </div>
 <div class="card">
+<h2>登録の解除</h2>
+<p class="muted">アクセストークン・ミュート設定・まとめ・実行中のまとめをすぐに削除します。bot から届いたダイレクト投稿は Misskey 側に残るので、不要ならご自身で削除してください。トークンはサーバーの「設定 → API」からも取り消せます。</p>
 <form method="post" action="/unregister">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <button class="danger"{{if frozen}} disabled{{end}}>登録を解除してデータを削除</button>
 </form>
-<p class="muted">アクセストークン・ミュート設定・まとめ・実行中のまとめをすぐに削除します。bot から届いたダイレクト投稿は Misskey 側に残るので、不要ならご自身で削除してください。トークンはサーバーの「設定 → API」からも取り消せます。</p>
 </div>
 <ul class="muted notes">
 <li>まとめは{{.ResultDays}}日で削除します。ノートの本文そのものは保存しません</li>
