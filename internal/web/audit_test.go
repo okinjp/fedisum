@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"gitlab.com/okin-jp-group/fedisum/internal/config"
-	"gitlab.com/okin-jp-group/fedisum/internal/llm"
 	"gitlab.com/okin-jp-group/fedisum/internal/misskey"
 	"gitlab.com/okin-jp-group/fedisum/internal/pipeline"
 	"gitlab.com/okin-jp-group/fedisum/internal/secret"
@@ -234,17 +233,15 @@ func TestLoginCSRF(t *testing.T) {
 	}
 }
 
-// An active summary with followers-only notes needs the owner's login;
-// results from before the flag existed are gated when the configuration can
-// summarize followers-only notes.
-func TestPrivateActivePage(t *testing.T) {
+// Every summary needs the owner's login, private or not, legacy or not.
+func TestSummaryOwnerOnly(t *testing.T) {
 	e := newWebEnv(t, nil)
 	dave, dc := e.login("dave")
 	_, ec := e.login("eve")
 	yes := true
 	e.finishedRun("r1", dave.ID, "priv", pipeline.Result{Headline: "FOLLOWERS-SUMMARY", Private: &yes})
 	rec := e.do("GET", "/s/priv", nil, nil)
-	if rec.Code != 401 || strings.Contains(rec.Body.String(), "FOLLOWERS-SUMMARY") || !strings.Contains(rec.Body.String(), "フォロワー限定") {
+	if rec.Code != 401 || strings.Contains(rec.Body.String(), "FOLLOWERS-SUMMARY") || !strings.Contains(rec.Body.String(), "本人としてログイン") {
 		t.Errorf("anonymous: %d\n%s", rec.Code, rec.Body)
 	}
 	if !strings.Contains(rec.Header().Get("Cache-Control"), "no-store") {
@@ -258,18 +255,25 @@ func TestPrivateActivePage(t *testing.T) {
 	}
 	// legacy result (no flag)
 	e.finishedRun("r2", dave.ID, "legacy", pipeline.Result{Headline: "OLD"})
-	if rec := e.do("GET", "/s/legacy", nil, nil); rec.Code != 200 {
-		t.Errorf("legacy without followers config: %d", rec.Code)
+	if rec := e.do("GET", "/s/legacy", nil, nil); rec.Code != 401 || strings.Contains(rec.Body.String(), "OLD") {
+		t.Errorf("legacy anonymous: %d", rec.Code)
 	}
-	e.s.Cfg.IncludeFollowers = true
-	e.s.Cfg.Providers = []llm.ProviderConfig{{Name: "l", Local: true}}
-	if rec := e.do("GET", "/s/legacy", nil, nil); rec.Code != 401 {
-		t.Errorf("legacy with followers config: %d", rec.Code)
+	if rec := e.do("GET", "/s/legacy", nil, nil, dc); rec.Code != 200 {
+		t.Errorf("legacy owner: %d", rec.Code)
 	}
 	no := false
 	e.finishedRun("r3", dave.ID, "pub", pipeline.Result{Headline: "PUBLIC", Private: &no})
-	if rec := e.do("GET", "/s/pub", nil, nil); rec.Code != 200 || !strings.Contains(rec.Header().Get("Cache-Control"), "no-store") {
-		t.Errorf("public active page: %d %q", rec.Code, rec.Header().Get("Cache-Control"))
+	if rec := e.do("GET", "/s/pub", nil, nil); rec.Code != 401 || strings.Contains(rec.Body.String(), "PUBLIC") {
+		t.Errorf("public active page anonymous: %d", rec.Code)
+	}
+	if rec := e.do("GET", "/s/pub", nil, nil, ec); rec.Code != 403 {
+		t.Errorf("public active page other user: %d", rec.Code)
+	}
+	if rec := e.do("GET", "/s/pub", nil, nil, dc); rec.Code != 200 || !strings.Contains(rec.Header().Get("Cache-Control"), "no-store") {
+		t.Errorf("public active page owner: %d %q", rec.Code, rec.Header().Get("Cache-Control"))
+	}
+	if rec := e.do("GET", "/s/pub?dl=md", nil, nil); rec.Code != 401 {
+		t.Errorf("download anonymous: %d", rec.Code)
 	}
 	if rec := e.do("GET", "/s/none", nil, nil); rec.Code != 404 {
 		t.Errorf("unknown page: %d", rec.Code)

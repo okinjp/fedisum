@@ -137,6 +137,7 @@ bot トークンの権限は `read:account`, `write:notes`(passive の `users/fo
 | `web.access_log` | `true` | HTTP リクエストごとに1行ログ(`msg=access` method / route / path / status / bytes / ms / ip)。`false` で出さない。クエリ文字列(MiAuth の session を含む)は出さず、パス中の ID は先頭4文字に縮める |
 | `web.client_ip_header` | `""` | プロキシ越しのとき、クライアント IP を取るヘッダー(`CF-Connecting-IP`、`X-Real-IP`、`X-Forwarded-For` は先頭)。空なら TCP の接続元。すべてのリクエストがそのプロキシを通る場合だけ設定する(偽装できるため) |
 | `allowed_hosts` | `[]` | 使えるサーバー(小文字で比較) |
+| `allow_private_hosts` | `false` | 非公開アドレスに解決する Misskey サーバーへの接続を許可する(SSRF ガードを外す)。ローカル開発・LAN 内自己ホスト用。通常は `false` のまま |
 | `bot.max_mention_age` | `"24h"` | これより古いメンションは処理しない |
 | `bot.passive_lang` | `"ja"` | passive の要約言語(`ja` / `en`) |
 

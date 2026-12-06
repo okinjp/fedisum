@@ -34,7 +34,12 @@ Misskey クライアントは素の `http.Client`。プライベート IP に
 解決するホスト名、リダイレクト先、DNS リバインディングへの
 ガードがない。
 
-方針: fediprobe の非公開アドレス拒否を土台にする。
+方針: fediprobe の非公開アドレス拒否を土台にする。ただし
+fedisum は fediprobe を import しない (SUPPLY_CHAIN.md: 直接依存は
+modernc.org/sqlite のみ、それ以外は標準ライブラリ)。ガードは
+fedisum 内に標準ライブラリで実装し (`internal/netguard`)、非公開
+範囲だけ fediprobe `spec/addresses.json` と揃える。fediprobe 側の
+公開 API 化は将来の利用者向けに任意で、今回は触らない。
 
 - 接続先ホストは、解決した全アドレスが公開アドレスであることを
   確認してから接続する (fediprobe `spec/addresses.json` の範囲)。
@@ -42,9 +47,10 @@ Misskey クライアントは素の `http.Client`。プライベート IP に
   ピン留めして接続する (Host / TLS の SNI は元のホスト名)。
 - リダイレクトは追わない。API 応答が 3xx ならエラーとして扱う
   (fediprobe の「追わずに記録」と同じ姿勢)。
-- ログイン時のホスト判定 (fediprobe Resolve) と、実行時の API
-  接続の両方に同じガードを効かせる。判定時だけでは、後から
-  DNS が変わる場合を防げない。
+- 実行時の API 接続にガードを効かせる。接続のたびに解決先を
+  検証するので、後から DNS が変わる場合も防げる。ログイン時の
+  ホスト判定を fediprobe で行うようになったら、そちらも同じ
+  範囲で拒否する。
 - ローカル開発・自己ホスト用途に非公開アドレスを許可する
   オプションは、fediprobe の AllowPrivate と同じく明示設定の
   ときだけ。既定は拒否。
@@ -95,8 +101,7 @@ about に明記する。判定できる API が現れたら除外に加える。
 ## 実装の順序の目安
 
 1. まとめページのログイン必須化 (小さい。gate の統一)
-2. SSRF ガード (fediprobe 接続層の再利用が前提。ログイン実装と
-   合わせる)
+2. SSRF ガード (`internal/netguard`、標準ライブラリ実装)
 3. about への #nobot / 学習拒否の明記
 4. passive 実サーバー確認、MySQL 実 DB 確認
 
@@ -104,7 +109,7 @@ about に明記する。判定できる API が現れたら除外に加える。
 
 まとめて実装する前提で、変更点を具体化する。
 
-### まとめログイン必須化
+### まとめログイン必須化 (実装済み)
 
 - `summary` ハンドラの認可を一本化する。モードや
   `privateResult` によらず、まず `owns` を確認し、本人でなければ
@@ -118,27 +123,26 @@ about に明記する。判定できる API が現れたら除外に加える。
   403、本人で 200、ダウンロードも同様、期限切れは本人にだけ
   410。
 
-### SSRF ガード
+### SSRF ガード (実装済み)
 
-- fediprobe 側に、ガード付き HTTP クライアントを公開 API として
-  足す。現状の DialContext (公開アドレスのみ・ピン留め) と
-  CheckRedirect (追わない) は内部実装なので、
-  `NewHTTPClient(allowPrivate bool) *http.Client` のような形で
-  切り出す。PHP 側は CurlTransport が既に同等の解決・ピン留めを
-  しているため、公開の形は Go に合わせるか検討する。
-- fedisum の Misskey クライアント (と将来の Mastodon
-  クライアント) はこのクライアントを使う。3xx 応答はエラーと
-  して扱う (API がリダイレクトで応えることは想定しない)。
-- ログイン時の Resolve も同じガードを通るため、判定と実行で
-  接続先の検証が揃う。
-- AllowPrivate は設定ファイルの明示オプションとし、既定は
-  拒否。テストやローカル開発はこのオプションか、テスト用の
-  クライアント差し替えで回す。
-- テスト: プライベート IP に解決するホストへの接続拒否、
-  リダイレクト応答のエラー化、AllowPrivate 時の許可。
+- `internal/netguard`: fediprobe `spec/addresses.json` と同じ
+  非公開範囲を持つ。`net.Dialer` の Control フックで、解決済みの
+  接続先 IP そのものを検証するので、DNS リバインディングでも
+  すり抜けられない。IPv4-mapped IPv6 は IPv4 として判定。
+  プロキシは使わない (プロキシ越しでは検証が効かない)。
+  リダイレクトは追わず、3xx は API エラーとして扱う。
+- fediprobe を import しない理由は上記のとおり
+  (SUPPLY_CHAIN.md の依存方針)。範囲の二重管理は、両リポジトリの
+  テストで同じ代表アドレスを判定して縛る。
+- Misskey クライアントの既定 HTTP クライアントにガードを設定。
+  設定 `allow_private_hosts` (既定 false) が true のときだけ外す。
+  テストは Scheme=http のループバック形状でガードを通らない
+  (本番は https 固定なので、この形状はテスト専用)。
+- テスト: 非公開範囲の判定、ループバック接続の拒否、
+  allowPrivate 時の許可、リダイレクト不追従と 3xx エラー化。
 
 ### その他
 
-- about に #nobot と学習拒否フラグの扱いを明記する。
+- about に #nobot と学習拒否フラグの扱いを明記する (実装済み)。
 - passive 実サーバー確認と MySQL 実 DB 確認は、実装とは別に
   検証タスクとして残す。

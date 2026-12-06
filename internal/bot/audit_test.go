@@ -137,7 +137,7 @@ func TestReplyWithoutGoneTrigger(t *testing.T) {
 	ctx := context.Background()
 	e := newBotEnv(t)
 	e.f.createStatus = []int{400} // first try (with replyId) refused ...
-	e.b.Client.HTTP.Transport = &codeTransport{code: "NO_SUCH_REPLY_TARGET", inner: e.b.Client.HTTP.Transport}
+	e.b.Client.HTTP.Transport = &codeTransport{code: "NO_SUCH_REPLY_TARGET", inner: http.DefaultTransport}
 	e.f.mention("m100", "bob", "bob", "remote.example", "@sum まとめ", false)
 	if _, err := e.b.Poll(ctx); err != nil {
 		t.Fatal(err)

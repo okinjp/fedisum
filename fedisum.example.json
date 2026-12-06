@@ -4,6 +4,7 @@
   "db": "fedisum.db",
   "app_name": "fedisum",
   "allowed_hosts": [],
+  "allow_private_hosts": false,
   "max_notes": 2000,
   "max_period_days": 7,
   "runs_per_day": 3,

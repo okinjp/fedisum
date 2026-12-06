@@ -16,10 +16,10 @@ import (
 // a run record that is gone too answers 404. The page says when it expires.
 func TestExpiredResult410(t *testing.T) {
 	e := newWebEnv(t, &config.Config{Retention: config.Retention{ResultDays: 5}})
-	a, _ := e.login("dave")
+	a, ck := e.login("dave")
 	e.finishedRun("r1", a.ID, "pub1", pipeline.Result{Version: 2, Headline: "h", Topics: []pipeline.Topic{{Title: "t", Notes: []pipeline.NoteRef{{URL: "https://x/notes/1", Excerpt: "抜粋の文字列", CW: true, Author: "@a"}}}}})
 	_ = e.st.Advance(e.ctx, "r1", store.StateDone, nil, 0)
-	rec := e.do("GET", "/s/pub1", nil, nil)
+	rec := e.do("GET", "/s/pub1", nil, nil, ck)
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "[CW] 抜粋の文字列") || !strings.Contains(rec.Body.String(), "ごろに削除します") {
 		t.Fatalf("live page: %d %s", rec.Code, rec.Body.String())
 	}
@@ -27,13 +27,16 @@ func TestExpiredResult410(t *testing.T) {
 	if _, err := e.st.Cleanup(e.ctx, store.Retention{Result: 5 * 24 * time.Hour}); err != nil {
 		t.Fatal(err)
 	}
-	rec = e.do("GET", "/s/pub1", nil, nil)
+	if rec := e.do("GET", "/s/pub1", nil, nil); rec.Code != http.StatusUnauthorized {
+		t.Errorf("expired anonymous: %d, want gate (expiry is owner-only news)", rec.Code)
+	}
+	rec = e.do("GET", "/s/pub1", nil, nil, ck)
 	if rec.Code != http.StatusGone || !strings.Contains(rec.Body.String(), "保存期間(5日)") || rec.Header().Get("Cache-Control") != "private, no-store" {
 		t.Errorf("expired: %d %s", rec.Code, rec.Body.String())
 	}
 	_, _ = e.st.DB.Exec(`UPDATE runs SET finished_ms=1 WHERE id='r1'`)
 	_, _ = e.st.Cleanup(e.ctx, store.Retention{})
-	if rec := e.do("GET", "/s/pub1", nil, nil); rec.Code != http.StatusNotFound {
+	if rec := e.do("GET", "/s/pub1", nil, nil, ck); rec.Code != http.StatusNotFound {
 		t.Errorf("record gone: %d", rec.Code)
 	}
 }

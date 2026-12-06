@@ -195,11 +195,12 @@ func main() {
 	chain.UseState(st) // provider rate-limit state survives restarts and is shared with cron "work"
 	chain.Log = log
 	eng := &pipeline.Engine{Store: st, Box: box, LLM: chain, Log: log, Opt: pipeline.Options{
-		MaxNotes:     cfg.MaxNotes,
-		ChunkNotes:   cfg.ChunkNotes,
-		BaseURL:      cfg.BaseURL,
-		ExcerptChars: cfg.Retention.ExcerptChars,
-		Policy:       norm.Policy{IncludeHome: *cfg.IncludeHome, IncludeFollowers: cfg.IncludeFollowers},
+		MaxNotes:          cfg.MaxNotes,
+		ChunkNotes:        cfg.ChunkNotes,
+		BaseURL:           cfg.BaseURL,
+		ExcerptChars:      cfg.Retention.ExcerptChars,
+		Policy:            norm.Policy{IncludeHome: *cfg.IncludeHome, IncludeFollowers: cfg.IncludeFollowers},
+		AllowPrivateHosts: cfg.AllowPrivateHosts,
 	}}
 	if cfg.Bot != nil {
 		eng.Opt.PassiveLang = cfg.Bot.PassiveLang
@@ -225,7 +226,7 @@ func main() {
 
 	var b *bot.Bot
 	if cfg.Bot != nil {
-		bc := misskey.New(cfg.Bot.Host, cfg.Bot.Token)
+		bc := misskey.NewAllowPrivate(cfg.Bot.Host, cfg.Bot.Token, cfg.AllowPrivateHosts)
 		eng.Bot = bc
 		eng.Opt.MaxFollowing = cfg.Bot.MaxFollowing
 		b = &bot.Bot{Client: bc, Host: cfg.Bot.Host, Store: st, BaseURL: cfg.BaseURL, AllowedHosts: cfg.AllowedHosts, Log: log,
@@ -368,7 +369,7 @@ func addToken(ctx context.Context, st *store.Store, box *secret.Box, cfg *config
 	}
 	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	me, err := misskey.New(host, tok).Me(cctx)
+	me, err := misskey.NewAllowPrivate(host, tok, cfg.AllowPrivateHosts).Me(cctx)
 	if err != nil {
 		return fmt.Errorf("i: %w", err)
 	}

@@ -111,7 +111,9 @@ func TestLoginRunSummary(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("GET", "/s/pub123", nil))
+	sreq := httptest.NewRequest("GET", "/s/pub123", nil)
+	sreq.AddCookie(cookie)
+	h.ServeHTTP(rec, sreq)
 	body, _ := io.ReadAll(rec.Body)
 	if rec.Code != 200 || strings.Contains(string(body), "<script>alert") || strings.Contains(string(body), "javascript:") {
 		t.Fatalf("summary: %d\n%s", rec.Code, body)

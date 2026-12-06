@@ -41,17 +41,17 @@ func exportResult() pipeline.Result {
 // built from what the page shows, escaped, without the mute-matching acct.
 func TestSummaryDownload(t *testing.T) {
 	e := newWebEnv(t, nil)
-	a, _ := e.login("dave")
+	a, ck := e.login("dave")
 	seedSummary(t, e, a.ID, "r1", exportResult())
 
-	page := e.do("GET", "/s/p-r1", nil, nil).Body.String()
+	page := e.do("GET", "/s/p-r1", nil, nil, ck).Body.String()
 	for _, want := range []string{`href="/s/p-r1?dl=md"`, `href="/s/p-r1?dl=json"`, `id="t0"`, `href="#t1"`, `href="#notable"`, `href="#mentions"`, `class="card tocsp"`, `class="tocpc"`, `会話 3件`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %s", want)
 		}
 	}
 
-	w := e.do("GET", "/s/p-r1?dl=md", nil, nil)
+	w := e.do("GET", "/s/p-r1?dl=md", nil, nil, ck)
 	md := w.Body.String()
 	if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/markdown") || !strings.Contains(w.Header().Get("Content-Disposition"), `attachment; filename="fedisum-`) {
 		t.Fatalf("md: %d %v", w.Code, w.Header())
@@ -62,7 +62,7 @@ func TestSummaryDownload(t *testing.T) {
 		}
 	}
 
-	w = e.do("GET", "/s/p-r1?dl=json", nil, nil)
+	w = e.do("GET", "/s/p-r1?dl=json", nil, nil, ck)
 	var d map[string]any
 	if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil || w.Code != 200 {
 		t.Fatalf("json: %d %v", w.Code, err)
@@ -77,13 +77,12 @@ func TestSummaryDownload(t *testing.T) {
 		t.Error("json leaks acct")
 	}
 
-	if w := e.do("GET", "/s/p-r1?dl=pdf", nil, nil); w.Code != 400 {
+	if w := e.do("GET", "/s/p-r1?dl=pdf", nil, nil, ck); w.Code != 400 {
 		t.Errorf("unknown format: %d", w.Code)
 	}
 }
 
-// A private (followers-only) summary needs the owner's login for the
-// downloads as for the page.
+// Downloads need the owner's login as the page does.
 func TestSummaryDownloadPrivate(t *testing.T) {
 	e := newWebEnv(t, nil)
 	a, ck := e.login("dave")
