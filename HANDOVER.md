@@ -97,3 +97,34 @@
 - MySQL の実 DB での確認 (export の CONSISTENT SNAPSHOT・import・
   rekey・freeze は SQLite でのみ確認済み)
 - passive: AI 学習拒否フラグでの著者除外 (API では判定不可と判明済み)
+
+## 2026-12-06 午後のブランチ一覧 (てんぷろん)
+
+統合ブランチは作らず別々に保持する決定 (おき)。手元で実マージした
+統合試験は通過済み (fedisum: zatsu+unregister+login-ui で go test
+全通過 / fediprobe: input-parser+handover-verify で Go+PHP 1730
+checks 全通過)。競合は fediprobe の検討メモ add/add のみで、
+input-parser 側を取れば解決する。
+
+### fedisum
+
+- `tenpu/zatsu-matome`: 雑まとめ第2版+目次後配置。HANDOVER の
+  上位集合もこちらにある
+- `tenpu/summary-ui-design`: zatsu から分岐。まとめページUI整理を
+  実装済み (メタ情報の表化、対象外1行、削除の折りたたみ、
+  passive箇条書き3点、説明は about 一本化+トップ重要事項3点)。
+  雑まとめは合流済み
+- `tenpu/unregister-ui`: 登録解除カードの文言分離
+- `tenpu/login-ui-design`: ログインUI設計案 (おきの決定反映済み。
+  パーサは fediprobe の ParseInput を使う)
+- `tenpu/body-cache-design`: 本文キャッシュ方針
+  (docs/BODY_CACHE_POLICY.md)。公開・ホームのみ書き込み、
+  TTL24時間スライド+上限7日、バックアップ除外、要約専用
+
+### fediprobe
+
+- `tenpu/input-parser`: ParseInput / Input::parse 実装
+  (spec/inputs.json 27ケース、Go/PHP両対応)。Resolve の
+  ホストのみ契約は不変、http は Scheme で返しアプリが判断
+- `tenpu/handover-verify`: HANDOVER + PHP CurlTransport の
+  名前解決順序修正 + 入力パーサ検討メモ
