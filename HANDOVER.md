@@ -145,6 +145,11 @@ input-parser 側を取れば解決する。
   おきの決定「設定値を尊重する」: public でない依頼者には
   サーバーが一覧を返しても使わず断る (二段構え判定)。
   security-design と about.html で合流競合の可能性
+- `tenpu/mysql-fixes`: MySQL検証3件の修正 (3e8c2fe)。
+  tenpu/postgres-dialect の上に積んだ形で合流はその後。
+  デッドロックは索引追加+1213/1205リトライ、同時Migrateの
+  1061無視、長文列は方言別型 (MySQL MEDIUMTEXT / 他 TEXT)
+  +既存DB移行。MariaDB/MySQL/PG 実機検証済み
 
 ### fediprobe
 
