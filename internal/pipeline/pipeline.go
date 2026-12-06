@@ -1111,6 +1111,16 @@ type Stats struct {
 	MentionsHidden  int  `json:"mentions_hidden"`
 	ChunksFailed    int  `json:"chunks_failed,omitempty"` // map chunks dropped (no valid JSON after retries)
 }
+
+// Excluded is how many fetched notes were not summarized (private,
+// bot/#nobot, too short, merged replies, ...), for the one-line display.
+func (s Stats) Excluded() int {
+	if n := s.Fetched - s.Summarized; n > 0 {
+		return n
+	}
+	return 0
+}
+
 type Result struct {
 	Version int    `json:"version"` // ResultVersion
 	RunID   string `json:"run_id"`
