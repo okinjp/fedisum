@@ -158,6 +158,10 @@ passive-visibility → summary-ui → unregister-ui → docs系 の順で
 小さい (about.html は自動マージ)。意味の競合は TestZatsuSideCard
 の匿名表示前提のみで、統合時に期待を書き換える形。実合流も
 この順序が推奨。
+- `tenpu/llm-parallel-design`: LLM並行利用の設計検討
+  (docs/LLM_PARALLEL_DESIGN.md、実装なし)。現行は1プロセスで
+  最大1件in-flight。推奨はワーカープール→map並行+
+  max_concurrency の段階分け。おきの判断待ち
 
 ### fediprobe
 
