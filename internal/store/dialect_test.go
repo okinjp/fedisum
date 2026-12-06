@@ -77,7 +77,7 @@ func TestUpsertSQL(t *testing.T) {
 // Schema text has no SQLite-only parts left for MySQL: statements run one by
 // one, indexes are created separately, and the reserved word is quoted.
 func TestSchemaPortable(t *testing.T) {
-	for _, q := range statements(schema) {
+	for _, q := range statements(SQLite.schema()) {
 		if strings.Contains(q, ";") || strings.Contains(strings.ToUpper(q), "CREATE INDEX") {
 			t.Errorf("statement not split / index inline: %s", q)
 		}
@@ -96,13 +96,13 @@ func TestSchemaPortable(t *testing.T) {
 	}
 	// The schema reaches PostgreSQL through the wrapper's rewrite: no
 	// backticks survive it, and the cursor column is double-quoted.
-	for _, q := range statements(schema) {
+	for _, q := range statements(SQLite.schema()) {
 		r := PostgreSQL.rebind(q)
 		if strings.Contains(r, "`") {
 			t.Errorf("backtick left in postgres schema statement: %s", r)
 		}
 	}
-	if r := PostgreSQL.rebind(schema); !strings.Contains(r, `"cursor" VARCHAR(64)`) {
+	if r := PostgreSQL.rebind(PostgreSQL.schema()); !strings.Contains(r, `"cursor" VARCHAR(64)`) {
 		t.Errorf("postgres schema lacks quoted cursor: %.200s", r)
 	}
 	if got := PostgreSQL.String(); got != "postgres" {
@@ -176,8 +176,8 @@ func TestUpsertsSQLite(t *testing.T) {
 		t.Errorf("newer sighting should raise created_ms: %+v", ns)
 	}
 	var n int
-	_ = s.DB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name IN ('runs_due','accounts_acct','runs_active','runs_trigger','run_quota_owner')`).Scan(&n)
-	if n != 5 {
+	_ = s.DB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name IN ('runs_due','accounts_acct','runs_active','runs_trigger','run_quota_owner','run_quota_created')`).Scan(&n)
+	if n != 6 {
 		t.Errorf("indexes: %d", n)
 	}
 }
@@ -238,5 +238,116 @@ func TestRebind(t *testing.T) {
 	want := "INSERT INTO bot_seen(note_id,created_ms,done,lease_ms) SELECT $1,$2,$3,$4 WHERE NOT EXISTS (SELECT 1 FROM bot_state WHERE k='maintenance') ON CONFLICT(note_id) DO NOTHING"
 	if got := PostgreSQL.rebind(pg.claimMentionSQL()); got != want {
 		t.Errorf("claimMention postgres:\n got  %s\n want %s", got, want)
+	}
+}
+
+// The long-text type is per dialect: MEDIUMTEXT on MySQL (TEXT there is
+// capped at 64 KiB), TEXT on SQLite and PostgreSQL (which has no
+// MEDIUMTEXT). No template placeholder survives into a schema.
+func TestSchemaTextType(t *testing.T) {
+	for _, d := range []Dialect{SQLite, MySQL, PostgreSQL} {
+		sch := d.schema()
+		if strings.Contains(sch, "{text}") || strings.Contains(sch, "{cursor}") {
+			t.Errorf("%s schema has a placeholder left", d)
+		}
+		if d == MySQL {
+			if !strings.Contains(sch, "result_json MEDIUMTEXT") {
+				t.Error("mysql schema lacks MEDIUMTEXT result_json")
+			}
+			// no bare TEXT column (MEDIUMTEXT contains the word, so
+			// look for it as its own word)
+			for _, q := range statements(sch) {
+				for _, w := range strings.Fields(q) {
+					if w == "TEXT" {
+						t.Errorf("mysql schema has a bare TEXT column: %s", q)
+					}
+				}
+			}
+		} else {
+			if strings.Contains(sch, "MEDIUMTEXT") {
+				t.Errorf("%s schema has MEDIUMTEXT", d)
+			}
+			if !strings.Contains(sch, "result_json TEXT") {
+				t.Errorf("%s schema lacks TEXT result_json", d)
+			}
+		}
+	}
+	// The widening migration derives its column list from the template:
+	// every {text} column is in it, including the ones known to grow.
+	cols := textColumns()
+	n := 0
+	for _, cs := range cols {
+		n += len(cs)
+	}
+	if n != 11 {
+		t.Errorf("textColumns: %d columns, want 11 (%v)", n, cols)
+	}
+	for table, col := range map[string]string{
+		"runs": "result_json", "accounts": "filters_json",
+		"run_chunks": "result_json", "run_notes": "norm_json",
+	} {
+		found := false
+		for _, c := range cols[table] {
+			if c == col {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("textColumns lacks %s.%s", table, col)
+		}
+	}
+	if got := mediumTextAlter("runs", "result_json", "utf8mb4", "utf8mb4_bin", false); got !=
+		"ALTER TABLE `runs` MODIFY `result_json` MEDIUMTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin" {
+		t.Errorf("mediumTextAlter: %s", got)
+	}
+	if got := mediumTextAlter("accounts", "token_enc", "utf8mb4", "utf8mb4_unicode_ci", true); got !=
+		"ALTER TABLE `accounts` MODIFY `token_enc` MEDIUMTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL" {
+		t.Errorf("mediumTextAlter not null: %s", got)
+	}
+}
+
+// The MySQL race/lock error classifiers match the driver messages and
+// nothing else (a unique violation is not a lock error, and a longer
+// error number starting with the same digits does not match).
+func TestMySQLErrorClassifiers(t *testing.T) {
+	lock := []string{
+		"Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction",
+		"Error 1205 (HY000): Lock wait timeout exceeded; try restarting transaction",
+	}
+	for _, m := range lock {
+		if !isMySQLLockError(errString(m)) {
+			t.Errorf("lock error not recognized: %s", m)
+		}
+	}
+	notLock := []string{
+		"Error 1062 (23000): Duplicate entry 'x' for key 'runs_active'",
+		"Error 12130 (HY000): something else",
+		"Error 1406 (22001): Data too long for column 'result_json'",
+	}
+	for _, m := range notLock {
+		if isMySQLLockError(errString(m)) {
+			t.Errorf("non-lock error matched as lock: %s", m)
+		}
+	}
+	if !isDuplicateIndex(errString("Error 1061 (42000): Duplicate key name 'runs_due'")) {
+		t.Error("1061 not recognized")
+	}
+	if isDuplicateIndex(errString("Error 1062 (23000): Duplicate entry")) {
+		t.Error("1062 matched as duplicate index")
+	}
+	for _, m := range []string{
+		"Error 1060 (42S21): Duplicate column name 'mode'",
+		`ERROR: column "mode" of relation "runs" already exists (SQLSTATE 42701)`,
+		"duplicate column name: mode",
+	} {
+		if !isDuplicateColumn(errString(m)) {
+			t.Errorf("duplicate column not recognized: %s", m)
+		}
+	}
+	if isDuplicateColumn(errString("Error 1054 (42S22): Unknown column 'mode'")) {
+		t.Error("unknown column matched as duplicate column")
+	}
+	if isMySQLLockError(nil) || isDuplicateIndex(nil) || isDuplicateColumn(nil) {
+		t.Error("nil error matched")
 	}
 }

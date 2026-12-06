@@ -207,7 +207,7 @@ Docker では `fedisum.env` を書き換えて `docker compose up -d --force-rec
 ## 未実装(次にやること)
 
 - 実サーバーでの確認: passive(users/following の FORBIDDEN、リモート依頼者のカバー率、users/notes のページングと新しい順の打ち切り)、リノートミュート・チャンネルミュートの反映
-- MySQL の実 DB での確認(SQL 生成はユニットテスト済み。Go 版は MySQL ドライバを同梱しないので `store.OpenDB` で外から渡す。export の CONSISTENT SNAPSHOT・import・rekey・freeze も SQLite でのみ確認。PostgreSQL は同じ `store.OpenDB` の形で実 DB (16.2、pgx / lib/pq) での確認済み: migrate・upsert・claim の競合・export/import・rekey・freeze・登録解除まで)
+- MySQL / PostgreSQL のバイナリ設定での接続(どちらも `store.OpenDB` で組み込み利用する形では実 DB 確認済み: MariaDB 11.4 / MySQL 8.4 と PostgreSQL 16.2 (pgx / lib/pq) で migrate・upsert・claim の競合・export/import・rekey・freeze・登録解除まで。MySQL で組み込むときは DB を utf8mb4 で作ること(照合順序は utf8mb4_bin 推奨。`_ci` だと ID 比較が大小を区別しない)。DSN に `clientFoundRows=true` を付けないこと(claim の RowsAffected 判定が壊れる))
 - passive: AI 学習拒否フラグでの著者除外(`preventAiLearning` は本人にしか見えず、API では判定不可)
 
 依存とサプライチェーンの方針は SUPPLY_CHAIN.md を参照。

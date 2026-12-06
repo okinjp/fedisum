@@ -186,7 +186,28 @@ func (s *Store) CreateRunOnce(ctx context.Context, r Run, limit int) (*Run, bool
 		return nil, false, errors.New("store: run without owner key")
 	}
 	r.defaults()
-	run, created, err := s.createRunOnce(ctx, r, limit)
+	// On MySQL, concurrent creation for one owner can deadlock: the
+	// quota prune and the active_key insert take row and gap locks in
+	// an order another creator may hold in reverse (the run_quota
+	// created_ms index narrows the prune, but does not remove the
+	// cycle). InnoDB rolls the losing transaction back whole, so
+	// retrying it is safe; the retry then finds the winner's run and
+	// returns it. Bounded, with a short backoff; other dialects and
+	// other errors are not retried.
+	var run *Run
+	var created bool
+	var err error
+	for attempt := 0; ; attempt++ {
+		run, created, err = s.createRunOnce(ctx, r, limit)
+		if err == nil || attempt >= 4 || s.Dialect != MySQL || !isMySQLLockError(err) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return nil, false, ctx.Err()
+		case <-time.After(time.Duration(5<<attempt) * time.Millisecond):
+		}
+	}
 	if err != nil && isUniqueViolation(err) {
 		// lost a race with another process: return its run
 		ex, gerr := s.UnfinishedRun(ctx, r.OwnerKey)

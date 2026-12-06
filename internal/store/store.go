@@ -20,7 +20,8 @@ import (
 	_ "modernc.org/sqlite" // pure-Go SQLite, keeps CGO_ENABLED=0
 )
 
-// schema is the base DDL; {cursor} becomes the quoted column name.
+// schemaTmpl is the base DDL; {cursor} becomes the quoted column name and
+// {text} the dialect's long-text type (see Dialect.textType).
 const schemaTmpl = `
 CREATE TABLE IF NOT EXISTS miauth_sessions (
   session VARCHAR(64) PRIMARY KEY,
@@ -32,10 +33,10 @@ CREATE TABLE IF NOT EXISTS accounts (
   host VARCHAR(255) NOT NULL,
   remote_user_id VARCHAR(32) NOT NULL,
   username VARCHAR(128) NOT NULL,
-  token_enc TEXT NOT NULL,
-  settings_json TEXT NOT NULL,
+  token_enc {text} NOT NULL,
+  settings_json {text} NOT NULL,
   last_until_ms BIGINT,
-  filters_json TEXT,
+  filters_json {text},
   filters_ms BIGINT,
   daily_hour SMALLINT,
   daily_last_ms BIGINT,
@@ -51,10 +52,10 @@ CREATE TABLE IF NOT EXISTS runs (
   {cursor} VARCHAR(64),
   next_ms BIGINT NOT NULL,
   attempts INT NOT NULL,
-  error TEXT,
+  error {text},
   public_id VARCHAR(32) UNIQUE,
-  stats_json TEXT,
-  result_json TEXT,
+  stats_json {text},
+  result_json {text},
   trigger_kind VARCHAR(8) NOT NULL DEFAULT 'web',
   reply_note_id VARCHAR(32),
   reply_user_id VARCHAR(32),
@@ -78,21 +79,21 @@ CREATE TABLE IF NOT EXISTS run_notes (
   kind VARCHAR(8) NOT NULL,
   created_ms BIGINT NOT NULL,
   author_id VARCHAR(32) NOT NULL,
-  norm_json TEXT NOT NULL,
+  norm_json {text} NOT NULL,
   excluded VARCHAR(16),
   PRIMARY KEY (run_id, note_id, kind)
 );
 CREATE TABLE IF NOT EXISTS run_chunks (
   run_id VARCHAR(32) NOT NULL,
   idx INT NOT NULL,
-  note_ids TEXT NOT NULL,
+  note_ids {text} NOT NULL,
   state VARCHAR(16) NOT NULL,
-  result_json TEXT,
+  result_json {text},
   PRIMARY KEY (run_id, idx)
 );
 CREATE TABLE IF NOT EXISTS bot_state (
   k VARCHAR(32) PRIMARY KEY,
-  v TEXT NOT NULL
+  v {text} NOT NULL
 );
 CREATE TABLE IF NOT EXISTS bot_seen (
   note_id VARCHAR(32) PRIMARY KEY,
@@ -130,7 +131,7 @@ CREATE TABLE IF NOT EXISTS run_followees (
 );
 CREATE TABLE IF NOT EXISTS llm_state (
   provider VARCHAR(64) PRIMARY KEY,
-  state TEXT NOT NULL
+  state {text} NOT NULL
 );
 CREATE TABLE IF NOT EXISTS run_quota (
   run_id VARCHAR(32) PRIMARY KEY,
@@ -151,11 +152,16 @@ CREATE TABLE IF NOT EXISTS web_sessions (
 // ALTER TABLE ... ADD COLUMN, which SQLite, MySQL and PostgreSQL all accept.
 // (On PostgreSQL a failed probe is outside any transaction, so it does not
 // poison the statements after it.)
-var schema = strings.ReplaceAll(schemaTmpl, "{cursor}", "`cursor`")
+// schema is the base DDL in the dialect's form: {cursor} becomes the
+// backtick-quoted column name (the DB wrapper turns the backticks into
+// double quotes for PostgreSQL) and {text} the dialect's long-text type.
+func (d Dialect) schema() string {
+	return strings.NewReplacer("{cursor}", "`cursor`", "{text}", d.textType()).Replace(schemaTmpl)
+}
 
 var migrations = []struct{ probe, alter string }{
 	{`SELECT mode FROM runs WHERE 1=0`, `ALTER TABLE runs ADD COLUMN mode VARCHAR(8) NOT NULL DEFAULT 'active'`},
-	{`SELECT filters_json FROM accounts WHERE 1=0`, `ALTER TABLE accounts ADD COLUMN filters_json TEXT`},
+	{`SELECT filters_json FROM accounts WHERE 1=0`, `ALTER TABLE accounts ADD COLUMN filters_json {text}`},
 	{`SELECT filters_ms FROM accounts WHERE 1=0`, `ALTER TABLE accounts ADD COLUMN filters_ms BIGINT`},
 	{`SELECT frontier_ms FROM run_followees WHERE 1=0`, `ALTER TABLE run_followees ADD COLUMN frontier_ms BIGINT`},
 	// 2026-11-28 (audit): run exclusivity, one unfinished run per user,
@@ -233,6 +239,13 @@ func Open(path string) (*Store, error) {
 // can invalidate a cached plan for the SELECT * of export/import in the
 // same process ("cached plan must not change result type", SQLSTATE
 // 0A000); the statement then succeeds on retry, but not caching avoids it.
+// For MySQL, create the database with utf8mb4 (the DDL carries no
+// CHARACTER SET, so a latin1 database rejects Japanese text), preferably
+// collation utf8mb4_bin: a _ci collation compares ids case-insensitively,
+// which narrows the guessing space of public_id and friends (username
+// case-insensitivity is handled in code, so _bin breaks nothing). Do not
+// set clientFoundRows=true in the DSN: claim statements read RowsAffected
+// as "this call changed the row", and found-rows counting breaks them.
 func OpenDB(db *sql.DB, d Dialect) *Store { return &Store{DB: wrapDB(db, d), Dialect: d} }
 
 // Run modes.
@@ -253,11 +266,17 @@ func (s *Store) Migrate(ctx context.Context) error {
 		if !s.tableExists(ctx, m.probe) {
 			continue // fresh database: the CREATE TABLE below has the column
 		}
-		if _, err := s.DB.ExecContext(ctx, m.alter); err != nil {
+		alter := strings.ReplaceAll(m.alter, "{text}", s.Dialect.textType())
+		if _, err := s.DB.ExecContext(ctx, alter); err != nil {
+			// Another process migrating at the same time may have
+			// added the column between the probe and here.
+			if isDuplicateColumn(err) {
+				continue
+			}
 			return err
 		}
 	}
-	for _, q := range statements(schema) {
+	for _, q := range statements(s.Dialect.schema()) {
 		if _, err := s.DB.ExecContext(ctx, q); err != nil {
 			return err
 		}
@@ -266,6 +285,9 @@ func (s *Store) Migrate(ctx context.Context) error {
 		if _, err := s.DB.ExecContext(ctx, `DROP TABLE IF EXISTS `+t); err != nil {
 			return err
 		}
+	}
+	if err := s.widenTextColumns(ctx); err != nil {
+		return err
 	}
 	if err := s.backfillOwnerKeys(ctx); err != nil {
 		return err
@@ -286,6 +308,12 @@ func (s *Store) Migrate(ctx context.Context) error {
 			}
 		}
 		if _, err := s.DB.ExecContext(ctx, s.Dialect.createIndex(ix)); err != nil {
+			// MySQL has no CREATE INDEX IF NOT EXISTS, so the check
+			// above races with another process migrating at the same
+			// time; losing that race (error 1061) is fine.
+			if s.Dialect == MySQL && isDuplicateIndex(err) {
+				continue
+			}
 			return err
 		}
 	}

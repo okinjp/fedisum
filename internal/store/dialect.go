@@ -1,6 +1,8 @@
 package store
 
 import (
+	"context"
+	"fmt"
 	"strconv"
 	"strings"
 )
@@ -29,6 +31,20 @@ func (d Dialect) String() string {
 		return "postgres"
 	}
 	return "sqlite"
+}
+
+// textType is the long-text column type of the schema ({text} in
+// schemaTmpl). MySQL TEXT holds only 64 KiB, which a result_json for a
+// 2000-note run or an encrypted filters_json can exceed (error 1406), so
+// MySQL gets MEDIUMTEXT (16 MiB). PostgreSQL has no MEDIUMTEXT and its
+// TEXT is unbounded; SQLite TEXT likewise (and MEDIUMTEXT would only be
+// an affinity name there). Every long-text column uses it, not just the
+// ones known to grow: the type costs nothing at small sizes.
+func (d Dialect) textType() string {
+	if d == MySQL {
+		return "MEDIUMTEXT"
+	}
+	return "TEXT"
 }
 
 // New refers to the value a conflicting INSERT tried to write into col, for
@@ -158,6 +174,10 @@ var indexes = []index{
 	{name: "runs_active", table: "runs", cols: "active_key", unique: true},
 	{name: "runs_trigger", table: "runs", cols: "reply_note_id"},
 	{name: "run_quota_owner", table: "run_quota", cols: "owner_key, created_ms"},
+	// The quota prune in CreateRunOnce and Cleanup delete by created_ms
+	// alone; without this index that DELETE scans (and on MySQL locks)
+	// every row, which deadlocks concurrent run creation.
+	{name: "run_quota_created", table: "run_quota", cols: "created_ms"},
 	{name: "runs_finished", table: "runs", cols: "finished_ms"},
 	{name: "runs_account", table: "runs", cols: "account_id"},
 }
@@ -190,6 +210,152 @@ func isUniqueViolation(err error) bool {
 		strings.Contains(m, "Duplicate entry") || strings.Contains(m, "1062") ||
 		strings.Contains(m, "duplicate key value violates unique constraint") ||
 		strings.Contains(m, "23505")
+}
+
+// isDuplicateIndex reports MySQL error 1061 (Duplicate key name), the
+// loser of a concurrent Migrate racing the index-exists check.
+func isDuplicateIndex(err error) bool {
+	return err != nil && (strings.Contains(err.Error(), "Error 1061 ") ||
+		strings.Contains(err.Error(), "Error 1061 (") ||
+		strings.Contains(err.Error(), "Duplicate key name"))
+}
+
+// isDuplicateColumn reports that an ALTER TABLE ... ADD COLUMN lost a
+// race with a concurrent Migrate (MySQL error 1060, PostgreSQL SQLSTATE
+// 42701, SQLite "duplicate column name").
+func isDuplicateColumn(err error) bool {
+	if err == nil {
+		return false
+	}
+	m := err.Error()
+	return strings.Contains(m, "Error 1060 ") || strings.Contains(m, "Error 1060 (") ||
+		strings.Contains(m, "Duplicate column name") ||
+		strings.Contains(m, "duplicate column name") ||
+		strings.Contains(m, "42701")
+}
+
+// isMySQLLockError reports an InnoDB deadlock (error 1213) or lock wait
+// timeout (error 1205): the transaction was rolled back by the server
+// (1213) or is rolled back by the caller (1205), so retrying the whole
+// transaction is safe and is what InnoDB expects. Matched on the MySQL
+// error codes and messages only; callers gate on the dialect as well.
+func isMySQLLockError(err error) bool {
+	if err == nil {
+		return false
+	}
+	m := err.Error()
+	return strings.Contains(m, "Error 1213 ") || strings.Contains(m, "Error 1213 (") ||
+		strings.Contains(m, "Error 1205 ") || strings.Contains(m, "Error 1205 (") ||
+		strings.Contains(m, "Deadlock found when trying to get lock") ||
+		strings.Contains(m, "Lock wait timeout exceeded")
+}
+
+// textColumns lists the schema's long-text columns ({text} in schemaTmpl)
+// as table -> column names, derived from the template so the widening
+// migration below cannot drift from the schema.
+func textColumns() map[string][]string {
+	out := map[string][]string{}
+	for table, td := range schemaTables() {
+		for _, c := range td.cols {
+			if c.typ == "{TEXT}" {
+				out[table] = append(out[table], c.name)
+			}
+		}
+	}
+	return out
+}
+
+// mediumTextAlter builds the statement widening one MySQL TEXT column to
+// MEDIUMTEXT, keeping its character set, collation and nullability: a
+// bare MODIFY would reset the column to the table's defaults.
+func mediumTextAlter(table, col, charset, collation string, notNull bool) string {
+	q := "ALTER TABLE `" + table + "` MODIFY `" + col + "` MEDIUMTEXT"
+	if charset != "" {
+		q += " CHARACTER SET " + charset
+	}
+	if collation != "" {
+		q += " COLLATE " + collation
+	}
+	if notNull {
+		q += " NOT NULL"
+	}
+	return q
+}
+
+func validCharsetName(v string) bool {
+	if v == "" {
+		return false
+	}
+	for _, r := range v {
+		if r != '_' && (r < '0' || r > '9') && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') {
+			return false
+		}
+	}
+	return true
+}
+
+// widenTextColumns upgrades long-text columns of a MySQL database created
+// before the schema switched them to MEDIUMTEXT (see textType). Columns
+// already widened report data_type mediumtext and are skipped, so this
+// is a no-op once done; on SQLite and PostgreSQL it does nothing. The
+// ALTER rebuilds the table on MySQL/MariaDB, once per column still on
+// TEXT. A concurrent Migrate widening the same column serializes on the
+// metadata lock and then re-applies the same type, which succeeds.
+func (s *Store) widenTextColumns(ctx context.Context) error {
+	if s.Dialect != MySQL {
+		return nil
+	}
+	want := textColumns()
+	rows, err := s.DB.QueryContext(ctx, `SELECT table_name, column_name, is_nullable, character_set_name, collation_name FROM information_schema.columns WHERE table_schema = DATABASE() AND data_type = 'text'`)
+	if err != nil {
+		return err
+	}
+	type col struct {
+		table, name, charset, collation string
+		notNull                         bool
+	}
+	var todo []col
+	for rows.Next() {
+		var table, name, nullable string
+		var charset, collation *string
+		if err := rows.Scan(&table, &name, &nullable, &charset, &collation); err != nil {
+			rows.Close()
+			return err
+		}
+		found := false
+		for _, c := range want[table] {
+			if c == name {
+				found = true
+			}
+		}
+		if !found {
+			continue
+		}
+		cc := col{table: table, name: name, notNull: nullable == "NO"}
+		if charset != nil {
+			cc.charset = *charset
+		}
+		if collation != nil {
+			cc.collation = *collation
+		}
+		todo = append(todo, cc)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, c := range todo {
+		if (c.charset != "" && !validCharsetName(c.charset)) ||
+			(c.collation != "" && !validCharsetName(c.collation)) {
+			return fmt.Errorf("store: unexpected charset/collation on %s.%s (%s/%s); widen it to MEDIUMTEXT by hand",
+				c.table, c.name, c.charset, c.collation)
+		}
+		if _, err := s.DB.ExecContext(ctx, mediumTextAlter(c.table, c.name, c.charset, c.collation, c.notNull)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 const indexExistsSQL = `SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ?`
