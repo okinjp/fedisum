@@ -44,6 +44,11 @@ type passiveFake struct {
 	limited   bool
 	otherTok  int
 	fail5xx   map[string]int // users/notes: remaining 503 answers per userId
+	// followingVisibility per userId for users/show (absent = field omitted)
+	vis map[string]string
+	// showErr: remaining 503 answers for users/show per userId
+	showErr       map[string]int
+	followingCall int // users/following calls
 }
 
 func newPassiveFake(now time.Time) *passiveFake {
@@ -134,7 +139,15 @@ func (f *passiveFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var out []map[string]any
 		for _, id := range body["userIds"].([]any) {
 			id := id.(string)
+			if f.showErr[id] > 0 {
+				f.showErr[id]--
+				w.WriteHeader(503)
+				return
+			}
 			u := map[string]any{"id": id, "username": id, "host": nil, "description": "", "followingCount": 140}
+			if v, ok := f.vis[id]; ok {
+				u["followingVisibility"] = v
+			}
 			if strings.HasPrefix(id, "x") { // renoted strangers
 				u["description"] = "#nobot です"
 			}
@@ -142,6 +155,7 @@ func (f *passiveFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		enc.Encode(out)
 	case "/api/users/following":
+		f.followingCall++
 		uid := body["userId"].(string)
 		switch uid {
 		case "hidden":

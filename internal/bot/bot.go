@@ -278,7 +278,7 @@ func (b *Bot) handle(ctx context.Context, n misskey.Note) error {
 	if cmd == cmdHelp {
 		if b.Passive {
 			return b.reply(ctx, trig, "「まとめ」(または「要約」「summary」)とだけメンションすると、あなたのタイムラインをまとめて返信します(公開・ホームのノートのみ)。\n"+
-				"このサーバーのアカウントで未登録なら簡易モード: フォロー一覧と各フォロー先のノートから作ります(他のサーバーのアカウントは登録が必要です)。期間は「3時間」「2日」などで指定でき、無ければあなたの直前の投稿以降です。\n"+
+				"このサーバーのアカウントで未登録なら簡易モード: フォロー一覧が公開されている場合に、その一覧と各フォロー先のノートから作ります(他のサーバーのアカウントは登録が必要です)。期間は「3時間」「2日」などで指定でき、無ければあなたの直前の投稿以降です。\n"+
 				"登録すると、あなた自身のホームタイムラインの前回以降(期間の指定も可)をまとめます(ミュート・ブロックも反映): "+b.registerURL(home)+"\n「登録解除」で登録とトークン・まとめを削除します。まとめは作ってから"+b.days()+"日で削除します。")
 		}
 		return b.reply(ctx, trig, "「まとめ」(または「要約」「summary」)とだけメンションすると、前回以降のあなたのホームタイムラインをまとめて返信します(公開・ホームのノートのみ)。「3時間」「2日」などで期間も指定できます。初回は登録が必要です: "+b.registerURL(home)+"\n「登録解除」で登録とトークン・まとめを削除します。まとめは作ってから"+b.days()+"日で削除します。")
@@ -385,7 +385,12 @@ const (
 
 // startPassive queues a passive run for an unregistered requester.
 // Lookups here are best effort: a failure only loses the following count or
-// falls back to the default period, so the mention is never dropped.
+// falls back to the default period, so the mention is never dropped. One
+// exception: when the requester's followingVisibility says the follow
+// list is not public, the mention is refused on the spot (no run), even
+// if the server would return the list; the setting is honored over the
+// server's enforcement. A failed lookup cannot judge the setting, so the
+// run is queued and pipeline.stepFollowing re-checks before reading.
 func (b *Bot) startPassive(ctx context.Context, n misskey.Note, home string, trig *pipeline.BotTrigger) error {
 	if prev, err := b.Store.RunByTrigger(ctx, n.ID); err == nil {
 		return b.reply(ctx, trig, ackAgain(prev))
@@ -399,8 +404,13 @@ func (b *Bot) startPassive(ctx context.Context, n misskey.Note, home string, tri
 		d, how = max, "上限"
 	}
 	pu := store.PassiveUser{ID: "p" + secret.RandomID(12), Host: home, Username: n.User.Username, BotUserID: n.UserID}
-	if us, err := b.Client.UsersShow(ctx, []string{n.UserID}); err == nil && len(us) == 1 && us[0].FollowingCount != nil {
-		pu.FollowingCount.Int64, pu.FollowingCount.Valid = int64(*us[0].FollowingCount), true
+	if us, err := b.Client.UsersShow(ctx, []string{n.UserID}); err == nil && len(us) == 1 {
+		if us[0].FollowingHidden() {
+			return b.reply(ctx, trig, "フォロー一覧が公開されていないため、登録なしの簡易モードではまとめを作れません。登録すると、あなた自身のホームタイムラインからまとめを作れます: "+b.registerURL(home))
+		}
+		if us[0].FollowingCount != nil {
+			pu.FollowingCount.Int64, pu.FollowingCount.Valid = int64(*us[0].FollowingCount), true
+		}
 	} else if err != nil {
 		b.Log.Info("bot: requester lookup", "user", n.UserID, "err", err)
 	}

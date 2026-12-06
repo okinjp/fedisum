@@ -58,6 +58,28 @@ func (s *followSource) stepFollowing(ctx context.Context, r *store.Run) error {
 	if r.Cursor.Valid {
 		cursor = r.Cursor.String
 	}
+	if cursor == "" {
+		// Before the first page, re-check the requester's
+		// followingVisibility: the setting is honored even when the
+		// server would return the list anyway (some do not enforce
+		// it). This catches a setting changed after the mention, a
+		// failed lookup in bot.startPassive, and runs queued by an
+		// older version. A failed re-check is an error (retry)
+		// rather than reading the list unjudged; an empty setting
+		// value cannot be judged, so the server's own enforcement
+		// (FORBIDDEN below) decides.
+		us, err := s.c.UsersShow(ctx, []string{s.u.BotUserID})
+		if err != nil {
+			return err
+		}
+		if len(us) != 1 {
+			return fmt.Errorf("passive: requester lookup returned %d users", len(us))
+		}
+		if us[0].FollowingHidden() {
+			return s.refuse(ctx, r, "following hidden",
+				"フォロー一覧が公開されていないため、登録なしの簡易まとめは作れませんでした。登録すると、あなた自身のホームタイムラインからまとめを作れます: ")
+		}
+	}
 	page, err := s.c.UsersFollowing(ctx, s.u.BotUserID, cursor, 100)
 	if err != nil {
 		if misskey.IsForbidden(err) {

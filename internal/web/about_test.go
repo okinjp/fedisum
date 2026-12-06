@@ -33,8 +33,11 @@ func TestAboutPage(t *testing.T) {
 	}{
 		{"default with bot", &config.Config{IncludeHome: &home, Bot: &config.BotConfig{Host: "mi.example"}, Retention: config.Retention{ResultDays: 5},
 			Providers: []llm.ProviderConfig{{Name: "m"}}}, name,
-			[]string{"公開・ホームのノートだけ", "外部の AI サービスに送ります", "5日で削除", "最長7日", "1日3回", `<a href="https://mi.example/@fedisum" rel="noopener">@fedisum@mi.example</a>`, "「@fedisum まとめ」"},
+			[]string{"公開・ホームのノートだけ", "外部の AI サービスに送ります", "5日で削除", "最長7日", "1日3回", `<a href="https://mi.example/@fedisum" rel="noopener">@fedisum@mi.example</a>`, "「@fedisum まとめ」",
+				"フォロー一覧が公開設定の場合だけ", "サーバーが一覧を返しても使いません", "一覧は実行中だけ保存し、終了時に削除します", "まとめは本人だけが見られます"},
 			[]string{"運営者"}},
+		{"passive off", &config.Config{Bot: &config.BotConfig{Host: "mi.example", Passive: &no}}, name,
+			[]string{"「@fedisum まとめ」"}, []string{"簡易モード"}},
 		{"all local, bot not ready", &config.Config{IncludeHome: &no, Bot: &config.BotConfig{Host: "mi.example"}, Providers: []llm.ProviderConfig{{Name: "l", Local: true}}}, func() string { return "" },
 			[]string{"公開のノートだけ", "外部のサービスには送りません"}, []string{"mi.example/@", "<h2>bot</h2>"}},
 		{"bot off, operator", &config.Config{Bot: &config.BotConfig{Host: "mi.example"}, Web: config.Web{About: config.About{Bot: &no, Operator: "おきん<b>",

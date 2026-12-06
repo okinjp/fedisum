@@ -220,7 +220,7 @@ func TestHelpDisallowedForget(t *testing.T) {
 	e.b.Passive = true
 	e.f.mention("m104", "alice", "alice", nil, "@sum help", false)
 	_, _ = e.b.Poll(ctx)
-	if got := e.texts(); !strings.Contains(got[len(got)-1], "簡易モード") {
+	if got := e.texts(); !strings.Contains(got[len(got)-1], "簡易モード") || !strings.Contains(got[len(got)-1], "フォロー一覧が公開されている場合") {
 		t.Errorf("passive help: %q", got[len(got)-1])
 	}
 }
