@@ -165,6 +165,9 @@ passive-visibility → summary-ui → unregister-ui → docs系 の順で
   Mistral/Groqモデル割り振りも同ブランチ
   (docs/MODEL_ASSIGNMENT_DESIGN.md、推奨は混合C案+
   控えをサイズ決定から外す見直し)。おきの判断待ち
+- `tenpu/config-check`: `fedisum check` 設定検証コマンド
+  (未知キー検出・実効設定表示・効かない設定の警告、-strict)。
+  main から分岐、実装済み・テスト全通過
 
 ### fediprobe
 
