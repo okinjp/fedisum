@@ -10,7 +10,7 @@ Misskey のホームタイムラインを「前回見たとき以降」でまと
 - bot と、プロフィールに `#nobot` がある人のノートは除外
 - LLM は OpenAI 互換 API を複数つなぎ、上から順にフォールバック(ローカル → 無料枠)。RPM / TPM で送信間隔をあけ、429 はプロバイダごとに読み解いて(Gemini の日次枠、Mistral の上限 0、Retry-After など)止める時刻を DB に記録する。再起動や cron の `work` をまたいでも止めた時刻は保たれる(詳しくは「LLM プロバイダの設定」)
 - 要約文の Markdown は整形する: DM では `**太字**` だけ残し、メンション・ハッシュタグ・MFM 関数などは全角にして無害化(LLM が書いた `@user` で DM の宛先が増えないように)
-- 単一の静的バイナリ(CGO なし)。DB は SQLite。SQL は SQLite / MySQL 共通の範囲で書き、upsert など違う部分だけ方言別に生成(Go 版が同梱するドライバは SQLite のみ)
+- 単一の静的バイナリ(CGO なし)。DB は SQLite。SQL は SQLite / MySQL / PostgreSQL 共通の範囲で書き、upsert など違う部分だけ方言別に生成(Go 版が同梱するドライバは SQLite のみ。MySQL / PostgreSQL は組み込み利用時に `store.OpenDB` でドライバを渡す形で使える。バイナリの設定で接続する形は未対応)
 
 ## 使い方
 
@@ -207,7 +207,7 @@ Docker では `fedisum.env` を書き換えて `docker compose up -d --force-rec
 ## 未実装(次にやること)
 
 - 実サーバーでの確認: passive(users/following の FORBIDDEN、リモート依頼者のカバー率、users/notes のページングと新しい順の打ち切り)、リノートミュート・チャンネルミュートの反映
-- MySQL の実 DB での確認(SQL 生成はユニットテスト済み。Go 版は MySQL ドライバを同梱しないので `store.OpenDB` で外から渡す。export の CONSISTENT SNAPSHOT・import・rekey・freeze も SQLite でのみ確認)
+- MySQL / PostgreSQL のバイナリ設定での接続(どちらも `store.OpenDB` で組み込み利用する形では実 DB 確認済み: MariaDB 11.4 / MySQL 8.4 と PostgreSQL 16.2 (pgx / lib/pq) で migrate・upsert・claim の競合・export/import・rekey・freeze・登録解除まで。MySQL で組み込むときは DB を utf8mb4 で作ること(照合順序は utf8mb4_bin 推奨。`_ci` だと ID 比較が大小を区別しない)。DSN に `clientFoundRows=true` を付けないこと(claim の RowsAffected 判定が壊れる))
 - passive: AI 学習拒否フラグでの著者除外(`preventAiLearning` は本人にしか見えず、API では判定不可)
 
 依存とサプライチェーンの方針は SUPPLY_CHAIN.md を参照。

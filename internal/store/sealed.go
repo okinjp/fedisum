@@ -33,7 +33,7 @@ const (
 
 // SealedKIDs counts the stored values of each sealed column by key id
 // ("v1.<kid>." prefix), KIDLegacy or KIDPlain. SUBSTR and LIKE are the
-// same in SQLite and MySQL.
+// same in SQLite, MySQL and PostgreSQL.
 func (s *Store) SealedKIDs(ctx context.Context) (map[string]map[string]int, error) {
 	out := map[string]map[string]int{}
 	for _, c := range SealedColumns {

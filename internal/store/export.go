@@ -155,6 +155,8 @@ func isIntType(t string) bool {
 	return strings.HasPrefix(t, "BIGINT") || strings.HasPrefix(t, "INT") || strings.HasPrefix(t, "SMALLINT")
 }
 
+// q quotes a column name the way this package writes it; the DB wrapper
+// turns the backticks into double quotes for PostgreSQL.
 func q(col string) string { return "`" + col + "`" }
 
 // ExportOptions describes the source for the header.
@@ -200,7 +202,8 @@ func exportFilter(table string, now int64, keep Retention) (string, []any) {
 
 // Export writes the database to w (format v1) from one read snapshot:
 // SQLite reads inside one transaction (WAL lets writers go on), MySQL uses
-// START TRANSACTION WITH CONSISTENT SNAPSHOT. Rows stream one at a time.
+// START TRANSACTION WITH CONSISTENT SNAPSHOT, PostgreSQL a REPEATABLE READ
+// READ ONLY transaction. Rows stream one at a time.
 func (s *Store) Export(ctx context.Context, w io.Writer, opt ExportOptions) (ExportStats, error) {
 	st := ExportStats{Rows: map[string]int{}}
 	conn, err := s.DB.Conn(ctx)
@@ -261,7 +264,7 @@ func (s *Store) Export(ctx context.Context, w io.Writer, opt ExportOptions) (Exp
 }
 
 // exportKIDs collects the key ids of the stored secrets (in the snapshot).
-func (s *Store) exportKIDs(ctx context.Context, conn *sql.Conn, kid func(SealedColumn, string) string) ([]string, int, error) {
+func (s *Store) exportKIDs(ctx context.Context, conn *Conn, kid func(SealedColumn, string) string) ([]string, int, error) {
 	set := map[string]bool{}
 	bad := 0
 	for _, c := range SealedColumns {
@@ -296,7 +299,7 @@ func (s *Store) exportKIDs(ctx context.Context, conn *sql.Conn, kid func(SealedC
 	return slices.Sorted(maps.Keys(set)), bad, nil
 }
 
-func (s *Store) exportTable(ctx context.Context, conn *sql.Conn, t string, td tableDef, now int64, keep Retention, put func(any) error) (int, error) {
+func (s *Store) exportTable(ctx context.Context, conn *Conn, t string, td tableDef, now int64, keep Retention, put func(any) error) (int, error) {
 	where, args := exportFilter(t, now, keep)
 	order := make([]string, len(td.pk))
 	for i, c := range td.pk {
@@ -600,7 +603,7 @@ func (s *Store) Import(ctx context.Context, r io.Reader, opt ImportOptions) (Imp
 // intermediate data deleted, slot freed, not counted toward the daily cap.
 // A run already delivering has its summary and is left to finish (the same
 // exception as ExpireRuns).
-func dropActive(ctx context.Context, tx *sql.Tx) (int, error) {
+func dropActive(ctx context.Context, tx *Tx) (int, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id FROM runs WHERE state NOT IN ('done','failed','delivering')`)
 	if err != nil {
 		return 0, err

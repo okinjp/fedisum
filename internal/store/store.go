@@ -1,9 +1,12 @@
 // Package store persists accounts, runs and intermediate results. The SQL is
-// kept to the subset shared by SQLite and MySQL so the PHP port can reuse it;
-// the few statements that differ go through Dialect (dialect.go).
+// kept to the subset shared by SQLite, MySQL and PostgreSQL so the PHP port
+// can reuse it; the few statements that differ go through Dialect
+// (dialect.go), and the DB wrapper (db.go) rewrites ? placeholders and
+// backtick quoting for PostgreSQL.
 //
 // "cursor" is a reserved word in MySQL, so that column is always written
-// `cursor` (backticks, which SQLite accepts too).
+// `cursor` (backticks, which SQLite accepts too; the wrapper turns them
+// into double quotes for PostgreSQL).
 package store
 
 import (
@@ -17,7 +20,8 @@ import (
 	_ "modernc.org/sqlite" // pure-Go SQLite, keeps CGO_ENABLED=0
 )
 
-// schema is the base DDL; {cursor} becomes the quoted column name.
+// schemaTmpl is the base DDL; {cursor} becomes the quoted column name and
+// {text} the dialect's long-text type (see Dialect.textType).
 const schemaTmpl = `
 CREATE TABLE IF NOT EXISTS miauth_sessions (
   session VARCHAR(64) PRIMARY KEY,
@@ -29,10 +33,10 @@ CREATE TABLE IF NOT EXISTS accounts (
   host VARCHAR(255) NOT NULL,
   remote_user_id VARCHAR(32) NOT NULL,
   username VARCHAR(128) NOT NULL,
-  token_enc TEXT NOT NULL,
-  settings_json TEXT NOT NULL,
+  token_enc {text} NOT NULL,
+  settings_json {text} NOT NULL,
   last_until_ms BIGINT,
-  filters_json TEXT,
+  filters_json {text},
   filters_ms BIGINT,
   daily_hour SMALLINT,
   daily_last_ms BIGINT,
@@ -49,10 +53,10 @@ CREATE TABLE IF NOT EXISTS runs (
   {cursor} VARCHAR(64),
   next_ms BIGINT NOT NULL,
   attempts INT NOT NULL,
-  error TEXT,
+  error {text},
   public_id VARCHAR(32) UNIQUE,
-  stats_json TEXT,
-  result_json TEXT,
+  stats_json {text},
+  result_json {text},
   trigger_kind VARCHAR(8) NOT NULL DEFAULT 'web',
   reply_note_id VARCHAR(32),
   reply_user_id VARCHAR(32),
@@ -77,21 +81,21 @@ CREATE TABLE IF NOT EXISTS run_notes (
   kind VARCHAR(8) NOT NULL,
   created_ms BIGINT NOT NULL,
   author_id VARCHAR(32) NOT NULL,
-  norm_json TEXT NOT NULL,
+  norm_json {text} NOT NULL,
   excluded VARCHAR(16),
   PRIMARY KEY (run_id, note_id, kind)
 );
 CREATE TABLE IF NOT EXISTS run_chunks (
   run_id VARCHAR(32) NOT NULL,
   idx INT NOT NULL,
-  note_ids TEXT NOT NULL,
+  note_ids {text} NOT NULL,
   state VARCHAR(16) NOT NULL,
-  result_json TEXT,
+  result_json {text},
   PRIMARY KEY (run_id, idx)
 );
 CREATE TABLE IF NOT EXISTS bot_state (
   k VARCHAR(32) PRIMARY KEY,
-  v TEXT NOT NULL
+  v {text} NOT NULL
 );
 CREATE TABLE IF NOT EXISTS bot_seen (
   note_id VARCHAR(32) PRIMARY KEY,
@@ -129,7 +133,7 @@ CREATE TABLE IF NOT EXISTS run_followees (
 );
 CREATE TABLE IF NOT EXISTS llm_state (
   provider VARCHAR(64) PRIMARY KEY,
-  state TEXT NOT NULL
+  state {text} NOT NULL
 );
 CREATE TABLE IF NOT EXISTS run_quota (
   run_id VARCHAR(32) PRIMARY KEY,
@@ -147,12 +151,19 @@ CREATE TABLE IF NOT EXISTS web_sessions (
 
 // migrations upgrade databases created by older versions. Each probe is a
 // query that fails while the change is missing; the statements are plain
-// ALTER TABLE ... ADD COLUMN, which SQLite and MySQL both accept.
-var schema = strings.ReplaceAll(schemaTmpl, "{cursor}", "`cursor`")
+// ALTER TABLE ... ADD COLUMN, which SQLite, MySQL and PostgreSQL all accept.
+// (On PostgreSQL a failed probe is outside any transaction, so it does not
+// poison the statements after it.)
+// schema is the base DDL in the dialect's form: {cursor} becomes the
+// backtick-quoted column name (the DB wrapper turns the backticks into
+// double quotes for PostgreSQL) and {text} the dialect's long-text type.
+func (d Dialect) schema() string {
+	return strings.NewReplacer("{cursor}", "`cursor`", "{text}", d.textType()).Replace(schemaTmpl)
+}
 
 var migrations = []struct{ probe, alter string }{
 	{`SELECT mode FROM runs WHERE 1=0`, `ALTER TABLE runs ADD COLUMN mode VARCHAR(8) NOT NULL DEFAULT 'active'`},
-	{`SELECT filters_json FROM accounts WHERE 1=0`, `ALTER TABLE accounts ADD COLUMN filters_json TEXT`},
+	{`SELECT filters_json FROM accounts WHERE 1=0`, `ALTER TABLE accounts ADD COLUMN filters_json {text}`},
 	{`SELECT filters_ms FROM accounts WHERE 1=0`, `ALTER TABLE accounts ADD COLUMN filters_ms BIGINT`},
 	{`SELECT frontier_ms FROM run_followees WHERE 1=0`, `ALTER TABLE run_followees ADD COLUMN frontier_ms BIGINT`},
 	// 2026-11-28 (audit): run exclusivity, one unfinished run per user,
@@ -182,7 +193,8 @@ var migrations = []struct{ probe, alter string }{
 }
 
 // dropped lists tables of older versions that Migrate removes (DROP TABLE
-// IF EXISTS is the same in SQLite and MySQL; their indexes go with them).
+// IF EXISTS is the same in SQLite, MySQL and PostgreSQL; their indexes go
+// with them).
 // llm_usage / llm_blocks (2026-11-27) were replaced by llm_state on
 // 2026-11-28; their counts are not carried over.
 var dropped = []string{"llm_usage", "llm_blocks"}
@@ -207,7 +219,10 @@ const (
 var ErrNotFound = errors.New("not found")
 
 type Store struct {
-	DB      *sql.DB
+	// DB is the database handle, wrapped so statements are rewritten for
+	// Dialect (db.go). Build a Store with Open or OpenDB, not by hand:
+	// the wrapper and the dialect must agree.
+	DB      *DB
 	Dialect Dialect
 }
 
@@ -218,13 +233,26 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1) // SQLite: serialize writers
-	return &Store{DB: db, Dialect: SQLite}, nil
+	return &Store{DB: wrapDB(db, SQLite), Dialect: SQLite}, nil
 }
 
 // OpenDB wraps an already opened database of the given dialect. fedisum
-// itself ships only the SQLite driver; this is the seam for a MySQL *sql.DB
-// opened with a driver the embedder links in.
-func OpenDB(db *sql.DB, d Dialect) *Store { return &Store{DB: db, Dialect: d} }
+// itself ships only the SQLite driver; this is the seam for a MySQL or
+// PostgreSQL *sql.DB opened with a driver the embedder links in (for
+// PostgreSQL, any driver taking $n placeholders, e.g. pgx's stdlib or
+// lib/pq: the wrapper rewrites this package's ? placeholders to $n).
+// With pgx, consider statement_cache_capacity=0 in the DSN: Migrate's DDL
+// can invalidate a cached plan for the SELECT * of export/import in the
+// same process ("cached plan must not change result type", SQLSTATE
+// 0A000); the statement then succeeds on retry, but not caching avoids it.
+// For MySQL, create the database with utf8mb4 (the DDL carries no
+// CHARACTER SET, so a latin1 database rejects Japanese text), preferably
+// collation utf8mb4_bin: a _ci collation compares ids case-insensitively,
+// which narrows the guessing space of public_id and friends (username
+// case-insensitivity is handled in code, so _bin breaks nothing). Do not
+// set clientFoundRows=true in the DSN: claim statements read RowsAffected
+// as "this call changed the row", and found-rows counting breaks them.
+func OpenDB(db *sql.DB, d Dialect) *Store { return &Store{DB: wrapDB(db, d), Dialect: d} }
 
 // Run modes.
 const (
@@ -244,11 +272,17 @@ func (s *Store) Migrate(ctx context.Context) error {
 		if !s.tableExists(ctx, m.probe) {
 			continue // fresh database: the CREATE TABLE below has the column
 		}
-		if _, err := s.DB.ExecContext(ctx, m.alter); err != nil {
+		alter := strings.ReplaceAll(m.alter, "{text}", s.Dialect.textType())
+		if _, err := s.DB.ExecContext(ctx, alter); err != nil {
+			// Another process migrating at the same time may have
+			// added the column between the probe and here.
+			if isDuplicateColumn(err) {
+				continue
+			}
 			return err
 		}
 	}
-	for _, q := range statements(schema) {
+	for _, q := range statements(s.Dialect.schema()) {
 		if _, err := s.DB.ExecContext(ctx, q); err != nil {
 			return err
 		}
@@ -257,6 +291,9 @@ func (s *Store) Migrate(ctx context.Context) error {
 		if _, err := s.DB.ExecContext(ctx, `DROP TABLE IF EXISTS `+t); err != nil {
 			return err
 		}
+	}
+	if err := s.widenTextColumns(ctx); err != nil {
+		return err
 	}
 	if err := s.backfillOwnerKeys(ctx); err != nil {
 		return err
@@ -277,6 +314,12 @@ func (s *Store) Migrate(ctx context.Context) error {
 			}
 		}
 		if _, err := s.DB.ExecContext(ctx, s.Dialect.createIndex(ix)); err != nil {
+			// MySQL has no CREATE INDEX IF NOT EXISTS, so the check
+			// above races with another process migrating at the same
+			// time; losing that race (error 1061) is fine.
+			if s.Dialect == MySQL && isDuplicateIndex(err) {
+				continue
+			}
 			return err
 		}
 	}
@@ -284,11 +327,16 @@ func (s *Store) Migrate(ctx context.Context) error {
 }
 
 // tableExists reports whether the table a probe ("SELECT x FROM t ...") reads exists.
+// The check selects a constant, not *: on PostgreSQL a driver that caches
+// prepared statements (pgx by default) would keep a plan for SELECT * whose
+// result type the ALTER TABLE right after it changes, and the next check
+// would fail with "cached plan must not change result type" (SQLSTATE
+// 0A000) and wrongly report the table missing, skipping a migration.
 func (s *Store) tableExists(ctx context.Context, probe string) bool {
 	f := strings.Fields(probe)
 	for i, w := range f {
 		if strings.EqualFold(w, "FROM") && i+1 < len(f) {
-			rows, err := s.DB.QueryContext(ctx, `SELECT * FROM `+f[i+1]+` WHERE 1=0`)
+			rows, err := s.DB.QueryContext(ctx, `SELECT 1 FROM `+f[i+1]+` WHERE 1=0`)
 			if err != nil {
 				return false
 			}
@@ -792,11 +840,12 @@ func (s *Store) SetKV(ctx context.Context, k, v string) error {
 
 // putNotesSQL: a note seen again (e.g. as a post and as a renote) replaces
 // the stored normalized note (callers merge first, see pipeline) and keeps
-// the latest timeline time.
+// the latest timeline time. The existing row's created_ms is table-qualified:
+// unqualified it is ambiguous with excluded.created_ms on PostgreSQL.
 func (s *Store) putNotesSQL() string {
 	d := s.Dialect
 	return d.Upsert("run_notes", []string{"run_id", "note_id", "kind", "created_ms", "author_id", "norm_json"}, []string{"run_id", "note_id", "kind"},
-		"norm_json="+d.New("norm_json"), "created_ms="+d.Max("created_ms", d.New("created_ms")))
+		"norm_json="+d.New("norm_json"), "created_ms="+d.Max("run_notes.created_ms", d.New("created_ms")))
 }
 
 func (s *Store) putAuthorSQL() string {
