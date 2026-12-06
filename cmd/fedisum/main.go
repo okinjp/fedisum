@@ -281,6 +281,11 @@ func main() {
 	srv := &web.Server{Cfg: cfg, Store: st, Box: box, Log: log, LimitsFunc: limits}
 	if b != nil {
 		srv.BotUsername = b.Username
+		bc := eng.Bot
+		// the notice of a login from a new device (bot DM)
+		srv.Notify = func(ctx context.Context, acc *store.Account, text string) error {
+			return pipeline.DMAccount(ctx, bc, acc, text)
+		}
 	}
 	// SIGHUP: re-read the config file; only config.ReloadableKeys take
 	// effect (runs already started keep their period), changed keys that
@@ -318,6 +323,10 @@ const modelCheckEvery = 24 * time.Hour
 // dailyEvery: how often the work loop looks for daily summaries to start.
 const dailyEvery = time.Minute
 
+// revokeEvery is how often tokens waiting in token_revocations are revoked
+// (unregistering, logging out, a replaced or evicted device token).
+const revokeEvery = 30 * time.Second
+
 // Retention turns the config's retention days into store.Retention.
 func Retention(cfg *config.Config) store.Retention {
 	return store.Retention{
@@ -330,7 +339,7 @@ func Retention(cfg *config.Config) store.Retention {
 func workLoop(ctx context.Context, eng *pipeline.Engine, st *store.Store, cfg *config.Config, log *slog.Logger) {
 	t := time.NewTicker(500 * time.Millisecond)
 	defer t.Stop()
-	lastClean, lastDaily, lastModels := time.Time{}, time.Time{}, time.Time{}
+	lastClean, lastDaily, lastModels, lastRevoke := time.Time{}, time.Time{}, time.Time{}, time.Time{}
 	allowed := func(host string) bool {
 		if len(cfg.AllowedHosts) == 0 {
 			return true
@@ -362,6 +371,14 @@ func workLoop(ctx context.Context, eng *pipeline.Engine, st *store.Store, cfg *c
 			// off the tick path: a slow /models must not hold up runs
 			go eng.LLM.CheckModels(ctx, log)
 			lastModels = time.Now()
+		}
+		if time.Since(lastRevoke) > revokeEvery {
+			if n, err := eng.RevokeTokens(ctx); err != nil {
+				log.Error("revoke tokens", "err", err)
+			} else if n > 0 {
+				log.Info("revoke tokens", "handled", n)
+			}
+			lastRevoke = time.Now()
 		}
 		if time.Since(lastDaily) > dailyEvery {
 			if n, err := pipeline.ScheduleDaily(ctx, st, time.Now(), allowed, log); err != nil {
@@ -411,13 +428,17 @@ func addToken(ctx context.Context, st *store.Store, box *secret.Box, cfg *config
 	if err != nil {
 		return err
 	}
-	fmt.Printf("registered @%s@%s (account %s)\n", me.Username, host, id)
-	if !start {
-		return nil
-	}
 	acc, err := st.GetAccount(ctx, id)
 	if err != nil {
 		return err
+	}
+	// the token is the account's "add-token" device: adding again replaces it
+	if _, _, err := st.PutDeviceToken(ctx, acc, "cli:add-token", enc, store.TokenHash(tok), "add-token"); err != nil {
+		return err
+	}
+	fmt.Printf("registered @%s@%s (account %s)\n", me.Username, host, id)
+	if !start {
+		return nil
 	}
 	run, err := pipeline.StartRun(ctx, st, acc, lim, nil)
 	if err != nil {

@@ -597,3 +597,10 @@ func (c *Client) ChannelMuteList(ctx context.Context) ([]Channel, error) {
 	}
 	return out, nil
 }
+
+// RevokeToken asks the server to revoke token (POST /api/i/revoke-token),
+// called with that same token: Misskey develop (2026-12) lets a
+// third-party token revoke itself; releases without it answer 4xx.
+func (c *Client) RevokeToken(ctx context.Context, token string) error {
+	return c.post(ctx, "/api/i/revoke-token", map[string]any{"token": token}, nil)
+}

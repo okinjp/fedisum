@@ -66,8 +66,9 @@ func TestPrivacyRules(t *testing.T) {
 	}
 }
 
-// A revoked user token (401) fails the run at once, tells the user to
-// register again (with the link), and then deletes the account with all its
+// A revoked user token (401) with no other device's token left fails the
+// run at once, tells the user once that the link is gone (with the login
+// link), and then deletes the account with all its
 // runs, results, intermediate data and login sessions (spec "保持").
 func TestUserTokenRevoked(t *testing.T) {
 	e := newEnv(t, envOpt{})
@@ -80,7 +81,7 @@ func TestUserTokenRevoked(t *testing.T) {
 	if r := e.drive("r1", false); r != nil {
 		t.Fatalf("run kept: %s %q", r.State, r.Error.String)
 	}
-	if len(e.f.dms) != 1 || !strings.Contains(e.f.dms[0]["text"].(string), "再登録が必要です") || !strings.Contains(e.f.dms[0]["text"].(string), "https://sum.example/?host=") {
+	if len(e.f.dms) != 1 || !strings.Contains(e.f.dms[0]["text"].(string), "連携が切れたため") || !strings.Contains(e.f.dms[0]["text"].(string), "https://sum.example/?host=") {
 		t.Errorf("dm: %v", e.f.dms)
 	}
 	if _, err := e.st.GetAccount(e.ctx, e.accID); !errors.Is(err, store.ErrNotFound) {

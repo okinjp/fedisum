@@ -212,6 +212,9 @@ func (e *Engine) Step(ctx context.Context, r *store.Run) error {
 		}
 	}
 	if stepErr == nil {
+		if hs, ok := src.(*htlSource); ok {
+			e.tokenWorked(ctx, hs)
+		}
 		return nil
 	}
 	if errors.Is(stepErr, store.ErrRunGone) {
@@ -258,6 +261,8 @@ type BotError struct{ Err error }
 func (e *BotError) Error() string { return "bot: " + e.Err.Error() }
 func (e *BotError) Unwrap() error { return e.Err }
 
+func isHTL(src Source) bool { _, ok := src.(*htlSource); return ok }
+
 func (e *Engine) handleErr(ctx context.Context, r *store.Run, src Source, err error) error {
 	var bud *llm.ErrBudget
 	var be *BotError
@@ -278,6 +283,9 @@ func (e *Engine) handleErr(ctx context.Context, r *store.Run, src Source, err er
 		e.Log.Error("bot token rejected by its server (revoked?); run failed", "run", r.ID)
 		_, ferr := e.Store.Fail(ctx, r.ID, "bot token rejected by server", store.Now(), 1)
 		return ferr
+	case fedi.IsTokenRevoked(err) && isHTL(src):
+		// a 401: this token is gone, another device's may still work
+		return e.tokenRejected(ctx, r, src.(*htlSource))
 	case fedi.IsAuthError(err):
 		failed, ferr := e.Store.Fail(ctx, r.ID, "user token rejected by server (revoked?)", store.Now(), 1)
 		if ferr != nil {
@@ -290,13 +298,6 @@ func (e *Engine) handleErr(ctx context.Context, r *store.Run, src Source, err er
 		}
 		if failed {
 			e.notifyFailed(ctx, r.ID, msgReauth+RegisterURL(e.Opt.BaseURL, host, ""))
-		}
-		if fedi.IsTokenRevoked(err) && hs != nil {
-			// a revoked token (401) ends the registration: the account, its
-			// results, intermediate data and login sessions go now (after
-			// the notice, which needs the account to find the recipient)
-			e.Log.Info("user token revoked; account deleted", "run", r.ID)
-			return e.Store.DeleteAccount(ctx, hs.acc.ID)
 		}
 		return nil
 	}
@@ -1319,7 +1320,7 @@ func (e *Engine) botDM(ctx context.Context, r *store.Run, text string) error {
 		if err != nil {
 			return err
 		}
-		u, err := e.Bot.UserByName(ctx, acc.Username, acc.Host)
+		u, err := e.Bot.UserByName(ctx, acc.Username, acc.Host) // as DMAccount, with the run's error kinds
 		if err != nil {
 			if misskey.IsClientError(err) {
 				return &unresolvedError{err}

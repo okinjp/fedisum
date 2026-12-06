@@ -754,10 +754,23 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 	}
 	if run.Mode == store.ModePassive {
 		f, err := s.filters(r.Context(), a)
+		for try := 0; err != nil && misskey.IsTokenRevoked(err) && try < store.MaxDeviceTokens; try++ {
+			// this token is gone: drop it and read with another device's
+			left, derr := s.dropBestToken(r.Context(), a)
+			if derr != nil || left == 0 {
+				break
+			}
+			if a2, gerr := s.Store.GetAccount(r.Context(), a.ID); gerr == nil {
+				a = a2
+			}
+			f, err = s.filters(r.Context(), a)
+		}
 		if err != nil {
 			if misskey.IsTokenRevoked(err) {
-				// a revoked token ends the registration (spec "保持"):
-				// delete the account and everything it has now
+				// no working token left ends the registration (spec "保持"):
+				// tell the user once, then delete the account and everything
+				// it has now
+				s.notifyLinkLost(r.Context(), a)
 				if derr := s.Store.DeleteAccount(r.Context(), a.ID); derr != nil {
 					s.Log.Error("delete account of revoked token", "account", a.ID, "err", derr)
 				}
@@ -821,6 +834,29 @@ func (s *Server) renderStatus(w http.ResponseWriter, r *http.Request, status int
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	w.Write(page)
+}
+
+// dropBestToken forgets the token the account's API calls use (the server
+// rejected it) and reports how many are left.
+func (s *Server) dropBestToken(ctx context.Context, a *store.Account) (int, error) {
+	t, err := s.Store.BestToken(ctx, a.ID)
+	if err != nil {
+		return 0, err
+	}
+	return s.Store.DropToken(ctx, t)
+}
+
+// notifyLinkLost is the bot's one DM when no token works any more.
+func (s *Server) notifyLinkLost(ctx context.Context, a *store.Account) {
+	if s.Notify == nil {
+		return
+	}
+	nctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	text := "fedisum との連携が切れたため、まとめを止めて登録データを削除しました。Web から再ログインすると再開できます: " + pipeline.RegisterURL(s.Cfg.BaseURL, a.Host, "")
+	if err := s.Notify(nctx, a, text); err != nil {
+		s.Log.Warn("link lost notice", "account", a.ID, "err", err)
+	}
 }
 
 // filters returns the account's mute/block filters, re-reading them with the

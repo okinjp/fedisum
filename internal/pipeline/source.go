@@ -91,15 +91,26 @@ func (e *Engine) source(ctx context.Context, r *store.Run) (Source, error) {
 	if err != nil {
 		return nil, err
 	}
-	tok, err := e.Box.Open(acc.TokenEnc)
+	// the token that last worked (one per device, store.BestToken)
+	tk, err := e.Store.BestToken(ctx, acc.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, errOwnerGone
+	}
+	if err != nil {
+		return nil, err
+	}
+	tok, err := e.Box.Open(tk.TokenEnc)
 	if err != nil {
 		return nil, setupErr("token decrypt failed")
 	}
+	hs := &htlSource{e: e, acc: acc, tok: tk, hash: store.TokenHash(tok)}
 	switch acc.API {
 	case "", store.APIMisskey:
-		return &htlSource{e: e, acc: acc, c: mkreader.New(e.NewClient(acc.Host, tok))}, nil
+		hs.c = mkreader.New(e.NewClient(acc.Host, tok))
+		return hs, nil
 	case store.APIMastodon:
-		return &htlSource{e: e, acc: acc, c: mdreader.New(e.NewMastodon(acc.Host, tok))}, nil
+		hs.c = mdreader.New(e.NewMastodon(acc.Host, tok))
+		return hs, nil
 	}
 	return nil, setupErr("unknown api " + acc.API)
 }
@@ -107,9 +118,11 @@ func (e *Engine) source(ctx context.Context, r *store.Run) (Source, error) {
 // ---- active: the user's own home timeline ----
 
 type htlSource struct {
-	e   *Engine
-	acc *store.Account
-	c   fedi.Reader
+	e    *Engine
+	acc  *store.Account
+	c    fedi.Reader
+	tok  *store.AccountToken // the token c reads with
+	hash string              // its store.TokenHash
 }
 
 func (s *htlSource) Mode() string                        { return store.ModeActive }
