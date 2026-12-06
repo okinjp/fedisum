@@ -8,6 +8,7 @@ import (
 	"text/tabwriter"
 
 	"gitlab.com/okin-jp-group/fedisum/internal/config"
+	"gitlab.com/okin-jp-group/fedisum/internal/llm"
 	"gitlab.com/okin-jp-group/fedisum/internal/pipeline"
 	"gitlab.com/okin-jp-group/fedisum/internal/store"
 )
@@ -45,12 +46,12 @@ func runCheck(path string, strict bool, out io.Writer) int {
 
 		fmt.Fprintln(out, "\nproviders (in order; the first that can take a request serves it):")
 		tw := tabwriter.NewWriter(out, 2, 4, 2, ' ', 0)
-		fmt.Fprintln(tw, "  name\tmodel\tstages\tlocal\trpm\ttpm\tinput budget\tmax output\ttimeout")
+		fmt.Fprintln(tw, "  name\tmodel\tstages\tlocal\trpm\ttpm\tinput budget\tmax output\treasoning\ttimeout")
 		for _, p := range r.Providers {
 			c := p.Config
-			fmt.Fprintf(tw, "  %s\t%s\t%s\t%v\t%s\t%s\t%d\t%d\t%ds\n",
+			fmt.Fprintf(tw, "  %s\t%s\t%s\t%v\t%s\t%s\t%d\t%d\t%s\t%ds\n",
 				c.Name, c.Model, p.Stages, c.Local, orDash(c.RPM), orDash(c.TPM),
-				p.InputBudget, c.MaxOutputTokens, c.TimeoutSec)
+				p.InputBudget, c.MaxOutputTokens, reasoningLabel(c), c.TimeoutSec)
 		}
 		_ = tw.Flush()
 		fmt.Fprintf(out, "sizes (from the first provider of each step): map %s input %d / output %d, reduce %s input %d / output %d\n",
@@ -111,4 +112,17 @@ func orDash(n int) string {
 		return "-"
 	}
 	return fmt.Sprint(n)
+}
+
+// reasoningLabel is the reasoning_effort a provider sends, "-" for none,
+// marked when it comes from the preset.
+func reasoningLabel(c llm.ProviderConfig) string {
+	re := c.EffectiveReasoningEffort()
+	switch {
+	case re == "":
+		return "-"
+	case c.ReasoningEffort == "" || c.ReasoningEffort == llm.ReasoningAuto:
+		return re + " (auto)"
+	}
+	return re
 }

@@ -215,6 +215,14 @@ func main() {
 		log.Info("llm chain", "providers", len(chain.Providers), "map_head", h.Config().Name, "map_input", h.InputBudget(),
 			"reduce_head", rh.Config().Name, "reduce_input", rh.InputBudget(), "map_parallel", chain.Fanout(cfg.Parallel))
 	}
+	for _, p := range chain.Providers {
+		// the preset is applied silently otherwise (MODEL_ASSIGNMENT 6.2: no invisible magic)
+		if c := p.Config(); c.ReasoningEffort == "" || c.ReasoningEffort == llm.ReasoningAuto {
+			if re := c.EffectiveReasoningEffort(); re != "" {
+				log.Info("llm reasoning_effort preset", "provider", c.Name, "model", c.Model, "reasoning_effort", re)
+			}
+		}
+	}
 	eng := &pipeline.Engine{Store: st, Box: box, LLM: chain, Log: log, Opt: pipeline.Options{
 		MaxNotes:          cfg.MaxNotes,
 		ChunkNotes:        cfg.ChunkNotes,

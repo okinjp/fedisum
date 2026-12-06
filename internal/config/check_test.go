@@ -167,3 +167,21 @@ func TestCheckExampleConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// reasoning_effort: an unknown value is a config error; "none" on gpt-oss
+// (http 400 from Groq) is warned about.
+func TestCheckReasoningEffort(t *testing.T) {
+	bad := `{"base_url":"https://sum.example","providers":[{"name":"g","base_url":"https://api.groq.com/openai/v1","model":"openai/gpt-oss-120b","api_key_env":"KEY","tpm":8000,"reasoning_effort":"lo"}]}`
+	if r := Check(write(t, bad), checkEnv(fullEnv())); r.OK() || !hasLine(r.Errors, "unknown reasoning_effort") {
+		t.Errorf("unknown value: errors %v", r.Errors)
+	}
+	none := `{"base_url":"https://sum.example","providers":[{"name":"g","base_url":"https://api.groq.com/openai/v1","model":"openai/gpt-oss-120b","api_key_env":"KEY","tpm":8000,"reasoning_effort":"none"}]}`
+	if r := Check(write(t, none), checkEnv(fullEnv())); !hasLine(r.Warnings, "reasoning_effort \"none\" is not accepted by gpt-oss") {
+		t.Errorf("none on gpt-oss: warnings %v", r.Warnings)
+	}
+	auto := `{"base_url":"https://sum.example","providers":[{"name":"g","base_url":"https://api.groq.com/openai/v1","model":"openai/gpt-oss-120b","api_key_env":"KEY","tpm":8000}]}`
+	r := Check(write(t, auto), checkEnv(fullEnv()))
+	if hasLine(r.Warnings, "reasoning_effort") || len(r.Providers) != 1 || r.Providers[0].Config.EffectiveReasoningEffort() != "low" {
+		t.Errorf("auto: warnings %v providers %+v", r.Warnings, r.Providers)
+	}
+}

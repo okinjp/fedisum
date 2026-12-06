@@ -101,6 +101,9 @@ func ValidateConfig(cfg ProviderConfig) error {
 			return fmt.Errorf("provider %s: unknown stage %q (map, reduce)", cfg.Name, st)
 		}
 	}
+	if !validReasoningEffort(cfg.ReasoningEffort) {
+		return fmt.Errorf("provider %s: unknown reasoning_effort %q (auto, off, none, minimal, low, medium, high)", cfg.Name, cfg.ReasoningEffort)
+	}
 	if cfg.UseWhenWaitOverSec < 0 {
 		return fmt.Errorf("provider %s: use_when_wait_over_sec must be >= 0", cfg.Name)
 	}

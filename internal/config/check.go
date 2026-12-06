@@ -343,6 +343,9 @@ func (r *CheckReport) checkProviders() {
 		if i == 0 && p.UseWhenWaitOverSec > 0 {
 			r.Warnings = append(r.Warnings, fmt.Sprintf("provider %s: use_when_wait_over_sec on the first provider has no effect (there is no earlier provider to wait for); it is always used first", p.Name))
 		}
+		if eff.EffectiveReasoningEffort() == "none" && strings.Contains(strings.ToLower(p.Model), "gpt-oss") {
+			r.Warnings = append(r.Warnings, fmt.Sprintf("provider %s: reasoning_effort \"none\" is not accepted by gpt-oss (http 400); use low, or auto", p.Name))
+		}
 		if dup := firstDuplicate(p.Stages); dup != "" {
 			r.Warnings = append(r.Warnings, fmt.Sprintf("provider %s: stages lists %q twice", p.Name, dup))
 		}

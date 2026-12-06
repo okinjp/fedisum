@@ -55,6 +55,15 @@ type ProviderConfig struct {
 	// usable in chain order.
 	UseWhenWaitOverSec int `json:"use_when_wait_over_sec,omitempty"`
 
+	// ReasoningEffort is the reasoning_effort sent with each request:
+	// "auto" (or empty, the default) sends the preset for a known host and
+	// model (ReasoningPreset: "low" for gpt-oss on Groq) and nothing
+	// otherwise; "off" never sends it; any other value (none, minimal, low,
+	// medium, high) is sent as written. A server that does not know the
+	// parameter may answer 400, so auto sends it only where it is known to
+	// be accepted.
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+
 	MaxInputTokens  int `json:"max_input_tokens,omitempty"` // per request input budget
 	MaxOutputTokens int `json:"max_output_tokens,omitempty"`
 	TimeoutSec      int `json:"timeout_sec,omitempty"`
@@ -359,6 +368,9 @@ func (p *Provider) complete(ctx context.Context, msgs []Message, maxOut int) (*R
 		"messages":    msgs,
 		"temperature": 0.2,
 		"max_tokens":  maxOut,
+	}
+	if re := p.cfg.EffectiveReasoningEffort(); re != "" {
+		body["reasoning_effort"] = re
 	}
 	if p.cfg.JSONMode {
 		body["response_format"] = map[string]string{"type": "json_object"}
