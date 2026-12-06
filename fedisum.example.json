@@ -48,17 +48,6 @@
       "timeout_sec": 180
     },
     {
-      "name": "mistral-8b",
-      "base_url": "https://api.mistral.ai/v1",
-      "model": "ministral-8b-latest",
-      "api_key_env": "MISTRAL_API_KEY",
-      "json_mode": true,
-      "rpm": 2,
-      "max_input_tokens": 12000,
-      "max_output_tokens": 3000,
-      "timeout_sec": 180
-    },
-    {
       "name": "groq-120b",
       "base_url": "https://api.groq.com/openai/v1",
       "model": "openai/gpt-oss-120b",
@@ -68,7 +57,21 @@
       "tpm": 8000,
       "max_input_tokens": 5500,
       "max_output_tokens": 2500,
-      "timeout_sec": 120
+      "timeout_sec": 120,
+      "stages": [
+        "reduce"
+      ]
+    },
+    {
+      "name": "mistral-8b",
+      "base_url": "https://api.mistral.ai/v1",
+      "model": "ministral-8b-latest",
+      "api_key_env": "MISTRAL_API_KEY",
+      "json_mode": true,
+      "rpm": 2,
+      "max_input_tokens": 12000,
+      "max_output_tokens": 3000,
+      "timeout_sec": 180
     },
     {
       "name": "groq-qwen",

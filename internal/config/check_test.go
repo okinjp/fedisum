@@ -166,13 +166,13 @@ func TestCheckExampleConfig(t *testing.T) {
 	// Groq: 120b has max_output_tokens 2500 (reduce replies used 77-92% of
 	// 1500 with reasoning_effort low, 2026-12-06), which keeps its input
 	// budget at min(5500, 8000-2500) = 5500; 20b / qwen stay at 1500.
-	// order and stages: the recommended order 14b → 8b → 120b → qwen (all
-	// map + reduce), 20b last as a map helper for when the others are busy
+	// order and stages: map 14b → 8b → qwen → 20b, reduce 14b → 120b → 8b
+	// → qwen (120b reduce only; 20b last as a map helper when others are busy)
 	var order []string
 	for _, p := range r.Providers {
 		order = append(order, p.Config.Name+":"+p.Stages)
 	}
-	if got := strings.Join(order, " "); got != "mistral-14b:map+reduce mistral-8b:map+reduce groq-120b:map+reduce groq-qwen:map+reduce groq-20b:map" {
+	if got := strings.Join(order, " "); got != "mistral-14b:map+reduce groq-120b:reduce mistral-8b:map+reduce groq-qwen:map+reduce groq-20b:map" {
 		t.Errorf("example order: %s", got)
 	}
 	byName := map[string]ProviderCheck{}

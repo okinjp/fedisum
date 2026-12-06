@@ -268,7 +268,7 @@ Docker では `fedisum.env` を書き換えて `docker compose up -d --force-rec
 
 ### 例: Mistral + Groq の無料枠(fedisum.example.json、構成案C)
 
-例の設定は Mistral 2モデルと Groq 3モデルを全部常に参加させる構成です(docs/MODEL_ASSIGNMENT_DESIGN.md 2.3 節。構成案C の Mistral 3モデルのうち `open-mistral-nemo` は外しました。下の注記)。並び順は推奨の順番 14b → 8b → 120b(reasoning_effort low)→ qwen で、20b は枠が詰まったときの map 補助として最後に置いています(2026-12-06 の評価)。
+例の設定は Mistral 2モデルと Groq 3モデルを全部常に参加させる構成です(docs/MODEL_ASSIGNMENT_DESIGN.md 2.3 節。構成案C の Mistral 3モデルのうち `open-mistral-nemo` は外しました。下の注記)。並び順は 14b → 120b(reasoning_effort low、reduce 専用)→ 8b → qwen → 20b です。map は 14b → 8b → qwen → 20b(20b は枠が詰まったときの補助)、reduce は 14b → 120b → 8b → qwen の順に試します。120b は map で話題を落とすことがあったため reduce に回し、reduce では 8b より入力話題を多く拾いました(2026-12-06 の評価)。
 
 | name | model | 担当 | rpm / tpm | 入力 / 出力 | reasoning_effort |
 |---|---|---|---|---|---|
