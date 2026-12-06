@@ -188,3 +188,46 @@ func TestPageRequestsAllowPartialFalse(t *testing.T) {
 		}
 	}
 }
+
+// A 3xx from the API is an error, never followed (the token must not be
+// sent on to wherever the redirect points).
+func TestRedirectNotFollowed(t *testing.T) {
+	followed := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/elsewhere" {
+			followed = true
+			w.Write([]byte(`{}`))
+			return
+		}
+		http.Redirect(w, r, "/elsewhere", http.StatusFound)
+	}))
+	defer srv.Close()
+	c := New(strings.TrimPrefix(srv.URL, "http://"), "tok")
+	c.Scheme = "http"
+	_, err := c.Me(context.Background())
+	var ae *APIError
+	if !errors.As(err, &ae) || ae.Status != 302 || ae.Code != "REDIRECT" {
+		t.Errorf("err = %v, want APIError 302 REDIRECT", err)
+	}
+	if followed {
+		t.Error("redirect was followed")
+	}
+}
+
+// The default https client refuses loopback; allowPrivate lifts it.
+func TestSSRFGuard(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"id":"1","username":"dave"}`))
+	}))
+	defer srv.Close()
+	host := strings.TrimPrefix(srv.URL, "https://")
+	if _, err := New(host, "tok").Me(context.Background()); err == nil ||
+		!strings.Contains(err.Error(), "non-public") {
+		t.Errorf("guarded: err = %v, want non-public refusal", err)
+	}
+	c := NewAllowPrivate(host, "tok", true)
+	c.HTTP = srv.Client() // test CA; guard is what is under test above
+	if _, err := c.Me(context.Background()); err != nil {
+		t.Errorf("allowPrivate: %v", err)
+	}
+}

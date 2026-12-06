@@ -34,7 +34,7 @@ func TestLoadDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.Listen != "127.0.0.1:8080" || c.DB != "fedisum.db" || c.AppName != "fedisum" || c.MaxNotes != 2000 || c.MaxPeriodDays != 7 ||
-		c.RunsPerDay != 3 || !*c.IncludeHome || c.SessionDays != 30 || len(c.MasterKey) != 32 {
+		c.RunsPerDay != 3 || !*c.IncludeHome || c.SessionDays != 30 || len(c.MasterKey) != 32 || c.AllowPrivateHosts {
 		t.Errorf("defaults: %+v", c)
 	}
 	if w := c.Web.Recommended; len(w) != 1 || w[0].URL != "https://notestock.osa-p.net/" || w[0].Name != "notestock" || w[0].Description == "" {

@@ -53,7 +53,7 @@ func TestRecommendedFooter(t *testing.T) {
 				if _, err := e.st.Cleanup(e.ctx, store.Retention{Result: 5 * 24 * time.Hour}); err != nil {
 					t.Fatal(err)
 				}
-				r := e.do("GET", "/s/pub1", nil, nil)
+				r := e.do("GET", "/s/pub1", nil, nil, ck)
 				code, body = r.Code, r.Body.String()
 				if code != http.StatusGone {
 					t.Fatalf("%s: 410 page %d", c.name, code)

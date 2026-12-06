@@ -19,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"gitlab.com/okin-jp-group/fedisum/internal/netguard"
 )
 
 // UserAgent is sent with every request.
@@ -41,12 +43,46 @@ type Client struct {
 	Host  string // e.g. "misskey.io"
 	Token string
 	HTTP  *http.Client
-	// Scheme is "https" in production; tests may set "http".
+	// Scheme is "https" in production; tests may set "http" (loopback
+	// test servers). The SSRF guard applies to https only: production
+	// never sets http, and an http test client is how tests reach
+	// 127.0.0.1.
 	Scheme string
+	// AllowPrivate lifts the SSRF guard for https too
+	// (allow_private_hosts config; local development / LAN self-host).
+	AllowPrivate bool
+	// defaultTransport is the Transport New installed, so httpClient
+	// can tell a caller-replaced Transport (tests) from the default.
+	defaultTransport http.RoundTripper
 }
 
+// New returns a client whose https connections refuse non-public
+// addresses and do not follow redirects (internal/netguard).
 func New(host, token string) *Client {
-	return &Client{Host: host, Token: token, HTTP: &http.Client{Timeout: 30 * time.Second}, Scheme: "https"}
+	return NewAllowPrivate(host, token, false)
+}
+
+func NewAllowPrivate(host, token string, allowPrivate bool) *Client {
+	hc := netguard.HTTPClient(30*time.Second, allowPrivate)
+	return &Client{Host: host, Token: token, Scheme: "https", AllowPrivate: allowPrivate,
+		HTTP: hc, defaultTransport: hc.Transport}
+}
+
+// httpClient picks the client for one request. A caller-supplied HTTP
+// is used as-is; the default guarded client is swapped for a plain one
+// only in the http test shape described on Scheme.
+func (c *Client) httpClient() *http.Client {
+	if c.HTTP != nil && c.HTTP.Transport != nil && c.HTTP.Transport != c.defaultTransport {
+		return c.HTTP // caller-supplied transport (tests)
+	}
+	if c.Scheme == "http" && !c.AllowPrivate {
+		return &http.Client{Timeout: 30 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	}
+	if c.HTTP != nil {
+		return c.HTTP
+	}
+	return netguard.HTTPClient(30*time.Second, c.AllowPrivate)
 }
 
 func (c *Client) base() string { return c.Scheme + "://" + c.Host }
@@ -146,7 +182,7 @@ func (c *Client) post(ctx context.Context, path string, body map[string]any, out
 		// request bodies (and any body logging on proxies).
 		req.Header.Set("Authorization", "Bearer "+c.Token)
 	}
-	res, err := c.HTTP.Do(req)
+	res, err := c.httpClient().Do(req)
 	if err != nil {
 		return err
 	}
@@ -154,6 +190,11 @@ func (c *Client) post(ctx context.Context, path string, body map[string]any, out
 	data, err := io.ReadAll(io.LimitReader(res.Body, 16<<20))
 	if err != nil {
 		return err
+	}
+	if res.StatusCode/100 == 3 {
+		// Redirects are not followed (SSRF guard); an API answering 3xx
+		// is an error, not a place to send the token next.
+		return &APIError{Status: res.StatusCode, Code: "REDIRECT", Msg: "redirect not followed"}
 	}
 	if res.StatusCode == http.StatusTooManyRequests {
 		return &RateLimitError{RetryAfter: parseRetryAfter(res.Header.Get("Retry-After"))}

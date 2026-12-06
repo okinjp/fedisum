@@ -18,19 +18,23 @@ import (
 )
 
 type Config struct {
-	Listen           string   `json:"listen"`   // ":8080"
-	BaseURL          string   `json:"base_url"` // "https://sum.example.org"
-	DB               string   `json:"db"`       // "fedisum.db"
-	AppName          string   `json:"app_name"` // shown on MiAuth screen
-	IconURL          string   `json:"icon_url"`
-	AllowedHosts     []string `json:"allowed_hosts"`     // empty = any Misskey server
-	MaxNotes         int      `json:"max_notes"`         // default 2000
-	ChunkNotes       int      `json:"chunk_notes"`       // notes per map chunk; 0 (default) = from max_output_tokens
-	MaxPeriodDays    int      `json:"max_period_days"`   // default 7
-	RunsPerDay       int      `json:"runs_per_day"`      // per account, default 3
-	IncludeHome      *bool    `json:"include_home"`      // default true (Misskey "home" is public on profiles)
-	IncludeFollowers bool     `json:"include_followers"` // honored only with a local provider
-	SessionDays      int      `json:"session_days"`      // web login lifetime, default 30
+	Listen       string   `json:"listen"`   // ":8080"
+	BaseURL      string   `json:"base_url"` // "https://sum.example.org"
+	DB           string   `json:"db"`       // "fedisum.db"
+	AppName      string   `json:"app_name"` // shown on MiAuth screen
+	IconURL      string   `json:"icon_url"`
+	AllowedHosts []string `json:"allowed_hosts"` // empty = any Misskey server
+	// AllowPrivateHosts lifts the SSRF guard (internal/netguard) so
+	// Misskey hosts resolving to non-public addresses can be used.
+	// Local development / LAN self-hosting only; default false.
+	AllowPrivateHosts bool  `json:"allow_private_hosts"`
+	MaxNotes          int   `json:"max_notes"`         // default 2000
+	ChunkNotes        int   `json:"chunk_notes"`       // notes per map chunk; 0 (default) = from max_output_tokens
+	MaxPeriodDays     int   `json:"max_period_days"`   // default 7
+	RunsPerDay        int   `json:"runs_per_day"`      // per account, default 3
+	IncludeHome       *bool `json:"include_home"`      // default true (Misskey "home" is public on profiles)
+	IncludeFollowers  bool  `json:"include_followers"` // honored only with a local provider
+	SessionDays       int   `json:"session_days"`      // web login lifetime, default 30
 	// Retention: how long results and run records are kept (spec "保持").
 	// The 2026-11-27 key keep_raw_days is gone (intermediate data is deleted
 	// when a run ends); an old config that still has it is accepted and the

@@ -138,7 +138,10 @@ func (s *Server) Handler() http.Handler {
 	funcs["frozen"] = func() bool { return true }
 	s.tmplFrozen = template.Must(template.New("").Funcs(funcs).ParseFS(tmplFS, "templates/*.html"))
 	if s.NewClient == nil {
-		s.NewClient = misskey.New
+		allow := s.Cfg.AllowPrivateHosts
+		s.NewClient = func(host, token string) *misskey.Client {
+			return misskey.NewAllowPrivate(host, token, allow)
+		}
 	}
 	if s.MiAuthURL == nil {
 		s.MiAuthURL = func(host, session string) string {
@@ -726,7 +729,7 @@ type summaryView struct {
 }
 
 type gateView struct {
-	Active  bool // an active summary with followers-only notes (not a passive one)
+	Active  bool // an active summary (not a passive one)
 	AppName string
 	Owner   string // "@user@host" the summary belongs to
 	Host    string
@@ -736,22 +739,56 @@ type gateView struct {
 	Revoked bool   // the token was revoked (401): the registration was deleted
 }
 
-// summary renders /s/{public_id}. Active runs: anyone with the secret URL,
-// unless followers-only notes were summarized (local LLM): then only the
-// owner, logged in. Passive runs: only the requester, logged in through
-// MiAuth, with their own mutes, blocks and muted words applied to the note
-// lists. Every summary page is sent with Cache-Control: private, no-store.
+// summary renders /s/{public_id}. Every summary is owner-only: the
+// account itself for an active run, the requester (logged in through
+// MiAuth, with their own mutes applied) for a passive one. Anyone else
+// gets the gate page, and expiry is only revealed to the owner.
+// Downloads go through the same check. Every summary page is sent
+// with Cache-Control: private, no-store.
 func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 	pid := r.PathValue("pid")
 	run, err := s.Store.GetRunByPublicID(r.Context(), pid)
-	if err == nil && run.ResultExpired() {
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	// Who the summary belongs to, for the gate page and the login form.
+	var ownerAcct, ownerHost string
+	if run.Mode == store.ModePassive {
+		u, err := s.Store.GetPassiveUser(r.Context(), run.AccountID)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		ownerAcct, ownerHost = "@"+u.Username+"@"+u.Host, u.Host
+	} else {
+		owner, err := s.Store.GetAccount(r.Context(), run.AccountID)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		ownerAcct, ownerHost = "@"+owner.Username+"@"+owner.Host, owner.Host
+	}
+	gate := gateView{Active: run.Mode != store.ModePassive, AppName: s.Cfg.AppName,
+		Owner: ownerAcct, Host: ownerHost, Next: "/s/" + pid}
+	a := s.account(r)
+	if a == nil || !s.owns(r.Context(), a, run) {
+		status := http.StatusUnauthorized
+		if a != nil {
+			gate.Other = "@" + a.Username + "@" + a.Host
+			status = http.StatusForbidden
+		}
+		s.renderStatus(w, r, status, "gate.html", gate)
+		return
+	}
+	if run.ResultExpired() {
 		// the result's retention term passed: it is gone, say so (410)
 		s.renderStatus(w, r, http.StatusGone, "expired.html", map[string]any{"AppName": s.Cfg.AppName, "Days": s.resultDays()})
 		return
 	}
-	if err != nil || !run.ResultJSON.Valid {
+	if !run.ResultJSON.Valid {
 		http.NotFound(w, r)
 		return
 	}
@@ -770,40 +807,7 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 	if view.MadeMs == 0 {
 		view.MadeMs = run.CreatedMs
 	}
-	if run.Mode != store.ModePassive && s.privateResult(&res) {
-		owner, err := s.Store.GetAccount(r.Context(), run.AccountID)
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		gate := gateView{Active: true, AppName: s.Cfg.AppName, Owner: "@" + owner.Username + "@" + owner.Host, Host: owner.Host, Next: "/s/" + pid}
-		if a := s.account(r); a == nil || a.ID != owner.ID {
-			status := http.StatusUnauthorized
-			if a != nil {
-				gate.Other = "@" + a.Username + "@" + a.Host
-				status = http.StatusForbidden
-			}
-			s.renderStatus(w, r, status, "gate.html", gate)
-			return
-		}
-	}
 	if run.Mode == store.ModePassive {
-		u, err := s.Store.GetPassiveUser(r.Context(), run.AccountID)
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		gate := gateView{AppName: s.Cfg.AppName, Owner: "@" + u.Username + "@" + u.Host, Host: u.Host, Next: "/s/" + pid}
-		a := s.account(r)
-		if a == nil || !strings.EqualFold(a.Host, u.Host) || !strings.EqualFold(a.Username, u.Username) {
-			status := http.StatusUnauthorized
-			if a != nil {
-				gate.Other = "@" + a.Username + "@" + a.Host
-				status = http.StatusForbidden
-			}
-			s.renderStatus(w, r, status, "gate.html", gate)
-			return
-		}
 		f, err := s.filters(r.Context(), a)
 		if err != nil {
 			if misskey.IsTokenRevoked(err) {
@@ -833,7 +837,7 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 			return f.HidesNote(n.MuteNote())
 		})
 	}
-	if a := s.account(r); a != nil && (run.State == store.StateDone || run.State == store.StateFailed) && s.owns(r.Context(), a, run) {
+	if run.State == store.StateDone || run.State == store.StateFailed {
 		view.DeleteURL = "/s/" + pid + "/delete"
 		view.CSRF = s.csrfToken(r)
 	}
@@ -845,25 +849,6 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 	}
 	view.DownloadURL = "/s/" + pid
 	s.render(w, r, "summary.html", view)
-}
-
-// privateResult reports whether an active result contains followers-only
-// notes. Results saved before 2026-11-28 have no flag; they are treated as
-// private when the current configuration can summarize followers-only notes
-// (include_followers with a local provider), as they may contain some.
-func (s *Server) privateResult(res *pipeline.Result) bool {
-	if res.Private != nil {
-		return *res.Private
-	}
-	if !s.Cfg.IncludeFollowers {
-		return false
-	}
-	for _, p := range s.Cfg.Providers {
-		if p.Local {
-			return true
-		}
-	}
-	return false
 }
 
 // renderStatus renders a page with the visitor's theme on <html

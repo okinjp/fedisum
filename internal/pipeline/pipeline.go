@@ -50,6 +50,9 @@ type Options struct {
 	// ExcerptChars is how much of each note's text a result keeps
 	// (retention.excerpt_chars, default 40).
 	ExcerptChars int
+	// AllowPrivateHosts lifts the SSRF guard on Misskey connections
+	// (allow_private_hosts config).
+	AllowPrivateHosts bool
 }
 
 type Engine struct {
@@ -87,7 +90,10 @@ func (e *Engine) defaults() {
 		e.Opt.NotifyHeader = "不在中のまとめ"
 	}
 	if e.NewClient == nil {
-		e.NewClient = misskey.New
+		allow := e.Opt.AllowPrivateHosts
+		e.NewClient = func(host, token string) *misskey.Client {
+			return misskey.NewAllowPrivate(host, token, allow)
+		}
 	}
 	if e.NewMastodon == nil {
 		e.NewMastodon = mastodon.New
