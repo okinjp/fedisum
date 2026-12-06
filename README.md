@@ -25,6 +25,8 @@ cp fedisum.example.json fedisum.json       # base_url と providers を編集
 
 リバースプロキシ(Caddy / nginx)で HTTPS を終端し、`base_url` をその URL にする。
 
+更新するときは、先にバックアップを取ってから `./fedisum migrate -dry-run` で内容を確かめてください。手順・ダウングレード非対応・版ごとの変更点は [UPGRADING.md](UPGRADING.md) にあります。
+
 cron だけで動かす場合は `serve` の代わりに Web を別に立て、`fedisum work -for 50s` を毎分実行してもよい。`serve` と cron の `work` を同時に動かしても、同じ run のステップやメンションを二重に処理しません(run はリース、メンションは処理中の記録で排他。DM は1回だけ送る)。
 
 定時実行(決まった時刻に自動でまとめる)は v1 にはありません。
