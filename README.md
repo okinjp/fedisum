@@ -70,7 +70,7 @@ passive は期間内の全フォロー先を通して新しい順に最大 `max_
 ## 処理の流れ
 
 - active: `queued → fetching(timeline を100件ずつ遡る) → mentions → screening(users/show で #nobot 確認) → chunking → mapping(チャンクごとに LLM) → reducing → delivering(bot からのダイレクト投稿) → done`
-- passive: `queued → following(users/following を100件ずつ) → followee_notes(フォロー先1人の users/notes 1ページずつ。進捗はフォロー先ごとに DB) → screening → …(以降 active と共通) → delivering(メンションへの specified 返信 + 登録リンク) → done`。フォロー一覧が非公開なら説明と登録リンクを返して終了
+- passive: `queued → following(users/following を100件ずつ) → followee_notes(フォロー先1人の users/notes 1ページずつ。進捗はフォロー先ごとに DB) → screening → …(以降 active と共通) → delivering(メンションへの specified 返信 + 登録リンク) → done`。フォロー一覧が非公開設定なら(サーバーが一覧を返しても使わず)説明と登録リンクを返して終了
 
 各ステップは短く冪等で、状態は DB にある。LLM の予算切れや 429 は失敗に数えず、再開時刻まで待つ。期間は [開始, 終了) の半開区間。
 
@@ -273,7 +273,7 @@ Docker では `fedisum.env` を書き換えて `docker compose up -d --force-rec
 - bot と同じサーバーのアカウントで未登録なら passive(他サーバーのアカウントは登録リンクのみ。既定。`bot.passive: false` で無効化すると登録リンクだけを返す): bot のサーバー上で本人のフォロー一覧(`bot.max_following`、既定 500 人まで)と各フォロー先のノートから作る。対象はメンションした本人だけ
   - 期間: メンションの「3時間」「2日」「12h」など → 無ければ本人の直前の投稿以降(下限 1時間) → それも無ければ 24時間。いずれも `max_period_days` が上限
   - 返信: 要約 + カバー率 +「投稿リストの閲覧には登録が必要です」と登録リンク(ログイン後そのまとめページへ戻る)
-  - フォロー一覧が非公開(`followingVisibility`)なら、その旨と登録リンクを返す
+  - フォロー一覧が非公開(`followingVisibility` が `public` でない)なら、サーバーが一覧を返しても使わず、その旨と登録リンクを返す。設定値を返さないサーバーでは `users/following` の `FORBIDDEN` で判定する
 - 本人の特定は (ホームサーバー, username)。リモートユーザーは自分のサーバーの MiAuth 登録リンクへ案内される
 - 返信はすべて `specified`(本人だけに見える)でメンションへのリプライ。bot 起動の実行は通知(`notifications/create`)を送らず、返信で完了を知らせる
 - 初回起動時はそれまでのメンションを処理しない。処理済みメンションは DB に記録し二重返信を防ぐ

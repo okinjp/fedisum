@@ -447,6 +447,17 @@ type Following struct {
 	Followee   *User  `json:"followee"`
 }
 
+// FollowingHidden reports whether the user's followingVisibility setting
+// says the follow list is not public ("private", "followers", ...). An
+// empty value means the server did not report the setting; that is not
+// treated as hidden here, and the server's own enforcement (a FORBIDDEN
+// from users/following) decides instead. Some servers return the list
+// even when the setting hides it, so callers that must honor the setting
+// check this before reading users/following.
+func (u User) FollowingHidden() bool {
+	return u.FollowingVisibility != "" && u.FollowingVisibility != "public"
+}
+
 // IsForbidden reports a FORBIDDEN API error, which users/following returns
 // when the user hides their follow list (followingVisibility).
 func IsForbidden(err error) bool {
