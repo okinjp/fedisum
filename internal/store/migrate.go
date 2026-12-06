@@ -58,8 +58,10 @@ type Querier interface {
 const BaselineVersion = 1
 
 // steps are the versioned changes after the baseline, in version order
-// (2, 3, ...). None yet.
-var steps []Step
+// (2, 3, ...).
+var steps = []Step{
+	{Version: 2, Name: "per-device tokens and Mastodon OAuth", Up: stepTokens},
+}
 
 // SchemaVersion is the newest schema version this build knows.
 func SchemaVersion() int { return latestVersion(steps) }

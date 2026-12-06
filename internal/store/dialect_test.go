@@ -279,8 +279,8 @@ func TestSchemaTextType(t *testing.T) {
 	for _, cs := range cols {
 		n += len(cs)
 	}
-	if n != 11 {
-		t.Errorf("textColumns: %d columns, want 11 (%v)", n, cols)
+	if n != 15 {
+		t.Errorf("textColumns: %d columns, want 15 (%v)", n, cols)
 	}
 	for table, col := range map[string]string{
 		"runs": "result_json", "accounts": "filters_json",

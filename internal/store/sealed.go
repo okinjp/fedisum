@@ -20,6 +20,10 @@ type SealedColumn struct {
 var SealedColumns = []SealedColumn{
 	{Table: "accounts", Key: "id", Col: "token_enc"},
 	{Table: "accounts", Key: "id", Col: "filters_json", PlainPrefix: "{"},
+	{Table: "account_tokens", Key: "id", Col: "token_enc"},
+	{Table: "token_revocations", Key: "id", Col: "token_enc"},
+	{Table: "oauth_apps", Key: "host", Col: "client_secret_enc"},
+	{Table: "oauth_states", Key: "state", Col: "verifier_enc"},
 }
 
 // Name is "table.column".

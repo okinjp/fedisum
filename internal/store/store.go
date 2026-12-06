@@ -160,10 +160,11 @@ CREATE TABLE IF NOT EXISTS run_quota (
 CREATE TABLE IF NOT EXISTS web_sessions (
   id VARCHAR(64) PRIMARY KEY,
   account_id VARCHAR(32) NOT NULL,
+  token_id VARCHAR(32),
   created_ms BIGINT NOT NULL,
   expires_ms BIGINT NOT NULL
 );
-`
+` + tokensDDL
 
 // migrations upgrade databases created by older versions. Each probe is a
 // query that fails while the change is missing; the statements are plain
@@ -851,8 +852,15 @@ func (s *Store) DeleteAccount(ctx context.Context, id string) error {
 	if err := deleteRunsOf(ctx, tx, id); err != nil {
 		return err
 	}
+	// every token of the account is revoked on its server right away
+	// (the revoker runs from the work loop); the account goes first in
+	// this transaction, so a step still running stops at errOwnerGone
+	if _, err := tx.ExecContext(ctx, `INSERT INTO token_revocations(id,host,api,token_enc,token_hash,due_ms,attempts,created_ms) SELECT t.id,a.host,a.api,t.token_enc,t.token_hash,?,0,? FROM account_tokens t JOIN accounts a ON a.id=t.account_id WHERE t.account_id=? AND NOT EXISTS (SELECT 1 FROM token_revocations r WHERE r.id=t.id)`, Now(), Now(), id); err != nil {
+		return err
+	}
 	for _, q := range []string{
 		`DELETE FROM web_sessions WHERE account_id=?`,
+		`DELETE FROM account_tokens WHERE account_id=?`,
 		`DELETE FROM accounts WHERE id=?`,
 	} {
 		if _, err := tx.ExecContext(ctx, q, id); err != nil {

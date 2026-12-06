@@ -70,7 +70,8 @@ const ErrMoved = "moved: dropped while moving servers"
 // before what refers to them; the schema declares no foreign keys, but a
 // reader of a partial import should never see a run without its owner).
 var exportTables = []string{
-	"accounts", "passive_users", "runs", "run_quota",
+	"accounts", "account_tokens", "token_revocations", "oauth_apps",
+	"passive_users", "runs", "run_quota",
 	"run_notes", "run_chunks", "run_followees",
 	"bot_state", "bot_seen", "author_cache", "llm_state",
 }
@@ -81,6 +82,7 @@ var exportTables = []string{
 var notExported = map[string]string{
 	"web_sessions":    "logins: users sign in again on the new server",
 	"miauth_sessions": "sign-ins in progress (15 minutes)",
+	"oauth_states":    "OAuth sign-ins in progress (10 minutes)",
 	"schema_meta":     "the schema version of this database; the importing server's Migrate sets its own",
 }
 

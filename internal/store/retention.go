@@ -237,6 +237,12 @@ func (s *Store) Cleanup(ctx context.Context, keep Retention) (CleanupStats, erro
 		{&st.Orphans, `DELETE FROM run_followees WHERE run_id NOT IN (SELECT id FROM runs WHERE state NOT IN ('done','failed'))`, nil},
 		{&st.Orphans, `DELETE FROM web_sessions WHERE expires_ms < ? OR account_id NOT IN (SELECT id FROM accounts)`, []any{now}},
 		{nil, `DELETE FROM miauth_sessions WHERE created_ms < ?`, []any{now - miauthKeep.Milliseconds()}},
+		{nil, `DELETE FROM oauth_states WHERE created_ms < ?`, []any{now - OAuthStateTTL.Milliseconds()}},
+		// tokens of a deleted account (DeleteAccount queues them for
+		// revocation first; this catches what a crash left behind), and
+		// revocations that kept failing past RevokeKeep
+		{&st.Orphans, `DELETE FROM account_tokens WHERE account_id NOT IN (SELECT id FROM accounts)`, nil},
+		{nil, `DELETE FROM token_revocations WHERE created_ms < ?`, []any{now - RevokeKeep.Milliseconds()}},
 		{nil, `DELETE FROM run_quota WHERE created_ms < ?`, []any{now - quotaKeep.Milliseconds()}},
 		{nil, `DELETE FROM bot_seen WHERE created_ms < ?`, []any{now - BotSeenKeep.Milliseconds()}},
 		{nil, `DELETE FROM author_cache WHERE fetched_ms < ?`, []any{now - AuthorCacheKeep.Milliseconds()}},

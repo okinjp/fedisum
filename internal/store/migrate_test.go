@@ -3,7 +3,9 @@ package store
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,7 +69,7 @@ func TestUpgradeFrom1a75ece(t *testing.T) {
 	s := openFixture(t, "upgrade_from_1a75ece.sql")
 
 	p, err := s.PlanMigration(ctx)
-	if err != nil || p.Current != 0 || !p.Baseline || p.Target != SchemaVersion() || len(p.Steps) != 0 {
+	if err != nil || p.Current != 0 || !p.Baseline || p.Target != SchemaVersion() || len(p.Steps) != len(steps) {
 		t.Fatalf("plan before: %+v %v", p, err)
 	}
 	before := sqliteSchema(t, s)
@@ -78,8 +80,28 @@ func TestUpgradeFrom1a75ece(t *testing.T) {
 	if err := s.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if v, _ := metaRow(t, s); v != 1 {
-		t.Fatalf("version after baseline: %d", v)
+	if v, _ := metaRow(t, s); v != SchemaVersion() {
+		t.Fatalf("version after migrate: %d", v)
+	}
+	// step 2: the account's token became a device-less token, sessions
+	// have token_id (NULL until a device claims them)
+	var tokEnc, accEnc string
+	var dev sql.NullString
+	if err := s.DB.QueryRow(`SELECT t.token_enc, t.device_id, a.token_enc FROM account_tokens t JOIN accounts a ON a.id=t.account_id WHERE t.account_id='acc-old'`).Scan(&tokEnc, &dev, &accEnc); err != nil ||
+		tokEnc != accEnc || dev.Valid {
+		t.Errorf("account_tokens copy: %v dev=%v same=%v", err, dev, tokEnc == accEnc)
+	}
+	var sessTok sql.NullString
+	if err := s.DB.QueryRow(`SELECT token_id FROM web_sessions WHERE id='sess-old'`).Scan(&sessTok); err != nil || sessTok.Valid {
+		t.Errorf("web_sessions.token_id: %v %v", sessTok, err)
+	}
+	// the step is idempotent: run again, nothing doubles
+	if err := stepTokens(ctx, s, s.DB); err != nil {
+		t.Fatal(err)
+	}
+	var nt int
+	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM account_tokens`).Scan(&nt); err != nil || nt != 1 {
+		t.Errorf("account_tokens after a second run: %d %v", nt, err)
 	}
 
 	// new columns with their defaults
@@ -155,13 +177,13 @@ func TestUpgradeFrom1a75ece(t *testing.T) {
 	// the second Migrate does nothing
 	_, ms := metaRow(t, s)
 	after := sqliteSchema(t, s)
-	if p, err := s.PlanMigration(ctx); err != nil || p.Current != 1 || p.Baseline || len(p.Steps) != 0 {
+	if p, err := s.PlanMigration(ctx); err != nil || p.Current != SchemaVersion() || p.Baseline || len(p.Steps) != 0 {
 		t.Errorf("plan after: %+v %v", p, err)
 	}
 	if err := s.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if v, ms2 := metaRow(t, s); v != 1 || ms2 != ms || sqliteSchema(t, s) != after {
+	if v, ms2 := metaRow(t, s); v != SchemaVersion() || ms2 != ms || sqliteSchema(t, s) != after {
 		t.Errorf("second Migrate changed something: version %d, updated %d -> %d", v, ms, ms2)
 	}
 }
@@ -218,15 +240,16 @@ func TestMigrateRefusesNewerDatabase(t *testing.T) {
 func TestMigrateSteps(t *testing.T) {
 	ctx := context.Background()
 	s := openFixture(t, "upgrade_from_1a75ece.sql")
+	base := SchemaVersion() // this build's own steps run first
 	var ran2 atomic.Int32
-	step2 := Step{Version: 2, Name: "dummy", Up: func(ctx context.Context, s *Store, q Querier) error {
+	step2 := Step{Version: base + 1, Name: "dummy", Up: func(ctx context.Context, s *Store, q Querier) error {
 		ran2.Add(1)
 		_, err := q.ExecContext(ctx, s.Dialect.Upsert("bot_state", []string{"k", "v"}, []string{"k"}), "step2", "x")
 		return err
 	}}
-	st := []Step{step2}
+	st := append(steps[:len(steps):len(steps)], step2)
 	p, err := s.planMigration(ctx, st)
-	if err != nil || !p.Baseline || p.Target != 2 || len(p.Steps) != 1 || p.Steps[0].Name != "dummy" {
+	if err != nil || !p.Baseline || p.Target != base+1 || len(p.Steps) != len(st) || p.Steps[len(st)-1].Name != "dummy" {
 		t.Fatalf("plan: %+v %v", p, err)
 	}
 	for i := 0; i < 2; i++ {
@@ -234,28 +257,28 @@ func TestMigrateSteps(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if v, _ := metaRow(t, s); v != 2 || ran2.Load() != 1 {
+	if v, _ := metaRow(t, s); v != base+1 || ran2.Load() != 1 {
 		t.Fatalf("version %d, step ran %d times", v, ran2.Load())
 	}
 	if v, err := s.GetKV(ctx, "step2"); err != nil || v != "x" {
 		t.Errorf("step 2 wrote nothing: %v", err)
 	}
-	// this build (without step 2) refuses the database now
+	// this build (without the dummy step) refuses the database now
 	if err := s.Migrate(ctx); !errors.Is(err, ErrSchemaTooNew) {
 		t.Errorf("older build: %v", err)
 	}
 
 	// a failing step: its writes and its version roll back
-	step3 := Step{Version: 3, Name: "broken", Up: func(ctx context.Context, s *Store, q Querier) error {
+	step3 := Step{Version: base + 2, Name: "broken", Up: func(ctx context.Context, s *Store, q Querier) error {
 		if _, err := q.ExecContext(ctx, s.Dialect.Upsert("bot_state", []string{"k", "v"}, []string{"k"}), "step3", "x"); err != nil {
 			return err
 		}
 		return errors.New("boom")
 	}}
-	if err := s.migrate(ctx, []Step{step2, step3}); err == nil || !strings.Contains(err.Error(), "step 3 (broken)") {
+	if err := s.migrate(ctx, append(st[:len(st):len(st)], step3)); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("step %d (broken)", base+2)) {
 		t.Fatalf("failing step: %v", err)
 	}
-	if v, _ := metaRow(t, s); v != 2 {
+	if v, _ := metaRow(t, s); v != base+1 {
 		t.Errorf("version after a failed step: %d", v)
 	}
 	if v, err := s.GetKV(ctx, "step3"); err != nil || v != "" {
@@ -263,7 +286,7 @@ func TestMigrateSteps(t *testing.T) {
 	}
 
 	// misnumbered steps are a programming error
-	if err := s.migrate(ctx, []Step{{Version: 3, Name: "gap", Up: step2.Up}}); err == nil {
+	if err := s.migrate(ctx, append(steps[:len(steps):len(steps)], Step{Version: base + 2, Name: "gap", Up: step2.Up})); err == nil {
 		t.Error("a gap in step versions must be refused")
 	}
 }
