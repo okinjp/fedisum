@@ -514,3 +514,33 @@ local をチェーン先頭に置くと全リクエストが local へ行く
    設定に追加するか。
 7. structured outputs（JSON schema）のような
    プロバイダ固有機能をどこまで使うか。
+8. OpenCode Zen の有料 DeepSeek を控えとして参加させるか
+   （5 節。無料枠は API として使えないため対象外）。
+
+## 5. OpenCode の無料枠（DeepSeek 等）は参加できるか（2026-12-06 追記）
+
+結論: 無料枠は fedisum のプロバイダとしては参加できない。
+有料の Zen（Console）経由なら通常の OpenAI 互換プロバイダ
+として参加できる。
+
+- 無料モデル（`deepseek-v4.1-flash-free` 等）は OpenCode の
+  アプリ内でのみ使える。外部から API として呼ぶとゲートウェイが
+  「OpenCode's free tier can only be used from within OpenCode」
+  と拒否する（2026-10 の実測報告）。fedisum から OpenCode CLI を
+  子プロセスとして叩く形は、この制限の回避になるうえ、
+  日次上限が非公開・動的で、無料ロスター自体が期間限定で
+  入れ替わるため、サービスの裏側に置くには不安定すぎる。
+- 学習・保持はモデルごとに違う。DeepSeek V4.1 Flash Free と
+  Hy4 Flash Free は zero retention・学習なしと明記されているが、
+  Big Pickle や MiMo 系、Nemotron 系は「収集データがモデル改善に
+  使われることがある」側。無料枠全体が学習なしなのではない。
+- 有料 Zen の `deepseek-v4.1-flash` は API キーで呼べる通常の
+  プロバイダで、zero retention。価格は時期により
+  $0.12/$0.48〜$0.30/$1.20（入力/出力、100万トークンあたり）
+  の報告がある。標準 run（入力約70,000、出力約10,000トークン）
+  なら1回あたり数円未満で、Mistral の月次枠が読めない問題への
+  保険として現実的。大きな文脈枠を持つが、引用の正確さのため
+  チャンク分割自体は維持する前提。
+- 参加させるなら構成案Cの控え（reduce の第二候補、または
+  Mistral 停止時の map 代替）として置くのが自然。品質は
+  日本語TL評価（2.6 節）で実測してから決める。
