@@ -49,6 +49,15 @@ type Config struct {
 }
 
 func Load(path string) (*Config, error) {
+	return load(path, os.Getenv, true)
+}
+
+// load is Load with the environment lookup and the requirement that the
+// secret environment variables are set made explicit. Check (check.go)
+// loads with requireEnv=false so it can show the effective config before
+// the secrets are in place; a secret that is set but malformed is an
+// error either way.
+func load(path string, getenv func(string) string, requireEnv bool) (*Config, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -120,16 +129,18 @@ func Load(path string) (*Config, error) {
 			return nil, fmt.Errorf("config: no provider serves the %s step (check stages)", st)
 		}
 	}
-	raw := os.Getenv("FEDISUM_SECRET")
-	if raw == "" {
+	raw := getenv("FEDISUM_SECRET")
+	if raw == "" && requireEnv {
 		return nil, errors.New("FEDISUM_SECRET is not set (generate with: fedisum genkey)")
 	}
-	key, err := base64.StdEncoding.DecodeString(raw)
-	if err != nil || len(key) < 32 {
-		return nil, errors.New("FEDISUM_SECRET must be base64 of at least 32 bytes")
+	if raw != "" {
+		key, err := base64.StdEncoding.DecodeString(raw)
+		if err != nil || len(key) < 32 {
+			return nil, errors.New("FEDISUM_SECRET must be base64 of at least 32 bytes")
+		}
+		c.MasterKey = key
 	}
-	c.MasterKey = key
-	for _, p := range strings.Split(os.Getenv("FEDISUM_SECRET_PREVIOUS"), ",") {
+	for _, p := range strings.Split(getenv("FEDISUM_SECRET_PREVIOUS"), ",") {
 		if p = strings.TrimSpace(p); p == "" {
 			continue
 		}
@@ -143,8 +154,8 @@ func Load(path string) (*Config, error) {
 		if c.Bot.Host == "" || c.Bot.TokenEnv == "" {
 			return nil, errors.New("config: bot.host and bot.token_env are required")
 		}
-		c.Bot.Token = os.Getenv(c.Bot.TokenEnv)
-		if c.Bot.Token == "" {
+		c.Bot.Token = getenv(c.Bot.TokenEnv)
+		if c.Bot.Token == "" && requireEnv {
 			return nil, fmt.Errorf("config: env %s is empty", c.Bot.TokenEnv)
 		}
 		if c.Bot.PollSec == 0 {
