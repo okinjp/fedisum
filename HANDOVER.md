@@ -5,27 +5,95 @@
 
 ## 状態
 
-- GitLab 上の main は `ffeff3b` でクリーン。未コミット・未push の作業は
-  リポジトリ内には無い
-- **向こうの手元に未push の作業がある** (おき経由の情報):
-  Mastodon API サポート。その一部は fediprobe の仕様確定待ちだった
+- GitLab 上の main は `ffeff3b` でクリーン
+- 向こうの手元に未push のコミットが3つある (2026-12-06 おき経由で
+  ハッシュと要約を受領。要約は下に転記)。差分そのものはまだ届いていない
 
-## 注意: 未push分は再実装しない
+## 未push コミット (要約の転記)
 
-未push の差分がこちらに届く前に Mastodon API サポートを書き始めると、
-向こうが戻ったときに差分が衝突する。だからこの件は:
+### b8ff443 — Reader 抽象化と通知の bot 必須化
 
-- 未push差分が push されるか、おき経由で渡されるまでは着手しない
-- 待ち条件だった fediprobe 側の仕様確定は済んだ (schema 1 確定、
-  fediprobe リポジトリの HANDOVER.md 参照)。残る待ちは差分そのものだけ
+- `internal/fedi`: Reader (Me / Home / Mentions / Authors、読み取り専用) と
+  Page / Item 型。エラー判定 IsAuthError / IsTokenRevoked / RetryAfter を
+  API 非依存に
+- `internal/fedi/mkreader`: Misskey 実装。「最終ページ」の判定
+  (allowPartial:false 前提) もここへ移動
+- pipeline: fetching / mentions / screening が fedi.Reader 経由に。
+  passive は bot クライアントをそのまま使う
+- アプリ通知の廃止: notifications/create を削除。bot なしでは完了も遅延も
+  通知しない。MiAuth は bot なしでも read:account だけ
+- 文書: README に「利用者への通知には bot の設定が必要です」。spec も更新
+- テスト: エラー判定、ページ組み立て、最終ページ判定を追加。
+  e2e は「bot なしでは通知しない」に変更
+
+### 7291b23 — Mastodon 読み取り (internal/mastodon、読み取り専用)
+
+- 使うのは timelines/home、notifications?types[]=mention、
+  verify_credentials、accounts?id[] (4.3以降)、accounts/:id
+- ページ送りは Link ヘッダーの next。429 は Retry-After →
+  X-RateLimit-Reset の順で待ち時間を決める
+- 正規化 (norm.FromStatus):
+  - HTML → テキストは新しい htmltext で (標準ライブラリのみ。
+    省略表示のリンクも URL 全文に戻る)
+  - ブーストは元の投稿に畳み、spoiler_text を CW、画像の説明を alt に
+  - フィルター: hide は捨てる (期間判定には数える)。warn / blur は
+    フィルター名を CW に
+  - 公開範囲: unlisted・public_unlisted → home、private → followers、
+    direct → specified。limited・mutual・不明は除外
+  - kmyblue の login: include_home に従って要約し、含んだらページは
+    本人ログインが必要
+  - 反応数は favourites_count と emoji_reactions の合計
+  - #nobot はプロフィールの HTML をテキストにしてから判定
+- fedi/mdreader: 1ページ40件で、next が無ければ終端。作者の問い合わせは
+  accounts?id[] を40件ずつ。404 などが返ったら1件ずつに切り替え、
+  以後は一括の方を試さない
+- 実機で確かめること (未確認として残っている):
+  - Fedibird の emoji_reactions にお気に入りも含まれていて、
+    二重に数えていないか
+  - accounts?id[] に一度に渡せる件数 (公式に上限の記載がないので40にした)
+
+### 0a0043c — DB・振り分け・feed_short・e2e
+
+- DB: accounts.api (既定 misskey) と runs.feed_short を追加。既存の
+  probe + ALTER 方式なので SQLite でも MySQL でもそのまま上がる
+- 振り分け: api=mastodon のアカウントは mdreader、それ以外は mkreader。
+  知らない api の値は設定エラーとして扱い、リトライしない
+- 期間の頭まで届かないとき: ページの終端が期間の途中で来たら feed_short
+  を立てる。stats.feed_from_ms には取れた中で一番古いノートの時刻を入れる
+  (passive は対象外)。まとめページと Markdown 出力に
+  「○時 より前のノートは、サーバーのホームタイムラインに残っていなかった
+  ため含まれていません。」を出す。JSON では feed_from
+- e2e (偽 Mastodon): 120分ぶんで終わるフィードに対して300分前から実行。
+  確かめたこと: Link ヘッダーで3ページ読む / hide フィルターは除外 /
+  limited は非公開として数える / ブーストを畳む / login を含むとページが
+  本人限定になる / 言語は source.language / direct のメンションは非表示 /
+  feed_from_ms / last_until が進む / Misskey クライアントは呼ばれない
+
+### 残り (ログインまわり、fediprobe 待ちだったもの)
+
+- OAuth ログイン (oauth_apps / oauth_states)
+- ログイン欄
+- 登録解除時の revoke
+- Web 側のミュート取得は Misskey 専用のまま (Mastodon のアカウントは
+  passive にならないので影響なし)
+
+## てんぷろん側の判断 (2026-12-06)
+
+- 待ち条件だった fediprobe の仕様確定は済んだ (schema 1 確定。
+  Resolve が OAuth エンドポイントと PKCE 有無を返す。fediprobe の
+  HANDOVER.md 参照)。残りのログインまわりは、その意味では着手可能
+- ただしログインまわりは上記3コミット (特に accounts.api と fedi 抽象)
+  の上に載る作業なので、**未push差分が届く前に main から書き始めない**。
+  届いたら、その上にログインまわりを引き継ぐのが安全な順序
+- 未push差分の受け取り方: 向こうが戻ったら push してもらうのが第一。
+  それが難しい場合は patch / bundle の形で おき 経由で渡してもらえれば
+  こちらで取り込める
 
 ## fedisum 本体に残っている明記された未実装 (README「未実装」節)
 
-- 実サーバーでの確認: passive (users/following の FORBIDDEN、リモート依頼者の
-  カバー率、users/notes のページングと新しい順の打ち切り)、
+- 実サーバーでの確認: passive (users/following の FORBIDDEN、リモート
+  依頼者のカバー率、users/notes のページングと新しい順の打ち切り)、
   リノートミュート・チャンネルミュートの反映
-- MySQL の実 DB での確認 (export の CONSISTENT SNAPSHOT・import・rekey・
-  freeze は SQLite でのみ確認済み)
+- MySQL の実 DB での確認 (export の CONSISTENT SNAPSHOT・import・
+  rekey・freeze は SQLite でのみ確認済み)
 - passive: AI 学習拒否フラグでの著者除外 (API では判定不可と判明済み)
-
-これらは Mastodon 件とは別枠で、着手するかどうかは おき と相談して決める。
