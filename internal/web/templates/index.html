@@ -73,7 +73,7 @@
 {{if .Next}}<input type="hidden" name="next" value="{{.Next}}">{{end}}
 <button class="pri"{{if frozen}} disabled{{end}}>ログイン</button>
 </form>
-<p class="muted">{{if .Passive}}求める権限は読み取りだけです。Misskey では「アカウントの情報を見る」「ミュートを見る」「ブロックを見る」「チャンネルを見る」(ミュート・ブロック・チャンネルミュートは、簡易モードのまとめの投稿リストに反映するために使います)、Mastodon 系ではアカウント・投稿・通知・フィルターの読み取りです。{{else}}求める権限は読み取りだけです(Misskey は「アカウントの情報を見る」、Mastodon 系はアカウント・投稿・通知・フィルターの読み取り)。{{end}}投稿や書き込みはしません。</p>
+<p class="muted">{{if .Passive}}求める権限は読み取りだけです。Misskey では「アカウントの情報を見る」「ミュートを見る」「ブロックを見る」「チャンネルを見る」、Mastodon 系ではアカウント・投稿・通知・フィルターの読み取りです。{{else}}求める権限は読み取りだけです。{{end}}投稿や書き込みはしません。</p>
 </div>
 {{end}}
 {{template "foot"}}
