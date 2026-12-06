@@ -13,7 +13,9 @@
 >   - 逃げ道は全体設定 `parallel`(任意、0=自動、1=従来の1件ずつ)だけ(6.4 節)。`use_when_wait_over_sec` は互換のため従来どおり読むが、構成案C では使わない。
 >   - サンプル (fedisum.example.json) を構成案C(Mistral 3 + Groq 3)に差し替え。Groq の数値は公式 Free プランの表で確認、Mistral の rpm と nemo の可用性は「要確認」(README の例の節)。
 >     2026-12-06 追記: open-mistral-nemo は現在 ministral-8b に転送され、枠も共有する(実測)ため、サンプルから外して Mistral 2 + Groq 3 にした。
->   - 未実装のまま: ワーカープール(LLM_PARALLEL 第1段階、run 間の並行)、DB チャンク claim(第3段階)、日次予算の追跡と reduce 温存(MODEL_ASSIGNMENT 2.8、4 節の判断待ち)、ministral-3b の参加、daily 枠の確保、取得ゲート、`reasoning_effort` / `extra_body`、未知キーの検出、ペーシングのプロセス間共有。
+>   - 2026-12-06 夜 実装済み(Groq gpt-oss の low 再評価を受けて): `reasoning_effort` の送信。6.2 節の「専用キーは増やさない(モデル名パターンのプリセット + 汎用 `extra_body`)」から変更し、プロバイダごとの任意キー `reasoning_effort` を1つ足した: `auto`(既定。既知ホストとモデル名の組のプリセットだけ送る。現在は `api.groq.com` × `gpt-oss` → `low`)/ `off`(送らない)/ `none`・`minimal`・`low`・`medium`・`high`(そのまま送る)。理由: 判定はモデル名だけでなくホストとの組で行う必要があり(パラメータを知らないローカルの OpenAI 互換サーバーで 400)、上書きと無効化の手段が要る。任意の本文を差し込める `extra_body` より、値を検査できる1キーのほうが誤設定に強い。省略で自動なので、必須で書く項目は増えていない。プリセットが効いたことは起動時ログと `fedisum check` の表に出す(6.2 節の「見えない魔法にしない」)。gpt-oss のプリセットに `none` は入れない(400)。qwen3.8-27b にはプリセットなし(Groq の既定が none)。
+>     あわせて: サンプルの groq-120b の `max_output_tokens` を 2500 に(入力枠は min(5500, 8000−2500)=5500 のまま。20b は 1500)、サンプルの並びを推奨の順番 14b → 8b → 120b low → qwen に(8b と qwen も reduce を担う)、20b は枠が詰まったときの map 補助として最後。reduce の `notable` にオブジェクトでない要素があってもその要素だけ捨てる。
+>   - 未実装のまま: ワーカープール(LLM_PARALLEL 第1段階、run 間の並行)、DB チャンク claim(第3段階)、日次予算の追跡と reduce 温存(MODEL_ASSIGNMENT 2.8、4 節の判断待ち)、ministral-3b の参加、daily 枠の確保、取得ゲート、`extra_body`、未知キーの検出、ペーシングのプロセス間共有。
 
 2026-12-06、おきの「取得段階もキャッシュ搭載で抽象化したほうが
 いいから、Mistral と Groq で具体的なモデルを振りながら検討したい」
@@ -412,7 +414,10 @@ Groq 120b も map に参加、評価は専用枠の中で行う。
   `max_output_tokens` を圧迫する。`reasoning_effort` の送信が
   要るが、専用キーは増やさずプリセットの自動判定
   （モデル名パターン）と汎用の `extra_body`（上級者向け）で
-  賄う（6.2 節）。qwen3.8-27b は既定 none で map 向き
+  賄う（6.2 節）。〔2026-12-06 夜: 実装では任意キー
+  `reasoning_effort`（既定 auto = 既知ホスト×モデルのプリセット、
+  Groq の gpt-oss に low）を足した。冒頭の注記〕
+  qwen3.8-27b は既定 none で map 向き
   （ただし preview で入れ替わりが速い）。
 - JSON: gpt-oss は JSON mode と structured outputs に対応。
 
@@ -564,7 +569,10 @@ Groq 側と ministral-3b の品質主張はすべて推測として扱う。
 - `reasoning_effort` の送信（プリセット自動判定か
   `extra_body`）は評価の前提になる
   （gpt-oss の medium 既定のままでは出力枠の圧迫と
-  所要時間が読みにくい）。
+  所要時間が読みにくい）。〔2026-12-06 夜: 実装済み。
+  low の評価では 400 が 0 件、推論は出力の 10〜46%。
+  評価からの順番の提案は reduce 14b → 8b → 120b low → qwen、
+  20b は枠が詰まったときの map 補助〕
 
 ### 2.7 RequireLocal との両立
 
@@ -787,7 +795,7 @@ fedisum 自身が知らないと、配分も延期もできない。現行の確
 | `local_only` | 増やさない | 並び順の規約（ホスト型の後ろの local は RequireLocal 専用。2.7 節）+ 起動時ログで役割を表示 |
 | `rpd` / `tpd` | 増やさない | Groq TPD はプリセットで自動。未知の枠は汎用 `daily_token_budget` 1つ（任意・上級者向け）。RPD は数えない |
 | reduce 温存割合 | 内部定数 | 15%固定。利用者が調整する理由が薄い |
-| `reasoning_effort` | 増やさない | モデル名パターンのプリセット自動判定 + 汎用 `extra_body`（任意・上級者向け） |
+| `reasoning_effort` | ~~増やさない~~ **任意キーを1つ増やした（2026-12-06 夜）** | 既定 `auto` = 既知ホスト×モデル名のプリセット自動判定（Groq の gpt-oss に low）。`off` で無効、値を書けば上書き。`extra_body` は入れていない（冒頭の注記） |
 | 取得ゲートの上限群 | 内部定数 | ホスト同時2・資格情報同時2・全体4程度を内部定数に。`MaxPassive`（現行も設定キーではなく内部既定2）はそのまま |
 | `parallel`（新規・任意） | **1つだけ増やす** | 全体の同時実行上限。省略=自動導出、`1`=直列（現行挙動）。並行化を止めたい・絞りたい人の逃げ道 |
 

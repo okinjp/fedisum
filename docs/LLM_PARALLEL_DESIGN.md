@@ -13,7 +13,9 @@
 >   - 逃げ道は全体設定 `parallel`(任意、0=自動、1=従来の1件ずつ)だけ(6.4 節)。`use_when_wait_over_sec` は互換のため従来どおり読むが、構成案C では使わない。
 >   - サンプル (fedisum.example.json) を構成案C(Mistral 3 + Groq 3)に差し替え。Groq の数値は公式 Free プランの表で確認、Mistral の rpm と nemo の可用性は「要確認」(README の例の節)。
 >     2026-12-06 追記: open-mistral-nemo は現在 ministral-8b に転送され、枠も共有する(実測)ため、サンプルから外して Mistral 2 + Groq 3 にした。
->   - 未実装のまま: ワーカープール(LLM_PARALLEL 第1段階、run 間の並行)、DB チャンク claim(第3段階)、日次予算の追跡と reduce 温存(MODEL_ASSIGNMENT 2.8、4 節の判断待ち)、ministral-3b の参加、daily 枠の確保、取得ゲート、`reasoning_effort` / `extra_body`、未知キーの検出、ペーシングのプロセス間共有。
+>   - 2026-12-06 夜 実装済み(Groq gpt-oss の low 再評価を受けて): `reasoning_effort` の送信。6.2 節の「専用キーは増やさない(モデル名パターンのプリセット + 汎用 `extra_body`)」から変更し、プロバイダごとの任意キー `reasoning_effort` を1つ足した: `auto`(既定。既知ホストとモデル名の組のプリセットだけ送る。現在は `api.groq.com` × `gpt-oss` → `low`)/ `off`(送らない)/ `none`・`minimal`・`low`・`medium`・`high`(そのまま送る)。理由: 判定はモデル名だけでなくホストとの組で行う必要があり(パラメータを知らないローカルの OpenAI 互換サーバーで 400)、上書きと無効化の手段が要る。任意の本文を差し込める `extra_body` より、値を検査できる1キーのほうが誤設定に強い。省略で自動なので、必須で書く項目は増えていない。プリセットが効いたことは起動時ログと `fedisum check` の表に出す(6.2 節の「見えない魔法にしない」)。gpt-oss のプリセットに `none` は入れない(400)。qwen3.8-27b にはプリセットなし(Groq の既定が none)。
+>     あわせて: サンプルの groq-120b の `max_output_tokens` を 2500 に(入力枠は min(5500, 8000−2500)=5500 のまま。20b は 1500)、サンプルの並びを推奨の順番 14b → 8b → 120b low → qwen に(8b と qwen も reduce を担う)、20b は枠が詰まったときの map 補助として最後。reduce の `notable` にオブジェクトでない要素があってもその要素だけ捨てる。
+>   - 未実装のまま: ワーカープール(LLM_PARALLEL 第1段階、run 間の並行)、DB チャンク claim(第3段階)、日次予算の追跡と reduce 温存(MODEL_ASSIGNMENT 2.8、4 節の判断待ち)、ministral-3b の参加、daily 枠の確保、取得ゲート、`extra_body`、未知キーの検出、ペーシングのプロセス間共有。
 
 2026-12-06、おきの依頼で現行設計をコードから再確認し、複数の
 プロバイダを並行に使えるかを検討した記録。土台は main（`ffeff3b`）。

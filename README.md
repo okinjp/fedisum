@@ -234,6 +234,7 @@ Docker では `fedisum.env` を書き換えて `docker compose up -d --force-rec
 | `name` / `base_url` / `model` | 名前(DB の状態のキー)、OpenAI 互換のベース URL、モデル |
 | `api_key_env` | API キーを入れた環境変数名(キーは設定ファイルに書かない) |
 | `local` / `json_mode` | このホストで完結するか / `response_format: json_object` を送るか |
+| `reasoning_effort` | 推論量(`reasoning_effort`)の送信: `auto`(既定。既知のホストとモデルの組だけ自動で送る。現在は `api.groq.com` の `gpt-oss` 系に `low`。それ以外には何も送らない)/ `off`(送らない)/ `none` / `minimal` / `low` / `medium` / `high`(書いたとおり送る)。モデル名だけでは判定しない(パラメータを知らないサーバーは 400 を返しうる)。gpt-oss に `none` は送れない(400。`fedisum check` が警告)。自動で送るものは `fedisum check` の表に `low (auto)` と出て、起動時ログ `llm reasoning_effort preset` にも出る |
 | `max_input_tokens` / `max_output_tokens` / `timeout_sec` | 1リクエストの入力上限(既定 6000)・出力上限(既定 1500)・タイムアウト(既定 180)。`tpm` があるときの入力上限は `min(max_input_tokens, tpm − max_output_tokens)`(先頭のプロバイダではチャンクの大きさもこれで決まる) |
 | `rpm` | 1プロセス内で次の送信まで 60/rpm 秒あける(0 = あけない) |
 | `tpm` | 1プロセス内で、t トークン(推定入力 + max_tokens)送ったら次まで 60×t/tpm 秒あける |
@@ -267,22 +268,24 @@ Docker では `fedisum.env` を書き換えて `docker compose up -d --force-rec
 
 ### 例: Mistral + Groq の無料枠(fedisum.example.json、構成案C)
 
-例の設定は Mistral 2モデルと Groq 3モデルを全部常に参加させる構成です(docs/MODEL_ASSIGNMENT_DESIGN.md 2.3 節。構成案C の Mistral 3モデルのうち `open-mistral-nemo` は外しました。下の注記)。
+例の設定は Mistral 2モデルと Groq 3モデルを全部常に参加させる構成です(docs/MODEL_ASSIGNMENT_DESIGN.md 2.3 節。構成案C の Mistral 3モデルのうち `open-mistral-nemo` は外しました。下の注記)。並び順は推奨の順番 14b → 8b → 120b(reasoning_effort low)→ qwen で、20b は枠が詰まったときの map 補助として最後に置いています(2026-12-06 の評価)。
 
-| name | model | 担当 | rpm / tpm | 入力 / 出力 |
-|---|---|---|---|---|
-| `mistral-14b` | `ministral-14b-latest` | map + reduce(先頭) | 2 / - | 12000 / 3000 |
-| `mistral-8b` | `ministral-8b-latest` | map | 2 / - | 12000 / 3000 |
-| `groq-120b` | `openai/gpt-oss-120b` | map + reduce(2番手) | 30 / 8000 | 5500 / 2500 |
-| `groq-20b` | `openai/gpt-oss-20b` | map | 30 / 8000 | 5500 / 1500 |
-| `groq-qwen` | `qwen/qwen3.8-27b` | map | 30 / 8000 | 5500 / 1500 |
+| name | model | 担当 | rpm / tpm | 入力 / 出力 | reasoning_effort |
+|---|---|---|---|---|---|
+| `mistral-14b` | `ministral-14b-latest` | map + reduce(先頭) | 2 / - | 12000 / 3000 | - |
+| `mistral-8b` | `ministral-8b-latest` | map + reduce(2番手) | 2 / - | 12000 / 3000 | - |
+| `groq-120b` | `openai/gpt-oss-120b` | map + reduce(3番手) | 30 / 8000 | 5500 / 2500 | low(自動) |
+| `groq-qwen` | `qwen/qwen3.8-27b` | map + reduce(4番手) | 30 / 8000 | 5500 / 1500 | 送らない(Groq の既定 none) |
+| `groq-20b` | `openai/gpt-oss-20b` | map(枠が詰まったときの補助) | 30 / 8000 | 5500 / 1500 | low(自動) |
 
-- チャンクは先頭の Mistral の大きさ(本文約 11,100 トークン、168 ノートまで)で作り、Mistral が埋まっている間は Groq がチャンクを割った小さい側(本文約 4,600 トークン、75 ノートまで)を受け持ちます。reduce は 14b が優先で、14b が間隔待ちのときは入力が 5,500 トークンに収まる場合だけ 120b が担います
+- チャンクは先頭の Mistral の大きさ(本文約 11,100 トークン、168 ノートまで)で作り、Mistral が埋まっている間は Groq がチャンクを割った小さい側を受け持ちます(本文約 4,600 トークン。ノート数の上限は出力枠から 120b が 137、qwen / 20b が 75)。reduce は 14b → 8b の順で、どちらも間隔待ちのときは入力が 5,500 トークンに収まる場合だけ 120b → qwen が担います
+- 評価(2026-12-06、同じ入力): 8b は map・reduce とも 14b とほぼ同等。120b low は reduce で 14b と同等以上(話題 9〜10、notable 5/5)。qwen は reduce で使えるがまとめが強め(6〜7 話題)。20b low は JSON・網羅率は良いが話題が粗く「その他」に寄るため、8b / 14b の代わりではなく補助
 - Groq の数値(30 RPM / 8,000 TPM、ほかに 1日 1,000 リクエスト・200,000 トークン)は公式の Free プランの表(https://console.groq.com/docs/rate-limits 、2026-12-06 確認)。`qwen/qwen3.8-27b` は Preview モデル(予告なく終了しうる。https://console.groq.com/docs/models)。組織ごとの実際の値は Groq の Limits ページが正
 - Groq の 1日の上限(TPD 200,000 / モデル)は fedisum では数えていません。使い切ると 429 で止まり、残りは Mistral だけで進みます
 - **要確認**: Mistral の `rpm: 2` は repo での実測(2026-11)。公式は数値を公開しておらず、Admin panel → API → Rate limits の値が正(https://docs.mistral.ai/admin/billing-usage/usage-limits)。同ページは「Free mode は API を含まない(402)」としており、Free で使えるかどうか自体も組織の状態次第です
 - `open-mistral-nemo` は例に入れていません。open-mistral-nemo は現在 ministral-8b に転送され、枠も共有する(2026-12-06 実測)ため、`mistral-8b` と並べても開始枠は増えません。公式のモデル一覧でも 2026-07-31 廃止扱いで、`/v1/models` にも載っていません(2026-12-06 確認)
-- **要確認**: gpt-oss は推論(reasoning)トークンが `max_output_tokens` の 1500 に含まれます。既定の推論量では出力が切れることがあり、そのときはチャンクを半分に分けて再実行します(`reasoning_effort` の指定はまだ実装していません)
+- gpt-oss は推論(reasoning)トークンが `max_output_tokens` に含まれます。Groq の既定(medium)では推論で枠を使い切り、Groq は `finish_reason: length` ではなく 400 `json_validate_failed` を返していました(2026-12-06 の測定からの推定。400 の応答に usage が無く直接は確かめられない)。そのため `base_url` が `api.groq.com` の gpt-oss には `reasoning_effort: "low"` を自動で送ります(`reasoning_effort` の設定で上書き・`off` で無効化)。low では推論が出力の 10〜46% に収まり、400 は 0 件でした。120b の出力枠 2500 は reduce の応答(low でも 1500 の 77〜92% を使った)に余裕を持たせるためで、入力枠は `min(5500, 8000 − 2500) = 5500` のまま変わりません。出力が切れたときはチャンクを半分に分けて再実行します
+- reduce の応答で `notable` の要素がオブジェクトでない(gpt-oss が `""` を混ぜた例がある)ときは、その要素だけ捨てて読みます
 - `max_input_tokens` / `max_output_tokens` は fedisum 側の1回あたりの上限で、モデルの文脈長(Ministral 256K、Groq 131K)ではありません
 - ローカルの LLM(Ollama / llama.cpp など)を使うときは `"local": true` のプロバイダを足します。先頭に置けば大きさを決める主担当になり、後ろに置けば空いたときに順番で使われます。`include_followers: true` のフォロワー限定ノートは local のプロバイダだけが扱います(旧例の `{"name": "local", "base_url": "http://127.0.0.1:11434/v1", "model": "qwen3:30b-a3b", "local": true, "json_mode": true, "max_input_tokens": 12000, "timeout_sec": 600}` など)
 
