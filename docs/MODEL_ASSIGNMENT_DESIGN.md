@@ -1,5 +1,14 @@
 # 取得段階の抽象化+キャッシュと、Mistral / Groq のモデル割り振り
 
+> **合流時の注記 (2026-12-06 21:15)**: main へ合流した時点の実装との差分。
+> - 本文中の「未push3コミット」(Reader 抽象 / mkreader / mdreader) は main に入っている。
+>   `fedi.Reader` は Me / Home / Mentions / Authors の読み取り専用で、passive は Reader の外のまま (本文の前提どおり)。
+> - Mastodon の `edited_at` はまだ読んでいない (internal/mastodon の Status に無い)。編集検知を入れるなら追加が要る。
+> - kmyblue の `login` 公開範囲 (norm の Vis="login") は本文キャッシュに書き込まない (BODY_CACHE_POLICY に追記済み)。
+> - 現行 `Chain.MaxInputTokensFor` は「その段階を担う全プロバイダの最小入力枠」でチャンクを決め、`Chain.Complete` は先頭から空いている1つを選ぶ直列フォールバック。
+>   よって 2.3 節の構成案C をそのまま現行コードに入れると、Groq (約5,500) に合わせて Mistral のチャンクまで小さくなり、並行もしない。
+>   サンプル (fedisum.example.json) に「全力版」を載せるのは 2.5 節のサイズ決定見直しと並行化の実装後にする。
+
 2026-12-06、おきの「取得段階もキャッシュ搭載で抽象化したほうが
 いいから、Mistral と Groq で具体的なモデルを振りながら検討したい」
 を受けて、`LLM_PARALLEL_DESIGN.md`（並行化の軸と段階分け）の続きとして
