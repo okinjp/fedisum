@@ -70,7 +70,7 @@
       "rpm": 30,
       "tpm": 8000,
       "max_input_tokens": 5500,
-      "max_output_tokens": 1500,
+      "max_output_tokens": 2500,
       "timeout_sec": 120
     },
     {

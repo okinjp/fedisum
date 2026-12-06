@@ -163,6 +163,25 @@ func TestCheckExampleConfig(t *testing.T) {
 	if r.MapInput != 12000 || r.MapOutput != 3000 || r.MapHead != "mistral-14b" || r.ReduceHead != "mistral-14b" || r.MapParallel != 6 {
 		t.Errorf("map head %s %d / %d, reduce head %s, parallel %d", r.MapHead, r.MapInput, r.MapOutput, r.ReduceHead, r.MapParallel)
 	}
+	// Groq: 120b has max_output_tokens 2500 (reduce replies used 77-92% of
+	// 1500 with reasoning_effort low, 2026-12-06), which keeps its input
+	// budget at min(5500, 8000-2500) = 5500; 20b / qwen stay at 1500.
+	byName := map[string]ProviderCheck{}
+	for _, p := range r.Providers {
+		byName[p.Config.Name] = p
+	}
+	for name, want := range map[string][2]int{"groq-120b": {2500, 5500}, "groq-20b": {1500, 5500}, "groq-qwen": {1500, 5500}} {
+		p := byName[name]
+		if p.Config.MaxOutputTokens != want[0] || p.InputBudget != want[1] {
+			t.Errorf("%s: max_output_tokens %d input budget %d, want %d / %d", name, p.Config.MaxOutputTokens, p.InputBudget, want[0], want[1])
+		}
+	}
+	if re := byName["groq-120b"].Config.EffectiveReasoningEffort(); re != "low" {
+		t.Errorf("groq-120b reasoning_effort %q, want low (auto)", re)
+	}
+	if re := byName["groq-qwen"].Config.EffectiveReasoningEffort(); re != "" {
+		t.Errorf("groq-qwen reasoning_effort %q, want none sent", re)
+	}
 	if _, err := os.Stat(filepath.Join("..", "..", "fedisum.example.json")); err != nil {
 		t.Fatal(err)
 	}

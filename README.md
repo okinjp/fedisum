@@ -273,7 +273,7 @@ Docker では `fedisum.env` を書き換えて `docker compose up -d --force-rec
 |---|---|---|---|---|
 | `mistral-14b` | `ministral-14b-latest` | map + reduce(先頭) | 2 / - | 12000 / 3000 |
 | `mistral-8b` | `ministral-8b-latest` | map | 2 / - | 12000 / 3000 |
-| `groq-120b` | `openai/gpt-oss-120b` | map + reduce(2番手) | 30 / 8000 | 5500 / 1500 |
+| `groq-120b` | `openai/gpt-oss-120b` | map + reduce(2番手) | 30 / 8000 | 5500 / 2500 |
 | `groq-20b` | `openai/gpt-oss-20b` | map | 30 / 8000 | 5500 / 1500 |
 | `groq-qwen` | `qwen/qwen3.8-27b` | map | 30 / 8000 | 5500 / 1500 |
 

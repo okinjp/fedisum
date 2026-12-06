@@ -135,6 +135,15 @@ func TestInputBudgetFromTPM(t *testing.T) {
 	if b := tiny.InputBudget(); b != 6000 {
 		t.Errorf("tpm below max_output is ignored: %d", b)
 	}
+	// Groq gpt-oss-120b (2026-12-06): output 2500 keeps the input budget at
+	// min(5500, 8000-2500) = 5500, the same as with 1500; 3000 would cut it
+	// to 5000.
+	for out, want := range map[int]int{1500: 5500, 2500: 5500, 3000: 5000} {
+		g := NewProvider(ProviderConfig{Name: "groq-120b", BaseURL: "https://api.groq.com/openai/v1", Model: "openai/gpt-oss-120b", TPM: 8000, MaxInputTokens: 5500, MaxOutputTokens: out}, "")
+		if b := g.InputBudget(); b != want {
+			t.Errorf("groq max_output_tokens %d: budget %d, want %d", out, b, want)
+		}
+	}
 	ch := &Chain{Providers: []*Provider{p, q}}
 	// the head (first provider) sizes requests, not the smallest budget
 	if m := ch.MaxInputTokens(false); m != 6500 {
