@@ -6,7 +6,7 @@
 <p>@{{.Account.Username}}@{{.Account.Host}} のログインです。端末ごとに別のアクセストークンを使っています(最大{{.Max}}台。超えると最も長く使っていない端末を終了します)。</p>
 <ul class="devs">{{range .List}}
 <li><div class="dv"><span class="name">{{.Label}}</span>{{if .Current}} <span class="tag">この端末</span>{{end}}{{if .Ended}} <span class="tag">ログアウト済み</span>{{end}}{{if .Legacy}} <span class="tag">以前のログイン</span>{{end}}<br>
-<span class="muted">最終利用 {{ms .LastUsedMs}} ・ ログイン {{ms .CreatedMs}}</span></div>
+<span class="muted"><span class="nw">最終利用 {{ms .LastUsedMs}}</span> ・ <span class="nw">ログイン {{ms .CreatedMs}}</span></span></div>
 <form method="post" action="/sessions/end"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
 <button{{if not $.Last}} class="danger"{{end}}{{if frozen}} disabled{{end}}>{{if .Current}}ログアウト{{else}}この端末を終了{{end}}</button></form></li>{{end}}
 </ul>

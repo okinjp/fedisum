@@ -75,7 +75,7 @@ docker compose kill -s HUP fedisum                   # 設定の再読み込み(
 
 | モード | 使う人 | ノートの取り方 | トークン |
 |---|---|---|---|
-| active(Web / 登録済みの Bot) | MiAuth で登録した人 | 本人の `notes/timeline`(HTL)と `notes/mentions` | 本人のトークン(読み取りのみ) |
+| active(Web / 登録済みの Bot) | MiAuth(Misskey)/ OAuth(Mastodon 系)で登録した人 | 本人の `notes/timeline`(HTL)と `notes/mentions` | 本人のトークン(読み取りのみ) |
 | passive(未登録の Bot、既定) | bot と同じサーバーの未登録の人 | bot のサーバー上で `users/following` → 各フォロー先の `users/notes` から擬似 HTL | bot のトークンだけ |
 
 passive は期間内の全フォロー先を通して新しい順に最大 `max_notes` 件を集めます(全員の1ページ目を読んだあと、続きが一番新しい人から次のページを読む。フォロー順では偏らない)。bot 自身のサーバーの API だけを使い、他サーバーへは直接取りに行きません。そのため他サーバーのフォロー先は「bot のサーバーに届いたノート」だけ、他サーバーの依頼者は「bot のサーバーが知っているフォロー」だけが対象になり、DM とページにカバー率(フォロー数・このサーバー/他サーバーの内訳・読めた人数)を出します。チャンネル・リスト・本人の投稿・メンションは含みません。
@@ -93,9 +93,33 @@ passive は期間内の全フォロー先を通して新しい順に最大 `max_
 - 本人のトークンが拒否されたら「再登録が必要です」と登録リンクを DM。LLM のキーが拒否されて止まっている間は、利用者に1回だけ「遅れています」と DM
 - LLM のエラー本文はログ・画面に出さない(ステータスと分類だけ)
 
+## ログイン(spec/v1.md §1a)
+
+ログイン欄には `@user@host` を入れます(ホスト名だけ、`https://host/@user` のようなプロフィール URL でも可。`http://` は受け付けません)。入力からサーバーを読み取り、そのサーバーに機能 probe を送ってログイン方式を決めます(fediprobe の仕様に沿った実装を `internal/signin` に持ち、fediprobe は import しない。共通の試験データは `internal/signin/testdata/fediprobe/`)。
+
+- Misskey 系 → MiAuth
+- Mastodon API を話すサーバー(Mastodon・Fedibird・kmyblue・Pleroma/Akkoma・GoToSocial など)→ OAuth 2.0 の認可コードフロー。サーバーが S256 の PKCE を示していれば使う。アプリ登録(`POST /api/v1/apps`)は最初のログイン時に1回だけ行い、`oauth_apps` に保存(`base_url` やスコープが変わったら登録し直す)
+- 判別できないとき(書式が読めない、`http://`、接続できない、混雑で判定が途中で止まった)は「入力内容からあなたのサーバーを判別できませんでした」、判別できたが方式が無いとき(Misskey の MiAuth なし、Lemmy など)は「あなたのサーバーは、対応していません」。`allowed_hosts` に無いサーバーも後者
+- ログイン欄の初期値は、そのブラウザで前回ログインしたホスト(クッキー `fedisum_host`、400日)
+
+### 端末ごとのトークンとセッション管理
+
+- ログインのたびに、その端末(署名付きクッキー `fedisum_dev`、400日)専用のトークンを持ちます(1アカウント最大5台。超えると最も長く使っていない端末を終了)
+- 同じ端末で再ログインすると、その端末の古いトークンを 10 分後にサーバー側で取り消して入れ替えます(実行中の処理が古いトークンで終わるのを待つため)
+- 新しい端末からのログインは、bot からダイレクト投稿で知らせます(最初の登録と同じ端末での再ログインでは送らない)
+- `/sessions`(トップの「ログイン中の端末」)で端末の一覧(端末の目安・最終利用・ログイン日時)と「この端末を終了」。終了とログアウトはその端末のセッションを消し、トークンを取り消します。ただしアカウントの最後の1つは毎日のまとめのために残し、「ログアウト済み」と表示します
+- まとめの実行は、最後に成功したトークンを使います。401 で拒否されたトークンだけを外して別の端末のトークンで続け、有効なトークンが無くなったときに一度だけ bot から「連携が切れたため、まとめを止めて登録データを削除しました」と知らせて登録を削除します
+- 取り消し(revoke)は `serve` / `work` のループが 30 秒ごとに行います(Misskey は `POST /api/i/revoke-token`、Mastodon 系は `POST /oauth/revoke`)。取り消しに対応していないサーバー(4xx)はそこで諦め、通信エラー・5xx は 1 日まで再試行します
+- 登録解除では、そのアカウントの全トークンをすぐ取り消します
+- 旧版への切り戻しに備え、`accounts.token_enc` には最後に成功したトークンを書き続けます
+
 ## 権限
 
-MiAuth で求める権限は構成で変わります(いずれも読み取りのみ)。利用者への通知には bot の設定が必要です。
+求める権限は読み取りだけです。利用者への通知には bot の設定が必要です。
+
+Mastodon 系の OAuth で求めるスコープは `read:accounts read:statuses read:notifications read:filters`(サーバーが scope 一覧を出していて、その中にこれらが無く `read` があるときは `read`)。書き込みのスコープは求めません。
+
+MiAuth で求める権限は構成で変わります。
 
 | 構成 | MiAuth の permission | 用途 |
 |---|---|---|
@@ -125,7 +149,7 @@ bot トークンの権限は `read:account`, `write:notes`(passive の `users/fo
 - ダウンロード: `?dl=md`(Markdown)/ `?dl=json`。ページと同じ閲覧条件で、passive はミュートで隠したノートを含まない。ミュート照合用の acct などページに出ない情報は含まない
 - 注意: passive の DM 本文と話題の説明文はミュート設定を読む前に作るので、ミュート対象の話題に触れることがあります
 - ミュート・ブロックの一覧(`filters_json`)はトークンと同じ鍵で暗号化して保存(旧版の平文は読んだときに暗号化し直す)
-- ログインは署名クッキー + サーバー側のセッション(`session_days`、既定 30日)。ログアウトでサーバー側も無効になる。MiAuth はログインを始めたブラウザでしか完了しない(state クッキー)
+- ログインは署名クッキー + サーバー側のセッション(`session_days`、既定 30日)。ログアウトでサーバー側も無効になる。MiAuth も OAuth もログインを始めたブラウザでしか完了しない(state クッキー。OAuth の state は 10 分・1 回限り)
 
 ## 主な設定(全体は spec/v1.md §9)
 
@@ -170,7 +194,7 @@ bot トークンの権限は `read:account`, `write:notes`(passive の `users/fo
 - 取得したノート・チャンク・map 結果・フォロー先の進捗(中間データ)は run が終わった(done / failed)時点で削除
 - 延期が続いて作成から `retention.max_run_hours`(既定 24時間)たっても終わらない run は取り消す(failed、中間データ削除、1日の上限には数えない。配信待ちの run は除く)。DM は送らず、Web の実行状況ページに「取り消しました。もう一度お試しください」と出す。さかのぼって読みたい人向けの [notestock](https://notestock.osa-p.net/) は、各ページのフッター「おすすめのサービス」にリンク(`web.recommended`)
 - まとめは run の終了から `retention.result_days`(既定 7日)で削除し、ページは「期限切れ」(410)。本文なしの run 記録は `retention.run_meta_days`(既定 30日)で削除し、run の残っていない passive 依頼者も同時に削除
-- 登録解除(bot の「登録解除」、Web の「登録を解除してデータを削除」ボタン)とトークン失効(401)では、アカウント・トークン・ミュート設定・ログインセッション・まとめ・中間データをすぐ削除(実行中の run も取り消し)。1日の上限の記録(`run_quota`、48時間)は残す
+- 登録解除(bot の「登録解除」、Web の「登録を解除してデータを削除」ボタン)と、有効なトークンが無くなったとき(全端末のトークンが 401)は、アカウント・トークン・ミュート設定・ログインセッション・まとめ・中間データをすぐ削除(実行中の run も取り消し)。登録解除ではトークンをサーバー側でも取り消す。1日の上限の記録(`run_quota`、48時間)は残す
 - bot が送ったダイレクト投稿は Misskey 側に残る(fedisum からは消さない)。不要なら利用者が自分で削除する
 - 投稿者があとで消したノートも、まとめの期限までは URL と抜粋が残る
 - 掃除は `serve` / `work` の起動時と以後 10分ごと(`store.Cleanup`)。2026-11-28 より前のまとめは起動時に新形式へ変換(本文・`match` は捨てる)、読めないものは削除
@@ -189,7 +213,7 @@ ssh old 'cd fedisum && docker compose exec -T fedisum /usr/local/bin/fedisum exp
 ```
 
 - **export のファイルには利用者のハンドル・まとめ・ノートの URL と抜粋・暗号化したトークンが入る。** `-o FILE` は 0600 で作る。運び終えたら消す
-- 運ばないもの: ログインセッション(移行先でログインし直し)、MiAuth の途中、保持期限を過ぎた行、freeze の印とメッセージ。実行中の run は中間データごと運んで移行先で続きから(`import -drop-active` なら失敗扱い・回数外。配信待ちの run は除く)。bot のメンション位置・処理済みメンション・DM の送信状態も運ぶので、二重返信・二重 DM はしない
+- 運ばないもの: ログインセッション(移行先でログインし直し)、MiAuth・OAuth の途中、保持期限を過ぎた行、freeze の印とメッセージ。実行中の run は中間データごと運んで移行先で続きから(`import -drop-active` なら失敗扱い・回数外。配信待ちの run は除く)。bot のメンション位置・処理済みメンション・DM の送信状態も運ぶので、二重返信・二重 DM はしない
 - import は既定で空の DB だけ(`-replace` で全部消してから)。ファイルが途中で切れていたり壊れていたりしたら何も書かない。新しい版の export(知らない列・表)は拒否
 - 移行先の `FEDISUM_SECRET` / `FEDISUM_SECRET_PREVIOUS` に、ファイルの暗号の鍵がすべて無ければ拒否。鍵も変えるなら、旧い鍵を `FEDISUM_SECRET_PREVIOUS` に入れて import → `fedisum rekey`
 - `base_url` が旧サーバーと違うと警告(送信済み DM のまとめ URL が切れる)。同じドメインのまま移す前提
@@ -224,6 +248,8 @@ Docker では `fedisum.env` を書き換えて `docker compose up -d --force-rec
 - 実サーバーでの確認: passive(users/following の FORBIDDEN、リモート依頼者のカバー率、users/notes のページングと新しい順の打ち切り)、リノートミュート・チャンネルミュートの反映
 - MySQL / PostgreSQL のバイナリ設定での接続(どちらも `store.OpenDB` で組み込み利用する形では実 DB 確認済み: MariaDB 11.4 / MySQL 8.4 と PostgreSQL 16.2 (pgx / lib/pq) で migrate・upsert・claim の競合・export/import・rekey・freeze・登録解除まで。MySQL で組み込むときは DB を utf8mb4 で作ること(照合順序は utf8mb4_bin 推奨。`_ci` だと ID 比較が大小を区別しない)。DSN に `clientFoundRows=true` を付けないこと(claim の RowsAffected 判定が壊れる))
 - passive: AI 学習拒否フラグでの著者除外(`preventAiLearning` は本人にしか見えず、API では判定不可)
+- Mastodon 系ログインの実サーバー確認(偽サーバーの試験のみ。kmyblue の si.okin-jp.net で確認予定)。スキーマ版 2(端末ごとのトークン)の MySQL / PostgreSQL 実 DB での確認
+- Misskey の自己失効(`i/revoke-token`)は develop で確認した API。リリース版で 4xx になる場合は取り消しを諦め、古いトークンはサーバーの連携アプリ一覧に残る
 
 依存とサプライチェーンの方針は SUPPLY_CHAIN.md を参照。
 

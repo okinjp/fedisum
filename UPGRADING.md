@@ -38,9 +38,9 @@ DB の表 `schema_meta` にスキーマの版が1行で記録されます。
 ```
 database: fedisum.db (sqlite)
 schema version: none recorded (empty, or from before schema versions)
-target version: 1
+target version: 2
 baseline: yes (create or upgrade the schema to version 1)
-steps: none
+steps: 2 per-device tokens and Mastodon OAuth
 dry run: nothing written
 ```
 
@@ -60,7 +60,27 @@ PHP 版も同じ `schema_meta` 表と版番号を共有する方針です(同じ
 - **利用者への完了通知には bot の設定が必要**になりました。アプリ通知(`notifications/create`)は廃止し、MiAuth で求める権限は読み取りだけになりました。bot が無い構成では完了も遅延も通知されないので、まとめは Web で見てもらう形になります(README「権限」)
 - 更新後、**再ログインを求められる場合があります**。ブラウザに残っているログイン(クッキー)のセッションが期限切れ・削除済みのときや、更新に合わせて `FEDISUM_SECRET` を入れ替えたときなどです。もう一度ログインすれば元のアカウントのまま使えます
 - **組み込み利用者向け(Go から `internal/store` を使っている場合)**: `Store.DB` の型が `*sql.DB` から方言を知るラッパ `*store.DB` に変わりました(コンパイル時の破壊的変更)。`Store` は `store.Open` / `store.OpenDB` で作ってください。生の `*sql.DB` は `Store.DB.SQLDB()` で取れます(その経路の SQL は方言の書き換えを通りません)。PostgreSQL 方言も `store.OpenDB` で使えます(ドライバは同梱しません)
-- **Mastodon の読み取りに対応**しました(ホームタイムラインの取得と要約。DB の `accounts.api` で振り分け、既存アカウントは `misskey`)。Web からの Mastodon ログイン(OAuth)はまだありません
+- **Mastodon の読み取りに対応**しました(ホームタイムラインの取得と要約。DB の `accounts.api` で振り分け、既存アカウントは `misskey`)。Web からの Mastodon ログイン(OAuth)は下の「スキーマ版 2」で入りました
+
+## スキーマ版 2: Mastodon 系のログインと端末ごとのトークン(2026-12-07)
+
+**DB のスキーマが版 2 に上がります**(`fedisum migrate -dry-run` に `steps: 2 per-device tokens and Mastodon OAuth`)。設定項目の追加はありません。
+
+- 追加される表: `account_tokens`(端末ごとのトークン)、`token_revocations`(取り消し待ちのトークン)、`oauth_apps`(Mastodon 系サーバーへのアプリ登録)、`oauth_states`(OAuth の途中、10分)。`web_sessions` に `token_id` 列と索引
+- 既存の各アカウントのトークン(`accounts.token_enc`)は「端末なし」のトークンとして `account_tokens` に1行ずつ写します。既存のログイン中のセッションはそのまま使え、次にトップページなどを開いたときに、そのブラウザの端末に結び付きます
+- 段階は冪等です(MySQL で途中で止まっても、再実行で続きから)。SQLite・MySQL・PostgreSQL の3方言に対応しています
+- **切り戻し**: 版 1 のバイナリは版 2 の DB を「新しすぎる」として起動しません。戻すときは更新前のバックアップを使ってください。`accounts.token_enc` には最後に成功したトークンを書き続けているので、やむを得ず `schema_meta.version` を 1 に書き換えて旧版で動かした場合も、旧版はそのトークンで読めます(追加の表と列は旧版からは使われません)。ただしその状態から再び版 2 に上げると、旧版の間に取り直したトークンは端末ごとのトークンに入らないため、利用者に再ログインしてもらう必要があります(古い端末トークンがすべて無効になっていると、登録が削除されることがあります)
+- `fedisum export` は新しい表のうち `account_tokens`・`token_revocations`・`oauth_apps` を運びます(`oauth_states` は運びません)。版 1 で作ったエクスポートを読み込んだ場合は、`accounts.token_enc` が最初の実行時に「端末なし」のトークンになります
+- `fedisum rekey` は新しい暗号化列(`account_tokens.token_enc`、`token_revocations.token_enc`、`oauth_apps.client_secret_enc`、`oauth_states.verifier_enc`)も再暗号化します
+
+利用者と運営者が気づく変更:
+
+- **ログイン欄は `@user@host` を入れる形**になり、Misskey 系(MiAuth)と Mastodon 系(OAuth)を自動で見分けます。`http://` で始まる入力は受け付けません。判別できないときと対応していないときは、それぞれ決まった文言を出します(README「ログイン」)
+- **ログインは端末ごと**になりました。トップの「ログイン中の端末」(`/sessions`)で一覧と終了ができます。**ログアウトすると、その端末のトークンをサーバー側でも取り消します**(アカウントの最後の1つは毎日のまとめのために残します)。同じ端末で再ログインしたときの古いトークンは 10 分後に取り消します
+- bot がある構成では、**新しい端末からログインしたときに bot からダイレクト投稿で知らせます**
+- **登録解除でトークンをサーバー側でも取り消します**。Misskey は develop にある自己失効 API(`i/revoke-token`)を使うため、リリース版では取り消せずに諦める場合があります(その場合は従来どおり、利用者がサーバーの設定から取り消せます)
+- トークンが 401 で拒否されたとき、以前はすぐ登録を削除していましたが、**ほかの端末のトークンが残っていればそちらで続けます**。全部が無効になったときだけ、bot から一度知らせて登録を削除します(文面が「連携が切れたため、まとめを止めて登録データを削除しました」に変わりました)
+- Mastodon 系サーバーには、最初のログイン時に `app_name` の名前でアプリを登録します(リダイレクト先は `{base_url}/oauth/callback`)。`base_url` を変えると、次のログイン時に登録し直します
 
 ## LLM のサイズ決定と並行化(2026-12-06)
 

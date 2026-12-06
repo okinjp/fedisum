@@ -163,7 +163,7 @@ func TestPassivePageGating(t *testing.T) {
 	// 1. not logged in: login form, nothing of the list
 	rec := get("/s/pubP")
 	body := rec.Body.String()
-	if rec.Code != 401 || !strings.Contains(body, `name="next" value="/s/pubP"`) || !strings.Contains(body, `value="`+host+`"`) || strings.Contains(body, "keep1") {
+	if rec.Code != 401 || !strings.Contains(body, `name="next" value="/s/pubP"`) || !strings.Contains(body, `value="@dave@`+host+`"`) || strings.Contains(body, "keep1") {
 		t.Fatalf("gate: %d\n%s", rec.Code, body)
 	}
 	if !strings.Contains(rec.Header().Get("Cache-Control"), "no-store") {

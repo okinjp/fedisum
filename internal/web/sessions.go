@@ -3,6 +3,7 @@ package web
 import (
 	"errors"
 	"net/http"
+	"slices"
 
 	"gitlab.com/okin-jp-group/fedisum/internal/store"
 )
@@ -67,6 +68,16 @@ func (s *Server) sessions(w http.ResponseWriter, r *http.Request) {
 	}
 	counts, _ := s.Store.SessionCount(r.Context(), a.ID)
 	var list []sessionView
+	// this device first, then the most recently used
+	slices.SortStableFunc(toks, func(x, y *store.AccountToken) int {
+		switch {
+		case x.ID == cur && y.ID != cur:
+			return -1
+		case y.ID == cur && x.ID != cur:
+			return 1
+		}
+		return 0
+	})
 	for _, t := range toks {
 		list = append(list, sessionView{ID: t.ID, Label: labelOrUnknown(t.Label), CreatedMs: t.CreatedMs, LastUsedMs: t.LastUsedMs,
 			Current: t.ID == cur, Ended: t.Ended, Legacy: !t.DeviceID.Valid, Sessions: counts[t.ID]})
