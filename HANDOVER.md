@@ -151,6 +151,14 @@ input-parser 側を取れば解決する。
   1061無視、長文列は方言別型 (MySQL MEDIUMTEXT / 他 TEXT)
   +既存DB移行。MariaDB/MySQL/PG 実機検証済み
 
+2026-12-06夕方の統合試験 (ローカル tenpu/integration-test-20261206-local、
+pushなし): 全ブランチを mysql-fixes → security-design →
+passive-visibility → summary-ui → unregister-ui → docs系 の順で
+実マージし、全14パッケージ通過。テキスト競合は4ファイル5箇所で
+小さい (about.html は自動マージ)。意味の競合は TestZatsuSideCard
+の匿名表示前提のみで、統合時に期待を書き換える形。実合流も
+この順序が推奨。
+
 ### fediprobe
 
 - `tenpu/input-parser`: ParseInput / Input::parse 実装
