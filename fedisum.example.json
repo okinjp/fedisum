@@ -62,20 +62,6 @@
       ]
     },
     {
-      "name": "mistral-nemo",
-      "base_url": "https://api.mistral.ai/v1",
-      "model": "open-mistral-nemo",
-      "api_key_env": "MISTRAL_API_KEY",
-      "json_mode": true,
-      "rpm": 2,
-      "max_input_tokens": 12000,
-      "max_output_tokens": 3000,
-      "timeout_sec": 180,
-      "stages": [
-        "map"
-      ]
-    },
-    {
       "name": "groq-120b",
       "base_url": "https://api.groq.com/openai/v1",
       "model": "openai/gpt-oss-120b",

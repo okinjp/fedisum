@@ -151,7 +151,7 @@ func TestCheckExampleConfig(t *testing.T) {
 	if !r.OK() {
 		t.Fatalf("example config errors: %v", r.Errors)
 	}
-	if len(r.Providers) != 6 {
+	if len(r.Providers) != 5 { // Mistral 14b / 8b + Groq 3 (open-mistral-nemo shares 8b's quota: left out)
 		t.Fatalf("providers: %d", len(r.Providers))
 	}
 	// The example is the free-tier set (MODEL_ASSIGNMENT_DESIGN.md 2.3,

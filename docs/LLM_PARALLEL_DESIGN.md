@@ -12,6 +12,7 @@
 >   - map の並行化(LLM_PARALLEL 2.2 (a) ステップ内ファンアウト + 2.3 プロバイダ同時実行上限): `Chain.Reserve` / `Slot.Send` で1ステップ最大 `Fanout` 件(導出、上限6)。同時実行上限は rpm/tpm なし=1、ありは応答時間の移動平均÷開始間隔(最大4)。DB 書き込みは1ゴルーチンで直列、`MapStepWindow`(60秒)で新規送信を止めて飛行中を待ってステップ終了(sleep なし、next_ms で再開)。一部成功・一部予算待ちは成功分を確定して最も早い空き時刻まで延期。`DoneChunk` は pending のときだけ書く。DB スキーマ変更なし。
 >   - 逃げ道は全体設定 `parallel`(任意、0=自動、1=従来の1件ずつ)だけ(6.4 節)。`use_when_wait_over_sec` は互換のため従来どおり読むが、構成案C では使わない。
 >   - サンプル (fedisum.example.json) を構成案C(Mistral 3 + Groq 3)に差し替え。Groq の数値は公式 Free プランの表で確認、Mistral の rpm と nemo の可用性は「要確認」(README の例の節)。
+>     2026-12-06 追記: open-mistral-nemo は現在 ministral-8b に転送され、枠も共有する(実測)ため、サンプルから外して Mistral 2 + Groq 3 にした。
 >   - 未実装のまま: ワーカープール(LLM_PARALLEL 第1段階、run 間の並行)、DB チャンク claim(第3段階)、日次予算の追跡と reduce 温存(MODEL_ASSIGNMENT 2.8、4 節の判断待ち)、ministral-3b の参加、daily 枠の確保、取得ゲート、`reasoning_effort` / `extra_body`、未知キーの検出、ペーシングのプロセス間共有。
 
 2026-12-06、おきの依頼で現行設計をコードから再確認し、複数の

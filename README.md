@@ -267,13 +267,12 @@ Docker では `fedisum.env` を書き換えて `docker compose up -d --force-rec
 
 ### 例: Mistral + Groq の無料枠(fedisum.example.json、構成案C)
 
-例の設定は Mistral 3モデルと Groq 3モデルを全部常に参加させる構成です(docs/MODEL_ASSIGNMENT_DESIGN.md 2.3 節)。
+例の設定は Mistral 2モデルと Groq 3モデルを全部常に参加させる構成です(docs/MODEL_ASSIGNMENT_DESIGN.md 2.3 節。構成案C の Mistral 3モデルのうち `open-mistral-nemo` は外しました。下の注記)。
 
 | name | model | 担当 | rpm / tpm | 入力 / 出力 |
 |---|---|---|---|---|
 | `mistral-14b` | `ministral-14b-latest` | map + reduce(先頭) | 2 / - | 12000 / 3000 |
 | `mistral-8b` | `ministral-8b-latest` | map | 2 / - | 12000 / 3000 |
-| `mistral-nemo` | `open-mistral-nemo` | map | 2 / - | 12000 / 3000 |
 | `groq-120b` | `openai/gpt-oss-120b` | map + reduce(2番手) | 30 / 8000 | 5500 / 1500 |
 | `groq-20b` | `openai/gpt-oss-20b` | map | 30 / 8000 | 5500 / 1500 |
 | `groq-qwen` | `qwen/qwen3.8-27b` | map | 30 / 8000 | 5500 / 1500 |
@@ -282,7 +281,7 @@ Docker では `fedisum.env` を書き換えて `docker compose up -d --force-rec
 - Groq の数値(30 RPM / 8,000 TPM、ほかに 1日 1,000 リクエスト・200,000 トークン)は公式の Free プランの表(https://console.groq.com/docs/rate-limits 、2026-12-06 確認)。`qwen/qwen3.8-27b` は Preview モデル(予告なく終了しうる。https://console.groq.com/docs/models)。組織ごとの実際の値は Groq の Limits ページが正
 - Groq の 1日の上限(TPD 200,000 / モデル)は fedisum では数えていません。使い切ると 429 で止まり、残りは Mistral だけで進みます
 - **要確認**: Mistral の `rpm: 2` は repo での実測(2026-11)。公式は数値を公開しておらず、Admin panel → API → Rate limits の値が正(https://docs.mistral.ai/admin/billing-usage/usage-limits)。同ページは「Free mode は API を含まない(402)」としており、Free で使えるかどうか自体も組織の状態次第です
-- **要確認**: `open-mistral-nemo` は公式のモデル一覧で 2026-07-31 廃止扱い、`/v1/models` にも載っていません(2026-12-06 確認)。応答する間は使い、消えたら 1日止めて他へ回します(下の「モデル名の変更・廃止」)。置き換え先の公式案内は `ministral-8b-latest`
+- `open-mistral-nemo` は例に入れていません。open-mistral-nemo は現在 ministral-8b に転送され、枠も共有する(2026-12-06 実測)ため、`mistral-8b` と並べても開始枠は増えません。公式のモデル一覧でも 2026-07-31 廃止扱いで、`/v1/models` にも載っていません(2026-12-06 確認)
 - **要確認**: gpt-oss は推論(reasoning)トークンが `max_output_tokens` の 1500 に含まれます。既定の推論量では出力が切れることがあり、そのときはチャンクを半分に分けて再実行します(`reasoning_effort` の指定はまだ実装していません)
 - `max_input_tokens` / `max_output_tokens` は fedisum 側の1回あたりの上限で、モデルの文脈長(Ministral 256K、Groq 131K)ではありません
 - ローカルの LLM(Ollama / llama.cpp など)を使うときは `"local": true` のプロバイダを足します。先頭に置けば大きさを決める主担当になり、後ろに置けば空いたときに順番で使われます。`include_followers: true` のフォロワー限定ノートは local のプロバイダだけが扱います(旧例の `{"name": "local", "base_url": "http://127.0.0.1:11434/v1", "model": "qwen3:30b-a3b", "local": true, "json_mode": true, "max_input_tokens": 12000, "timeout_sec": 600}` など)
@@ -292,7 +291,7 @@ Docker では `fedisum.env` を書き換えて `docker compose up -d --force-rec
 - モデル名は `model` の文字列だけなので、変わったら書き換えて再起動(`providers` は SIGHUP の対象外)。レート制限の状態は `name` に紐づくので、`name` を変えなければ引き継ぐ
 - `-latest` などの別名は提供元の更新に自動で追従するが、中身が黙って変わる(JSON の安定性や要約の質が変わりうる)。固定したいときは日付付きの ID を書く
 - モデルが無くなったとき(404、または 400 で `invalid_model` / `model_not_found` / `Invalid model` などを含む応答)は、401/403 と同じく 1日止めて警告ログ `llm provider stopped for a day (check key, model name and access)`(reason `model not found (renamed or retired?)`)を出し、次のプロバイダへ回す。すべて止まったら依頼者に一度だけ「遅れている」と通知し、ジョブは延期。応答本文は保存しない
-- 起動時と以後 24時間ごとに各プロバイダの `GET {base_url}/models` を確認し、設定のモデルが一覧に無ければ `llm model not in the provider's model list: it may have been renamed or retired`、廃止予定日が載っていれば(Mistral の `deprecation`)`llm model is scheduled for retirement`(`retires` と `replacement`)を警告ログに出す。別名(`aliases`)と `models/` 接頭辞は一致とみなす。一覧の無いサーバー(ローカル等)は debug ログだけ。一覧に無くても応答するモデルがある(2026-12-05 時点の Mistral の `open-mistral-nemo`)ので、警告は「廃止の可能性」の意味で、送信は止めない
+- 起動時と以後 24時間ごとに各プロバイダの `GET {base_url}/models` を確認し、設定のモデルが一覧に無ければ `llm model not in the provider's model list: it may have been renamed or retired`、廃止予定日が載っていれば(Mistral の `deprecation`)`llm model is scheduled for retirement`(`retires` と `replacement`)を警告ログに出す。別名(`aliases`)と `models/` 接頭辞は一致とみなす。一覧の無いサーバー(ローカル等)は debug ログだけ。一覧に無くても応答するモデルがある(2026-12-05 時点の Mistral の `open-mistral-nemo`。ただし open-mistral-nemo は現在 ministral-8b に転送され、枠も共有する(2026-12-06 実測))ので、警告は「廃止の可能性」の意味で、送信は止めない
 - 複数のプロバイダを並べておけば、主のモデルが消えても要約は止まらない(止まったプロバイダは 1日使われず、他が受け持つ)
 
 止める時刻の決め方:
@@ -344,6 +343,6 @@ Docker では `fedisum.env` を書き換えて `docker compose up -d --force-rec
 
 - 無料モードは既定で入出力が学習に使われる。使う前に Admin panel → Privacy の「Anonymous improvement data」をオフにする(Vibe 側のトグルとは別)
 - Labs / Preview モデル(`labs-` で始まる ID)は opt-out しても学習対象になるので使わない
-- 2026-11 時点の Free mode では `mistral-small` などの主要モデルは上限 0 RPM(429 code 1300、`x-ratelimit-limit-req-minute: 0`)で、pay-as-you-go が必要。Free で使えるのは Ministral 系(3b/8b/14b)と `open-mistral-nemo` で、各 2 RPM。例は日本語 TL 評価で最も良かった `ministral-14b-latest`
+- 2026-11 時点の Free mode では `mistral-small` などの主要モデルは上限 0 RPM(429 code 1300、`x-ratelimit-limit-req-minute: 0`)で、pay-as-you-go が必要。Free で使えるのは Ministral 系(3b/8b/14b)で、各 2 RPM(モデルごとに別枠)。`open-mistral-nemo` も応答するが、現在 ministral-8b に転送され、枠も共有する(2026-12-06 実測)ので別枠としては数えない。例は日本語 TL 評価で最も良かった `ministral-14b-latest`
 - 上限は組織ごとに違う。Admin panel → API → Limits の値に合わせて `rpm` / `tpm` を設定する。上限 0 のモデルを指定すると最初の 429 で 1日止まり、警告ログが出る
 - API キーは `MISTRAL_API_KEY` 環境変数で渡す
