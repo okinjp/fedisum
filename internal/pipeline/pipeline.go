@@ -1128,15 +1128,17 @@ type Result struct {
 	Coverage *Coverage `json:"coverage,omitempty"`
 	Stats    Stats     `json:"stats"`
 	Headline string    `json:"headline"`
-	// Zatsu is the 雑まとめ (see internal/zatsu): a joke text stitched
-	// mechanically from the summarized notes' fragments at finish time.
-	// It is only shown folded away on the summary page; it never goes
-	// into the DM, the daily summary text or the downloads. Absent when
-	// there was not enough safe material.
-	Zatsu    string    `json:"zatsu,omitempty"`
-	Topics   []Topic   `json:"topics"`
-	Notable  []Notable `json:"notable"`
-	Mentions []NoteRef `json:"mentions"`
+	// Zatsu is the 雑まとめ (see internal/zatsu): joke texts stitched
+	// mechanically from the summarized notes' fragments at finish time —
+	// Zatsu is the long one (大盛り一杯), ZatsuShorts the short ones
+	// (小鉢三つ). Shown in the summary page's side column only when the
+	// owner turned it on; never in the DM, the daily summary text or the
+	// downloads. Absent when there was not enough safe material.
+	Zatsu       string    `json:"zatsu,omitempty"`
+	ZatsuShorts []string  `json:"zatsu_shorts,omitempty"`
+	Topics      []Topic   `json:"topics"`
+	Notable     []Notable `json:"notable"`
+	Mentions    []NoteRef `json:"mentions"`
 }
 
 func (e *Engine) finish(ctx context.Context, src Source, r *store.Run, out reduceOut) error {
@@ -1238,7 +1240,7 @@ func (e *Engine) finish(ctx context.Context, src Source, r *store.Run, out reduc
 	// 雑まとめ: built here, at finish time, from the notes just summarized
 	// (never at display time, so a run's page is stable). Deterministic in
 	// the run ID. See internal/zatsu for the safety rules.
-	res.Zatsu = zatsu.FromNotes(included, r.ID)
+	res.Zatsu, res.ZatsuShorts = zatsu.FromNotes(included, r.ID)
 	sj, _ := json.Marshal(st)
 	rj, _ := json.Marshal(res)
 	pid := secret.RandomID(16)

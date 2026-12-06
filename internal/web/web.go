@@ -159,6 +159,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /unregister", s.unregister)
 	mux.HandleFunc("POST /run", s.startRun)
 	mux.HandleFunc("POST /daily", s.setDaily)
+	mux.HandleFunc("POST /zatsu-settings", s.setZatsuSettings)
 	mux.HandleFunc("POST /theme", s.setTheme)
 	mux.HandleFunc("GET /run/{id}", s.runStatus)
 	mux.HandleFunc("GET /s/{pid}", s.summary)
@@ -299,6 +300,9 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 		if a.DailyHour.Valid {
 			data["DailyHour"] = int(a.DailyHour.Int64)
 		}
+		zst := settingsOf(a)
+		data["ZatsuOn"] = zst.Zatsu
+		data["ZatsuMode"] = zst.ZatsuMode
 		data["TZ"] = time.Now().Format("MST")
 		data["BotDM"] = s.Cfg.Bot != nil
 		lim := s.Limits()
@@ -725,6 +729,12 @@ type summaryView struct {
 	DeleteURL    string // set when the viewer owns it and may delete it
 	DownloadURL  string // "/s/{pid}": ?dl=md / ?dl=json download the page
 	CSRF         string
+	// 雑まとめ side card (see zatsu.go): shown only when the owner
+	// turned it on; ZatsuMode is "long" (大盛り一杯) or "short" (小鉢三つ).
+	ZatsuOn        bool
+	ZatsuMode      string
+	ZatsuHasShorts bool
+	ZatsuItems     []zatsuItem
 }
 
 type gateView struct {
@@ -845,6 +855,7 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	s.fillZatsu(&view, r, run)
 	view.DownloadURL = "/s/" + pid
 	s.render(w, r, "summary.html", view)
 }

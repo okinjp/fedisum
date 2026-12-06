@@ -1,15 +1,18 @@
 // Package zatsu builds the 「雑まとめ」: a deliberately nonsensical text
 // made by cutting the summary's source notes into fragments and stitching
 // them back together at random (the fastnews joke, done mechanically —
-// no LLM, no extra cost). It is an opt-in joke shown folded away at the
-// end of a summary page, clearly labelled as such; it never goes into
-// the bot DM or the daily summary text.
+// no LLM, no extra cost). It is an opt-in joke shown in the side column
+// of a summary page (only when the owner turned it on), in two shapes the
+// reader can switch between: one ~100-rune blob (大盛り一杯) or three
+// ~60-rune ones (小鉢三つ). It never goes into the bot DM or the daily
+// summary text.
 //
 // Safety rules (see DESIGN_NOTES.md):
 //   - the material is the same set of notes the real summary used
 //     (screening already dropped private notes, bots and #nobot
 //     authors), restricted further to public / home notes;
-//   - a CW note contributes only its CW text, never its body;
+//   - a CW note contributes nothing at all (even its label can leak the
+//     topic the author chose to hide, and the text is shareable);
 //   - no fragment may contain an author name, a mention (@…) or a URL,
 //     so the stitched text can never put words in a real person's mouth
 //     or attribute them to anyone;
@@ -26,18 +29,23 @@ import (
 	"gitlab.com/okin-jp-group/fedisum/internal/norm"
 )
 
-// Bounds of the generated text.
+// Bounds of the generated text. Lengths follow the fastnews original
+// (median ~100 runes): one long blob and three short ones, stitched from
+// disjoint fragments of the same shuffled pool.
 const (
-	minFragments = 6  // below this the joke is not worth showing
-	maxFragments = 16 // fragments stitched into one blob
+	minPool      = 6   // below this many fragments the joke is not worth showing
+	targetLong   = 100 // 大盛り一杯
+	targetShort  = 60  // 小鉢三つ, each
+	shortCount   = 3
 	minFragRunes = 2
 	maxFragRunes = 24
 )
 
-// FromNotes builds a 雑まとめ from the notes a run summarized (the
-// included set, in any order) and the run's seed (its ID). It returns ""
-// when there is not enough safe material.
-func FromNotes(notes []norm.NormNote, seed string) string {
+// FromNotes builds the 雑まとめ set from the notes a run summarized (the
+// included set, in any order) and the run's seed (its ID): one long text
+// and up to three short ones, from disjoint fragments. It returns empty
+// values when there is not enough safe material.
+func FromNotes(notes []norm.NormNote, seed string) (long string, shorts []string) {
 	var authors []string
 	for _, n := range notes {
 		if n.Author != "" {
@@ -47,16 +55,17 @@ func FromNotes(notes []norm.NormNote, seed string) string {
 	var frags []string
 	seen := map[string]bool{}
 	for _, n := range notes {
-		// 公開・ホームのみ (the design note's rule, stricter than the
-		// summary itself: followers-only notes never become joke fodder).
+		// 公開・ホームのみ (followers-only notes never become joke fodder;
+		// home notes are profile-visible, and the card says they may be
+		// mixed in, so sharing stays the owner's call). CW notes are out
+		// entirely.
 		if n.Vis != "public" && n.Vis != "home" {
 			continue
 		}
-		text := n.Text
 		if n.HasCW {
-			text = n.CW // CW notes contribute only their label
+			continue
 		}
-		for _, f := range split(text) {
+		for _, f := range split(n.Text) {
 			if !safe(f, authors) || seen[f] {
 				continue
 			}
@@ -64,27 +73,52 @@ func FromNotes(notes []norm.NormNote, seed string) string {
 			frags = append(frags, f)
 		}
 	}
-	if len(frags) < minFragments {
-		return ""
+	if len(frags) < minPool {
+		return "", nil
 	}
 	r := rand.New(rand.NewSource(int64(seedHash(seed))))
 	r.Shuffle(len(frags), func(i, j int) { frags[i], frags[j] = frags[j], frags[i] })
-	n := maxFragments
-	if len(frags) < n {
-		n = len(frags)
+	pool := frags
+	long, pool = stitch(r, pool, targetLong)
+	for i := 0; i < shortCount; i++ {
+		var s string
+		s, pool = stitch(r, pool, targetShort)
+		if s == "" {
+			break
+		}
+		shorts = append(shorts, s)
+	}
+	return long, shorts
+}
+
+// stitch takes fragments from the front of pool (skipping ones that would
+// overshoot the target by much, leaving them for later texts) until the
+// text reaches about target runes, and returns it with the remaining
+// pool. It returns "" when fewer than three fragments remain.
+func stitch(r *rand.Rand, pool []string, target int) (string, []string) {
+	var picked, rest []string
+	total := 0
+	for _, f := range pool {
+		n := utf8.RuneCountInString(f)
+		if total < target && (total+n <= target+8 || total < target-24) {
+			picked = append(picked, f)
+			total += n
+		} else {
+			rest = append(rest, f)
+		}
+	}
+	if len(picked) < 3 {
+		return "", pool
 	}
 	var b strings.Builder
-	for i := 0; i < n; i++ {
-		if i > 0 {
-			// mostly run-on like the original; sometimes a comma
-			if r.Intn(3) == 0 {
-				b.WriteString("、")
-			}
+	for i, f := range picked {
+		if i > 0 && r.Intn(3) == 0 {
+			b.WriteString("、") // mostly run-on like the original
 		}
-		b.WriteString(frags[i])
+		b.WriteString(f)
 	}
 	b.WriteString("。")
-	return b.String()
+	return b.String(), rest
 }
 
 func seedHash(seed string) uint64 {

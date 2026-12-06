@@ -32,6 +32,17 @@
 </form>
 <p class="muted">読んだかどうかに関わらず、毎日この時間帯に直近24時間をまとめて{{if .BotDM}}ダイレクト投稿{{else}}通知{{end}}でお送りします({{.TZ}})。混み具合や API の制限で、届くのが時間帯の終わりより遅れることがあります。「前回以降」の起点は動かさず、1日の実行回数にも数えません。</p>
 </div>
+<div class="card">
+<h2>雑まとめ</h2>
+<form method="post" action="/zatsu-settings">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<p><label><input type="checkbox" name="zatsu" value="on"{{if .ZatsuOn}} checked{{end}}> まとめの横に雑まとめを出す</label></p>
+<p><label><input type="radio" name="mode" value="long"{{if eq .ZatsuMode "long"}} checked{{end}}> 大盛り一杯(約100字を1つ)</label>
+<label><input type="radio" name="mode" value="short"{{if eq .ZatsuMode "short"}} checked{{end}}> 小鉢三つ(約60字を3つ)</label></p>
+<button{{if frozen}} disabled{{end}}>保存</button>
+</form>
+<p class="muted">素材ノートの文片を機械的につないだ、意味の通らない文章です。著者名・メンション・URLは含みません。自分のサーバーへ投稿もできます。</p>
+</div>
 </div>
 {{if .Recent}}<div class="card">
 <h2>これまでのまとめ</h2>
