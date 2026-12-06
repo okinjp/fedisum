@@ -121,11 +121,19 @@ input-parser 側を取れば解決する。
   (docs/BODY_CACHE_POLICY.md)。公開・ホームのみ書き込み、
   TTL24時間スライド+上限7日、バックアップ除外、要約専用
 - `tenpu/security-design`: セキュリティ設計
-  (docs/SECURITY_DESIGN.md)。まとめページは全部持ち主ログイン
-  必須に統一する決定、SSRF は fediprobe の非公開アドレス拒否+
-  ピン留め+リダイレクト追わないを方針、プロンプト
-  インジェクションは受容+緩和、passive実サーバー/MySQL実DB
-  確認が残件。ログイン必須化の実装は未着手 (おきの判断待ち)
+  (docs/SECURITY_DESIGN.md) と実装済み (ed28ae0)。まとめページは
+  全部持ち主ログイン必須に統一、SSRF ガードは fedisum 内に
+  標準ライブラリで実装 (fediprobe は import しない。
+  SUPPLY_CHAIN 方針)、about に #nobot/preventAiLearning 明記。
+  passive実サーバー/MySQL実DB確認は tenpu/verification で
+  進行中
+- `tenpu/postgres-dialect`: PostgreSQL 方言 (4ba9ed5)。MySQL と
+  同じくドライバは同梱せず store.OpenDB 経由。Store.DB を
+  方言を知るラッパ型にし、PG のときだけ送信直前に ?→$n と
+  バッククォート→二重引用符を書き換える (呼び出し箇所は
+  無変更)。実 PostgreSQL 16.2 で pgx stdlib / lib/pq 両方
+  199チェック通過。バイナリ設定での DSN 接続は未対応。
+  Store.DB の型変更は組み込み側にコンパイル時の破壊的変更
 
 ### fediprobe
 
