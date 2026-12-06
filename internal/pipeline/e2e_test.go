@@ -164,7 +164,8 @@ func fakeLLM(t *testing.T, calls *int, mu *sync.Mutex, sawFollowers *bool) http.
 				// Markdown and MFM-active syntax as LLMs produce it (see mfm.ForNote)
 				"headline": "## **Go**の話題で持ちきり、`go vet` や @bob #golang も。",
 				"topics":   []any{map[string]any{"title": "### Go", "summary": "*まとめ*", "note_ids": append([]string{"nope"}, in.Topics[0].NoteIDs...), "importance": 9}},
-				"notable":  []any{map[string]any{"note_id": first, "reason": "反応が多い"}, map[string]any{"note_id": "fake", "reason": "x"}},
+				// "" between the objects as gpt-oss on Groq wrote them (dropped, not a JSON retry)
+				"notable": []any{map[string]any{"note_id": first, "reason": "反応が多い"}, "", map[string]any{"note_id": "fake", "reason": "x"}, ""},
 			})
 			content = "<think>…</think>" + string(j)
 		}

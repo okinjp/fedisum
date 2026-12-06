@@ -4,6 +4,7 @@
 package pipeline
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -804,13 +805,39 @@ type notable struct {
 	Reason string `json:"reason"`
 }
 
+// notables reads the reduce reply's notable list leniently: an element
+// that is not a {note_id, reason} object ("" or a number, as gpt-oss on
+// Groq sometimes interleaves; json_object mode checks syntax only) or null
+// is dropped instead of failing the whole reply, which would cost a JSON
+// retry. Bad ids in the objects kept are removed later (filterIDs). A
+// notable that is not an array is still an error.
+type notables []notable
+
+func (ns *notables) UnmarshalJSON(b []byte) error {
+	var raw []json.RawMessage
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	out := make(notables, 0, len(raw))
+	for _, x := range raw {
+		if bytes.HasPrefix(bytes.TrimSpace(x), []byte("{")) {
+			var n notable
+			if json.Unmarshal(x, &n) == nil {
+				out = append(out, n)
+			}
+		}
+	}
+	*ns = out
+	return nil
+}
+
 // ReduceOut is the reduce step's result.
 type ReduceOut = reduceOut
 
 type reduceOut struct {
 	Headline string        `json:"headline"`
 	Topics   []reduceTopic `json:"topics"`
-	Notable  []notable     `json:"notable"`
+	Notable  notables      `json:"notable"`
 }
 
 func (e *Engine) stepReduce(ctx context.Context, src Source, r *store.Run) error {
