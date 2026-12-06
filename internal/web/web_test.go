@@ -16,6 +16,7 @@ import (
 	"gitlab.com/okin-jp-group/fedisum/internal/misskey"
 	"gitlab.com/okin-jp-group/fedisum/internal/pipeline"
 	"gitlab.com/okin-jp-group/fedisum/internal/secret"
+	"gitlab.com/okin-jp-group/fedisum/internal/signin"
 	"gitlab.com/okin-jp-group/fedisum/internal/store"
 )
 
@@ -35,6 +36,7 @@ func TestLoginRunSummary(t *testing.T) {
 	cfg := &config.Config{BaseURL: "https://sum.example", AppName: "fedisum", RunsPerDay: 1, MaxPeriodDays: 7}
 	var gotSession string
 	s := &Server{Cfg: cfg, Store: st, Box: box, Log: slog.Default(),
+		Detect:    detectAs(signin.MethodMiAuth),
 		NewClient: func(h, tok string) *misskey.Client { c := misskey.New(h, tok); c.Scheme = "http"; return c },
 		MiAuthURL: func(host, session string) string {
 			gotSession = session

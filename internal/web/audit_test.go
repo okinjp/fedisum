@@ -16,6 +16,7 @@ import (
 	"gitlab.com/okin-jp-group/fedisum/internal/misskey"
 	"gitlab.com/okin-jp-group/fedisum/internal/pipeline"
 	"gitlab.com/okin-jp-group/fedisum/internal/secret"
+	"gitlab.com/okin-jp-group/fedisum/internal/signin"
 	"gitlab.com/okin-jp-group/fedisum/internal/store"
 )
 
@@ -52,6 +53,7 @@ func newWebEnv(t *testing.T, cfg *config.Config) *webEnv {
 	}
 	cfg.MaxPeriodDays = 7
 	e.s = &Server{Cfg: cfg, Store: e.st, Box: e.box, Log: slog.Default(),
+		Detect:    detectAs(signin.MethodMiAuth),
 		NewClient: func(h, tok string) *misskey.Client { c := misskey.New(h, tok); c.Scheme = "http"; return c },
 		MiAuthURL: func(h, session string) string { e.session = session; return "https://" + h + "/miauth/" + session },
 	}

@@ -1,0 +1,18 @@
+{{template "head"}}<title>ログイン中の端末 - {{.AppName}}</title></head><body>
+<h1><span>{{.AppName}}<span class="sub">ログイン中の端末</span></span></h1>
+{{if eq .Ended "revoked"}}<div class="card notice" role="status"><p>端末を終了し、その端末のアクセストークンを取り消しました。</p></div>{{end}}
+{{if eq .Ended "kept"}}<div class="card notice" role="status"><p>端末のログインを終了しました。最後の 1 つのため、アクセストークンは毎日のまとめのために残しています。</p></div>{{end}}
+<div class="card">
+<p>@{{.Account.Username}}@{{.Account.Host}} のログインです。端末ごとに別のアクセストークンを使っています(最大{{.Max}}台。超えると最も長く使っていない端末を終了します)。</p>
+<ul class="devs">{{range .List}}
+<li><div class="dv"><span class="name">{{.Label}}</span>{{if .Current}} <span class="tag">この端末</span>{{end}}{{if .Ended}} <span class="tag">ログアウト済み</span>{{end}}{{if .Legacy}} <span class="tag">以前のログイン</span>{{end}}<br>
+<span class="muted">最終利用 {{ms .LastUsedMs}} ・ ログイン {{ms .CreatedMs}}</span></div>
+<form method="post" action="/sessions/end"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
+<button{{if not $.Last}} class="danger"{{end}}{{if frozen}} disabled{{end}}>{{if .Current}}ログアウト{{else}}この端末を終了{{end}}</button></form></li>{{end}}
+</ul>
+{{if .Last}}<p class="muted">残りが 1 つなので、終了してもアクセストークンは取り消さず、毎日のまとめのために残します(その端末のログインだけ終わります)。トークンも取り消すには、トップページの「登録の解除」を使ってください。</p>
+{{else}}<p class="muted">終了すると、その端末のログインが終わり、あなたのサーバーでアクセストークンを取り消します(最後の 1 つは残します)。</p>{{end}}
+{{if .BotDM}}<p class="muted">新しい端末からログインしたときは、bot からダイレクト投稿でお知らせします。</p>{{end}}
+</div>
+<p><a href="/">トップページへ戻る</a></p>
+{{template "foot"}}

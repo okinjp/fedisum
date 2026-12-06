@@ -18,11 +18,13 @@ import (
 	"time"
 
 	"gitlab.com/okin-jp-group/fedisum/internal/config"
+	"gitlab.com/okin-jp-group/fedisum/internal/mastodon"
 	"gitlab.com/okin-jp-group/fedisum/internal/mfm"
 	"gitlab.com/okin-jp-group/fedisum/internal/misskey"
 	"gitlab.com/okin-jp-group/fedisum/internal/mute"
 	"gitlab.com/okin-jp-group/fedisum/internal/pipeline"
 	"gitlab.com/okin-jp-group/fedisum/internal/secret"
+	"gitlab.com/okin-jp-group/fedisum/internal/signin"
 	"gitlab.com/okin-jp-group/fedisum/internal/store"
 )
 
@@ -101,7 +103,15 @@ type Server struct {
 	// BotUsername returns the bot account's username for /about ("" until
 	// the bot has read it); nil = no bot link.
 	BotUsername func() string
-	tmpl        *template.Template
+	// Detect probes how to sign a host's users in (nil: internal/signin
+	// with the SSRF guard); tests replace it.
+	Detect func(ctx context.Context, host string) (*signin.Result, error)
+	// NewMastodon builds Mastodon API clients (nil: guarded, https).
+	NewMastodon func(host, token string) *mastodon.Client
+	// Notify sends the user a DM from the bot (nil without a bot): the
+	// notice of a login from a new device.
+	Notify func(ctx context.Context, acc *store.Account, text string) error
+	tmpl   *template.Template
 	// tmplFrozen is tmpl with "frozen" true: pages rendered while the
 	// server is frozen disable the buttons that change data.
 	tmplFrozen *template.Template
@@ -156,6 +166,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /{$}", s.index)
 	mux.HandleFunc("POST /login", s.login)
 	mux.HandleFunc("GET /callback", s.callback)
+	mux.HandleFunc("GET /oauth/callback", s.oauthCallback)
+	mux.HandleFunc("GET /sessions", s.sessions)
+	mux.HandleFunc("POST /sessions/end", s.endSession)
 	mux.HandleFunc("POST /logout", s.logout)
 	mux.HandleFunc("POST /unregister", s.unregister)
 	mux.HandleFunc("POST /run", s.startRun)
@@ -283,14 +296,21 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 	if !validNext(next) {
 		next = ""
 	}
-	data := map[string]any{"Deleted": r.URL.Query().Get("deleted") == "1", "Account": nil, "AppName": s.Cfg.AppName, "Host": r.URL.Query().Get("host"), "Next": next, "Passive": s.passive(),
-		"ResultDays": s.resultDays()}
+	data := s.loggedOutData(r)
+	data["Deleted"] = r.URL.Query().Get("deleted") == "1"
+	data["Next"] = next
+	if h := r.URL.Query().Get("host"); h != "" {
+		data["Host"] = h
+	}
+	data["LoginError"] = loginErrors[r.URL.Query().Get("login_error")]
 	if a := s.account(r); a != nil {
 		if next != "" {
 			http.Redirect(w, r, next, http.StatusSeeOther)
 			return
 		}
+		s.attachSession(w, r, a)
 		data["Account"] = a
+		data["JustLoggedIn"] = r.URL.Query().Get("login") == "1"
 		data["CSRF"] = s.csrfToken(r)
 		if run, err := s.Store.ActiveRun(r.Context(), a.ID); err == nil {
 			data["Active"] = run
@@ -319,6 +339,13 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.render(w, r, "index.html", data)
+}
+
+// loggedOutData is what the login form needs: the last login's host as
+// the initial value.
+func (s *Server) loggedOutData(r *http.Request) map[string]any {
+	return map[string]any{"Account": nil, "AppName": s.Cfg.AppName, "Host": lastHost(r), "Next": "", "Passive": s.passive(),
+		"ResultDays": s.resultDays(), "BotDM": s.Cfg.Bot != nil}
 }
 
 // hours are the choices of the daily summary's time slot.
@@ -371,104 +398,12 @@ func (s *Server) allowed(host string) bool {
 	return false
 }
 
-func (s *Server) login(w http.ResponseWriter, r *http.Request) {
-	host, err := misskey.NormalizeHost(r.FormValue("host"))
-	if err != nil || !s.allowed(host) {
-		http.Error(w, "サーバー名が不正か、このインスタンスでは許可されていません", http.StatusBadRequest)
-		return
-	}
-	session := secret.RandomID(18)
-	if err := s.Store.PutSession(r.Context(), session, host); err != nil {
-		http.Error(w, "internal error", 500)
-		return
-	}
-	if next := r.FormValue("next"); validNext(next) {
-		http.SetCookie(w, &http.Cookie{Name: nextCookie, Value: s.Box.Sign(next), Path: "/", HttpOnly: true, Secure: s.secureCookies(), SameSite: http.SameSiteLaxMode, MaxAge: 15 * 60})
-	}
-	// Login CSRF: the callback must come back to the browser that started
-	// this MiAuth session (SameSite=Lax cookies ride on the top-level GET
-	// redirect from the Misskey server).
-	http.SetCookie(w, &http.Cookie{Name: stateCookie, Value: s.Box.Sign(session), Path: "/callback", HttpOnly: true, Secure: s.secureCookies(), SameSite: http.SameSiteLaxMode, MaxAge: 15 * 60})
-	http.Redirect(w, r, s.MiAuthURL(host, session), http.StatusSeeOther)
-}
-
-func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
-	session := r.URL.Query().Get("session")
-	c, err := r.Cookie(stateCookie)
-	if err != nil {
-		http.Error(w, "このブラウザで始めたログインではありません。もう一度ログインしてください", http.StatusBadRequest)
-		return
-	}
-	if v, ok := s.Box.Verify(c.Value); !ok || v != session {
-		http.Error(w, "このブラウザで始めたログインではありません。もう一度ログインしてください", http.StatusBadRequest)
-		return
-	}
-	http.SetCookie(w, &http.Cookie{Name: stateCookie, Value: "", Path: "/callback", MaxAge: -1})
-	host, err := s.Store.TakeSession(r.Context(), session)
-	if err != nil {
-		http.Error(w, "セッションが無効か期限切れです", http.StatusBadRequest)
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-	defer cancel()
-	res, err := s.NewClient(host, "").MiAuthCheck(ctx, session)
-	if err != nil {
-		http.Error(w, "認可を確認できませんでした", http.StatusBadGateway)
-		return
-	}
-	enc, err := s.Box.Seal(res.Token)
-	if err != nil {
-		http.Error(w, "internal error", 500)
-		return
-	}
-	id, err := s.Store.UpsertAccount(r.Context(), store.Account{ID: secret.RandomID(12), Host: host, RemoteUserID: res.User.ID, Username: res.User.Username, TokenEnc: enc})
-	if err != nil {
-		http.Error(w, "internal error", 500)
-		return
-	}
-	// Read the user's mutes and blocks now, so a passive summary page can be
-	// filtered right away. Best effort: the page retries when it is viewed.
-	if acc, err := s.Store.GetAccount(r.Context(), id); err == nil && s.passive() {
-		fctx, fcancel := context.WithTimeout(r.Context(), 20*time.Second)
-		if _, err := s.fetchFilters(fctx, acc); err != nil {
-			s.Log.Warn("filters at registration", "account", id, "err", err)
-		}
-		fcancel()
-	}
-	sid := secret.RandomID(24)
-	if err := s.Store.CreateWebSession(r.Context(), sid, id, s.sessionTTL()); err != nil {
-		http.Error(w, "internal error", 500)
-		return
-	}
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: s.Box.Sign(sid), Path: "/", HttpOnly: true, Secure: s.secureCookies(), SameSite: http.SameSiteLaxMode, MaxAge: int(s.sessionTTL() / time.Second)})
-	dest := "/"
-	if c, err := r.Cookie(nextCookie); err == nil {
-		if v, ok := s.Box.Verify(c.Value); ok && validNext(v) {
-			dest = v
-		}
-		http.SetCookie(w, &http.Cookie{Name: nextCookie, Value: "", Path: "/", MaxAge: -1})
-	}
-	http.Redirect(w, r, dest, http.StatusSeeOther)
-}
-
 func (s *Server) secureCookies() bool { return strings.HasPrefix(s.Cfg.BaseURL, "https://") }
 
 var reNext = regexp.MustCompile(`^/s/[A-Za-z0-9_-]{1,64}$`)
 
 // validNext accepts only summary page paths (no open redirects).
 func validNext(p string) bool { return reNext.MatchString(p) }
-
-// logout revokes the session on the server (a copied cookie stops working
-// too) and clears the cookie.
-func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
-	if sid := s.sessionID(r); sid != "" {
-		if err := s.Store.DeleteWebSession(r.Context(), sid); err != nil {
-			s.Log.Warn("logout", "err", err)
-		}
-	}
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1})
-	http.Redirect(w, r, "/", http.StatusSeeOther)
-}
 
 // csrfToken is the unregister form's token: the session id signed with a
 // purpose prefix, so it is valid only for this login session (on top of

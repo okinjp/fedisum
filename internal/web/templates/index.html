@@ -3,8 +3,9 @@
 {{if .Account}}
 <div{{if .Recent}} class="cols"{{end}}><div>
 {{if .Deleted}}<div class="card"><p>まとめを削除しました。</p></div>{{end}}
+{{if .JustLoggedIn}}<div class="card notice" role="status"><p>ログインしました。</p><p class="muted">ログインは端末ごとに管理しています。{{if .BotDM}}新しい端末からログインしたときは、bot からダイレクト投稿でお知らせします。{{end}}<a href="/sessions">ログイン中の端末</a>で確認・終了できます。</p></div>{{end}}
 <div class="card">
-<p>@{{.Account.Username}}@{{.Account.Host}} でログイン中</p>
+<p>@{{.Account.Username}}@{{.Account.Host}} でログイン中 <a class="muted" href="/sessions">ログイン中の端末</a></p>
 {{if .Active}}<p>実行中のまとめがあります。 <a href="/run/{{.Active.ID}}">進行状況を見る</a></p>
 <form method="post" action="/logout"><button>ログアウト</button></form>
 {{else}}<div class="row"><form method="post" action="/run"><button class="pri"{{if frozen}} disabled{{else if .Quota}}{{if not .Quota.Left}} disabled{{end}}{{end}}>前回以降をまとめる</button></form>
@@ -66,12 +67,13 @@
 </ul>
 {{else}}
 <div class="card">
+{{if .LoginError}}<p class="err" role="alert">{{.LoginError}}</p>{{end}}
 <form method="post" action="/login">
-<label class="host"><span>Misskey サーバー<span class="muted">(MiAuth 対応サーバー)</span></span> <input name="host" placeholder="misskey.io" value="{{.Host}}" required autocomplete="off"></label>
+<label class="host"><span>あなたのアカウント</span> <input name="host" placeholder="@user@host" value="{{.Host}}" required autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="email"></label>
 {{if .Next}}<input type="hidden" name="next" value="{{.Next}}">{{end}}
 <button class="pri"{{if frozen}} disabled{{end}}>ログイン</button>
 </form>
-<p class="muted">{{if .Passive}}求める権限は「アカウントの情報を見る」「ミュートを見る」「ブロックを見る」「チャンネルを見る」だけです(ミュート・ブロック・チャンネルミュートは、簡易モードのまとめの投稿リストに反映するために使います)。{{else}}求める権限は読み取り(「アカウントの情報を見る」)と、bot を使わない構成では「通知を送る」だけです。{{end}}</p>
+<p class="muted">{{if .Passive}}求める権限は読み取りだけです。Misskey では「アカウントの情報を見る」「ミュートを見る」「ブロックを見る」「チャンネルを見る」(ミュート・ブロック・チャンネルミュートは、簡易モードのまとめの投稿リストに反映するために使います)、Mastodon 系ではアカウント・投稿・通知・フィルターの読み取りです。{{else}}求める権限は読み取りだけです(Misskey は「アカウントの情報を見る」、Mastodon 系はアカウント・投稿・通知・フィルターの読み取り)。{{end}}投稿や書き込みはしません。</p>
 </div>
 {{end}}
 {{template "foot"}}
