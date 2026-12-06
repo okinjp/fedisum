@@ -125,8 +125,7 @@ input-parser 側を取れば解決する。
   全部持ち主ログイン必須に統一、SSRF ガードは fedisum 内に
   標準ライブラリで実装 (fediprobe は import しない。
   SUPPLY_CHAIN 方針)、about に #nobot/preventAiLearning 明記。
-  passive実サーバー/MySQL実DB確認は tenpu/verification で
-  進行中
+  passive実サーバー/MySQL実DB確認は tenpu/verification に記録
 - `tenpu/postgres-dialect`: PostgreSQL 方言 (4ba9ed5)。MySQL と
   同じくドライバは同梱せず store.OpenDB 経由。Store.DB を
   方言を知るラッパ型にし、PG のときだけ送信直前に ?→$n と
@@ -134,6 +133,13 @@ input-parser 側を取れば解決する。
   無変更)。実 PostgreSQL 16.2 で pgx stdlib / lib/pq 両方
   199チェック通過。バイナリ設定での DSN 接続は未対応。
   Store.DB の型変更は組み込み側にコンパイル時の破壊的変更
+- `tenpu/verification`: passive実サーバー (みおきー) と
+  MySQL実DB (MariaDB 11.4 / MySQL 8.4) の検証記録
+  (docs/VERIFICATION.md、実装変更なし)。Cheripia では
+  followingVisibility が users/following で強制されず passive
+  の断りが発動しない。MySQL の修正候補3件 (CreateRunOnce
+  デッドロック1213、同時Migrate索引競合1061、TEXT 64KB上限。
+  MEDIUMTEXT化は PG に無い型のため方言別スキーマ型が要る)
 
 ### fediprobe
 
