@@ -1,0 +1,43 @@
+{
+  "name": "mastodon-metadata-rate-limited",
+  "description": "Mastodon 系で OAuth メタデータが 429。段階が決まらないので v1 として 7 日保持せず、undetermined(rate_limited)で 1 時間後に再 probe。分かっている API と方式は返す",
+  "responses": {
+    "GET /api/v1/timelines/home": {
+      "status": 401,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":\"The access token is invalid\"}"
+    },
+    "GET /.well-known/oauth-authorization-server": {
+      "status": 429,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":\"Too many requests\"}"
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "mastodon",
+    "auth": "mastodon-oauth",
+    "oauth_metadata": false,
+    "pkce_s256": false,
+    "undetermined": true,
+    "reason": "rate_limited",
+    "mastodon_stage": "v1",
+    "redirect_to": "",
+    "software": "",
+    "version": "",
+    "probes": {
+      "misskey_htl": "no",
+      "mastodon_htl": "yes",
+      "oauth_metadata": "unknown"
+    },
+    "requests": [
+      "POST /api/notes/timeline",
+      "GET /api/v1/timelines/home",
+      "GET /.well-known/oauth-authorization-server"
+    ]
+  }
+}

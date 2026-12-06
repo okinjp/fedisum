@@ -1,0 +1,110 @@
+{
+  "name": "also-mastodon-added-reuses-metadata",
+  "description": "Misskey 側でメタデータを読んだ記録(misskey-oauth2)に Mastodon 側を足すときは、メタデータを取り直さず記録の oauth から組み立てる(登録先は慣例)",
+  "options": {
+    "also_mastodon": true
+  },
+  "now": "2026-12-06T00:00:00Z",
+  "previous": {
+    "host": "{host}",
+    "status": "ok",
+    "api": "misskey",
+    "sign_in": [
+      "misskey-oauth2"
+    ],
+    "oauth": {
+      "source": "metadata",
+      "authorization_endpoint": "https://{host}/oauth/authorize",
+      "token_endpoint": "https://{host}/oauth/token",
+      "scopes": [
+        "read",
+        "write",
+        "read:account"
+      ],
+      "pkce_s256": true
+    },
+    "probes": {
+      "misskey_htl": "yes",
+      "miauth": "no",
+      "oauth_metadata": "yes"
+    },
+    "checked_at": "2026-12-05T00:00:00Z",
+    "first_seen": "2026-11-01T00:00:00Z",
+    "nodeinfo_cache": {
+      "well_known": {
+        "checked_at": "2026-12-05T00:00:00Z",
+        "expires_at": "2026-12-12T00:00:00Z"
+      }
+    }
+  },
+  "responses": {
+    "POST /api/notes/timeline": {
+      "status": 401,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":{\"message\":\"Credential required.\",\"code\":\"CREDENTIAL_REQUIRED\",\"id\":\"1384574d-e1e8-4b98-a8b8-c3b1d4f2e9a0\"}}"
+    },
+    "POST /api/miauth/{uuid}/check": {
+      "status": 404,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":{\"message\":\"Unknown API endpoint.\",\"code\":\"UNKNOWN_API_ENDPOINT\",\"id\":\"2ca3b769\"}}"
+    },
+    "GET /api/v1/timelines/home": {
+      "status": 401,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":\"The access token is invalid\"}"
+    },
+    "GET /.well-known/oauth-authorization-server": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"issuer\":\"https://{host}/\",\"authorization_endpoint\":\"https://{host}/oauth/authorize\",\"token_endpoint\":\"https://{host}/oauth/token\",\"scopes_supported\":[\"read\",\"write\",\"read:account\"],\"code_challenge_methods_supported\":[\"S256\"],\"app_registration_endpoint\":\"https://{host}/api/v1/apps\"}"
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "misskey",
+    "auth": "misskey-oauth2",
+    "oauth_metadata": true,
+    "pkce_s256": true,
+    "undetermined": false,
+    "reason": "",
+    "mastodon_stage": "",
+    "redirect_to": "",
+    "software": "",
+    "version": "",
+    "secondary": {
+      "api": "mastodon",
+      "mastodon_stage": "metadata",
+      "sign_in": [
+        "mastodon-oauth"
+      ],
+      "oauth": {
+        "source": "metadata",
+        "authorization_endpoint": "https://{host}/oauth/authorize",
+        "token_endpoint": "https://{host}/oauth/token",
+        "registration_endpoint": "https://{host}/api/v1/apps",
+        "scopes": [
+          "read",
+          "write",
+          "read:account"
+        ],
+        "pkce_s256": true
+      }
+    },
+    "record": {
+      "secondary_checked_at": "2026-12-06T00:00:00Z"
+    },
+    "probes": {
+      "misskey_htl": "yes",
+      "miauth": "no",
+      "oauth_metadata": "yes",
+      "mastodon_htl": "yes"
+    },
+    "requests": [
+      "GET /api/v1/timelines/home"
+    ]
+  }
+}

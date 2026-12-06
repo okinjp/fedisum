@@ -1,0 +1,95 @@
+{
+  "name": "microblogpub",
+  "description": "microblog.pub 2.0.0+dev(1 人用、2026-12-06 の実測、探索コマンド): Misskey・Mastodon のパスは 404 JSON。ホームページの rel=\"indieauth-metadata\" から同じホストのメタデータ(S256 あり)を取り、IndieAuth で決まる。メタデータの registration_endpoint は使わない。ホームページは head の link と版の表記だけに縮め、利用者名・投稿・スタイルと NodeInfo の metadata は削った",
+  "options": {
+    "nodeinfo": true
+  },
+  "responses": {
+    "GET /": {
+      "status": 200,
+      "content_type": "text/html; charset=utf-8",
+      "body": "<!DOCTYPE HTML>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>microblog</title>\n<link rel=\"indieauth-metadata\" href=\"https://{host}/.well-known/oauth-authorization-server\">\n<link rel=\"authorization_endpoint\" href=\"https://{host}/auth\">\n<link rel=\"token_endpoint\" href=\"https://{host}/token\">\n<link rel=\"micropub\" href=\"https://{host}/micropub\">\n<link rel=\"alternate\" href=\"https://{host}/\" title=\"ActivityPub profile\"  type=\"application/activity+json\">\n</head>\n<body>\n<footer class=\"footer\">\n    <div class=\"box\">\n    Powered by <a href=\"https://docs.microblog.pub\">microblog.pub</a> <small class=\"microblogpub-version\"><code>2.0.0+dev</code></small> and the <a href=\"https://activitypub.rocks/\">ActivityPub</a> protocol.    </div>\n</footer>\n</body>\n</html>\n"
+    },
+    "GET /.well-known/nodeinfo": {
+      "status": 200,
+      "content_type": "application/json",
+      "body": "{\"links\":[{\"rel\":\"http://nodeinfo.diaspora.software/ns/schema/2.1\",\"href\":\"https://{host}/nodeinfo\"}]}"
+    },
+    "GET /.well-known/oauth-authorization-server": {
+      "status": 200,
+      "content_type": "application/json",
+      "body": "{\"issuer\":\"https://{host}/\",\"authorization_endpoint\":\"https://{host}/auth\",\"token_endpoint\":\"https://{host}/token\",\"code_challenge_methods_supported\":[\"S256\"],\"revocation_endpoint\":\"https://{host}/revoke_token\",\"revocation_endpoint_auth_methods_supported\":[\"none\"],\"registration_endpoint\":\"https://{host}/oauth/register\",\"introspection_endpoint\":\"https://{host}/token_introspection\"}"
+    },
+    "GET /api/v1/timelines/home": {
+      "status": 404,
+      "content_type": "application/json",
+      "body": "{\"detail\":\"Not Found\"}"
+    },
+    "GET /nodeinfo": {
+      "status": 200,
+      "content_type": "application/json; profile=http://nodeinfo.diaspora.software/ns/schema/2.1#",
+      "body": "{\"version\":\"2.1\",\"software\":{\"name\":\"microblogpub\",\"version\":\"2.0.0+dev\",\"repository\":\"https://sr.ht/~tsileo/microblog.pub\",\"homepage\":\"https://docs.microblog.pub\"},\"protocols\":[\"activitypub\"],\"services\":{\"inbound\":[],\"outbound\":[]},\"openRegistrations\":false,\"usage\":{\"users\":{\"total\":1},\"localPosts\":3}}"
+    },
+    "POST /api/notes/timeline": {
+      "status": 404,
+      "content_type": "application/json",
+      "body": "{\"detail\":\"Not Found\"}"
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "",
+    "auth": "indieauth",
+    "oauth_metadata": false,
+    "pkce_s256": true,
+    "undetermined": false,
+    "reason": "",
+    "mastodon_stage": "",
+    "redirect_to": "",
+    "software": "microblogpub",
+    "version": "2.0.0+dev",
+    "oauth": {
+      "source": "metadata",
+      "authorization_endpoint": "https://{host}/auth",
+      "token_endpoint": "https://{host}/token",
+      "pkce_s256": true
+    },
+    "info": {
+      "software": {
+        "name": "microblogpub",
+        "version": "2.0.0+dev",
+        "repository": "https://sr.ht/~tsileo/microblog.pub",
+        "homepage": "https://docs.microblog.pub"
+      },
+      "protocols": [
+        "activitypub"
+      ],
+      "open_registrations": false,
+      "usage": {
+        "users": {
+          "total": 1
+        },
+        "localPosts": 3
+      },
+      "nodeinfo_checked_at": "2026-12-06T00:00:00Z"
+    },
+    "probes": {
+      "indieauth": "yes",
+      "mastodon_htl": "no",
+      "misskey_htl": "no",
+      "nodeinfo": "yes"
+    },
+    "requests": [
+      "POST /api/notes/timeline",
+      "GET /api/v1/timelines/home",
+      "GET /",
+      "GET /.well-known/oauth-authorization-server",
+      "GET /.well-known/nodeinfo",
+      "GET /nodeinfo"
+    ]
+  }
+}

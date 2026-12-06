@@ -1,0 +1,99 @@
+{
+  "name": "features-unknown-expired",
+  "description": "features に unknown を含む記録は 1 時間(判定保留と同じ間隔)で期限切れ。判定の期限内(Resolve は記録のまま)でも、Features は問い合わせ直して記録する",
+  "options": {
+    "features": true
+  },
+  "now": "2026-12-06T00:00:00Z",
+  "previous": {
+    "host": "{host}",
+    "status": "ok",
+    "api": "mastodon",
+    "mastodon_stage": "v2",
+    "sign_in": [
+      "mastodon-oauth"
+    ],
+    "oauth": {
+      "source": "convention",
+      "authorization_endpoint": "https://{host}/oauth/authorize",
+      "token_endpoint": "https://{host}/oauth/token",
+      "registration_endpoint": "https://{host}/api/v1/apps",
+      "pkce_s256": false
+    },
+    "info": {
+      "mastodon_version": "4.2.13"
+    },
+    "features": {
+      "custom_emoji": "unknown",
+      "search": "unknown",
+      "checked_at": "2026-12-05T22:00:00Z"
+    },
+    "probes": {
+      "misskey_htl": "no",
+      "mastodon_htl": "yes",
+      "oauth_metadata": "no",
+      "v2_instance": "yes"
+    },
+    "checked_at": "2026-12-05T00:00:00Z",
+    "first_seen": "2026-11-01T00:00:00Z",
+    "nodeinfo_cache": {
+      "well_known": {
+        "checked_at": "2026-12-05T00:00:00Z",
+        "expires_at": "2026-12-12T00:00:00Z"
+      }
+    }
+  },
+  "responses": {
+    "GET /api/v1/custom_emojis": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "[]"
+    },
+    "GET /api/v2/instance": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"domain\":\"{host}\",\"version\":\"4.2.13\",\"configuration\":{\"search\":{\"enabled\":true}}}"
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "mastodon",
+    "auth": "mastodon-oauth",
+    "oauth_metadata": false,
+    "pkce_s256": false,
+    "undetermined": false,
+    "reason": "",
+    "mastodon_stage": "v2",
+    "redirect_to": "",
+    "software": "",
+    "version": "",
+    "features": {
+      "custom_emoji": "yes",
+      "custom_emoji_endpoint": "GET /api/v1/custom_emojis",
+      "search": "yes",
+      "checked_at": "2026-12-06T00:00:00Z"
+    },
+    "record": {
+      "checked_at": "2026-12-05T00:00:00Z",
+      "features": {
+        "custom_emoji": "yes",
+        "search": "yes",
+        "checked_at": "2026-12-06T00:00:00Z"
+      }
+    },
+    "probes": {
+      "misskey_htl": "no",
+      "mastodon_htl": "yes",
+      "oauth_metadata": "no",
+      "v2_instance": "yes"
+    },
+    "requests": [
+      "GET /api/v1/custom_emojis",
+      "GET /api/v2/instance"
+    ]
+  }
+}

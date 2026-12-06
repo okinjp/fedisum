@@ -1,0 +1,61 @@
+{
+  "name": "indieauth-metadata-other-host",
+  "description": "IndieAuth: rel=indieauth-metadata が別ホスト(https)を指す。その文書を 1 回だけ、対象ホストと同じ制限で取りに行き、別ホストのエンドポイントを採用する(external: true)。responses の完全 URL のキーは別ホストへのリクエスト",
+  "responses": {
+    "GET /": {
+      "status": 200,
+      "content_type": "text/html; charset=utf-8",
+      "body": "<!DOCTYPE html><html><head><link rel=\"indieauth-metadata\" href=\"https://auth.example.com/.well-known/oauth-authorization-server\"><link rel=\"authorization_endpoint\" href=\"https://auth.example.com/old-auth\"><link rel=\"token_endpoint\" href=\"https://auth.example.com/old-token\"></head></html>"
+    },
+    "GET https://auth.example.com/.well-known/oauth-authorization-server": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"issuer\":\"https://auth.example.com/\",\"authorization_endpoint\":\"https://auth.example.com/auth\",\"token_endpoint\":\"https://auth.example.com/token\",\"code_challenge_methods_supported\":[\"S256\"],\"scopes_supported\":[\"profile\",\"create\"]}"
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "",
+    "auth": "indieauth",
+    "oauth_metadata": false,
+    "pkce_s256": true,
+    "undetermined": false,
+    "reason": "",
+    "mastodon_stage": "",
+    "redirect_to": "",
+    "software": "",
+    "version": "",
+    "oauth": {
+      "source": "metadata",
+      "authorization_endpoint": "https://auth.example.com/auth",
+      "token_endpoint": "https://auth.example.com/token",
+      "scopes": [
+        "profile",
+        "create"
+      ],
+      "pkce_s256": true,
+      "external": true
+    },
+    "probes": {
+      "misskey_htl": "no",
+      "mastodon_htl": "no",
+      "indieauth": "yes"
+    },
+    "requests": [
+      "POST /api/notes/timeline",
+      "GET /api/v1/timelines/home",
+      "GET /",
+      "GET https://auth.example.com/.well-known/oauth-authorization-server"
+    ],
+    "request_headers": {
+      "GET https://auth.example.com/.well-known/oauth-authorization-server": {
+        "Accept": "application/json",
+        "User-Agent": "fediprobe-test"
+      }
+    }
+  }
+}

@@ -1,0 +1,103 @@
+{
+  "name": "snapsmack",
+  "description": "SnapSmack 0.7.1020D(写真ブログ、2026-12-06 の実測、探索コマンド): Misskey パスは 404 HTML、HTL 401 JSON、メタデータは 404 HTML、v2 instance は「4.2.0 (compatible; SnapSmack)」を名乗り api_versions なし。段階 v2、慣例のエンドポイント。v2 instance の管理者アカウント、HTML の本文、NodeInfo の metadata は削った",
+  "options": {
+    "nodeinfo": true
+  },
+  "responses": {
+    "GET /.well-known/nodeinfo": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"links\":[{\"rel\":\"http://nodeinfo.diaspora.software/ns/schema/2.0\",\"href\":\"https://{host}/nodeinfo/2.0\"}]}"
+    },
+    "GET /.well-known/oauth-authorization-server": {
+      "status": 404,
+      "content_type": "text/html; charset=UTF-8",
+      "body": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <title>404 - Not Found | SnapSmack</title>\n</head>\n<body>\n<div class=\"error-container\">\n    <div class=\"snapsmack-logo\">SNAPSMACK</div>\n    <div class=\"error-code\">404</div>\n    <h1 class=\"error-title\">Page Not Found</h1>\n</div>\n</body>\n</html>\n"
+    },
+    "GET /api/v1/timelines/home": {
+      "status": 401,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":\"The access token is invalid\",\"error_code\":\"invalid_token\"}",
+      "headers": {
+        "Cache-Control": "no-store"
+      }
+    },
+    "GET /api/v2/instance": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"uri\":\"{host}\",\"title\":\"photoblog\",\"short_description\":\"\",\"description\":\"\",\"version\":\"4.2.0 (compatible; SnapSmack)\",\"languages\":[\"en\"],\"registrations\":false,\"approval_required\":true,\"invites_enabled\":false,\"configuration\":{\"statuses\":{\"max_characters\":5000,\"max_media_attachments\":10},\"media_attachments\":{\"supported_mime_types\":[\"image/jpeg\",\"image/png\",\"image/webp\"],\"image_size_limit\":67108864,\"video_size_limit\":0}},\"rules\":[]}",
+      "headers": {
+        "Cache-Control": "no-store"
+      }
+    },
+    "GET /nodeinfo/2.0": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"version\":\"2.0\",\"software\":{\"name\":\"snapsmack\",\"version\":\"0.7.1020D\"},\"protocols\":[\"activitypub\"],\"services\":{\"inbound\":[],\"outbound\":[]},\"openRegistrations\":false,\"usage\":{\"users\":{\"total\":1,\"activeHalfyear\":1,\"activeMonth\":1},\"localPosts\":494}}"
+    },
+    "POST /api/notes/timeline": {
+      "status": 404,
+      "content_type": "text/html; charset=UTF-8",
+      "body": "<!doctype html><html lang=\"en\" dir=\"ltr\"><head><meta charset=\"utf-8\"><title>photoblog</title><link rel=\"stylesheet\" href=\"https://{host}/assets/css/public-base.css?v=0.7.1020D\"></head><body></body></html>"
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "mastodon",
+    "auth": "mastodon-oauth",
+    "oauth_metadata": false,
+    "pkce_s256": false,
+    "undetermined": false,
+    "reason": "",
+    "mastodon_stage": "v2",
+    "redirect_to": "",
+    "software": "snapsmack",
+    "version": "0.7.1020D",
+    "oauth": {
+      "source": "convention",
+      "authorization_endpoint": "https://{host}/oauth/authorize",
+      "token_endpoint": "https://{host}/oauth/token",
+      "registration_endpoint": "https://{host}/api/v1/apps",
+      "pkce_s256": false
+    },
+    "info": {
+      "software": {
+        "name": "snapsmack",
+        "version": "0.7.1020D"
+      },
+      "protocols": [
+        "activitypub"
+      ],
+      "open_registrations": false,
+      "usage": {
+        "users": {
+          "total": 1,
+          "activeMonth": 1
+        },
+        "localPosts": 494
+      },
+      "mastodon_version": "4.2.0 (compatible; SnapSmack)",
+      "nodeinfo_checked_at": "2026-12-06T00:00:00Z"
+    },
+    "probes": {
+      "mastodon_htl": "yes",
+      "misskey_htl": "no",
+      "nodeinfo": "yes",
+      "oauth_metadata": "no",
+      "v2_instance": "yes"
+    },
+    "requests": [
+      "POST /api/notes/timeline",
+      "GET /api/v1/timelines/home",
+      "GET /.well-known/oauth-authorization-server",
+      "GET /api/v2/instance",
+      "GET /.well-known/nodeinfo",
+      "GET /nodeinfo/2.0"
+    ]
+  }
+}

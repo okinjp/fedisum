@@ -1,0 +1,69 @@
+{
+  "name": "misskey-oauth2-without-pkce-mastodon",
+  "description": "Misskey 側のメタデータに S256 が無い(misskey-oauth2 は使えない)が、Mastodon のタイムラインが答える。メタデータは取り直さずに使い、Mastodon の metadata 段階にする",
+  "responses": {
+    "POST /api/notes/timeline": {
+      "status": 401,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":{\"message\":\"Credential required.\",\"code\":\"CREDENTIAL_REQUIRED\",\"id\":\"1384574d-e1e8-4b98-a8b8-c3b1d4f2e9a0\"}}"
+    },
+    "POST /api/miauth/{uuid}/check": {
+      "status": 404,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":{\"message\":\"Unknown API endpoint.\",\"code\":\"UNKNOWN_API_ENDPOINT\",\"id\":\"2ca3b769\"}}"
+    },
+    "GET /api/v1/timelines/home": {
+      "status": 401,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":\"The access token is invalid\"}"
+    },
+    "GET /.well-known/oauth-authorization-server": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"issuer\":\"https://{host}/\",\"authorization_endpoint\":\"https://{host}/oauth/authorize\",\"token_endpoint\":\"https://{host}/oauth/token\",\"scopes_supported\":[\"read\",\"write\"]}"
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "mastodon",
+    "auth": "mastodon-oauth",
+    "oauth_metadata": true,
+    "pkce_s256": false,
+    "undetermined": false,
+    "reason": "",
+    "mastodon_stage": "metadata",
+    "redirect_to": "",
+    "software": "",
+    "version": "",
+    "secondary": {
+      "api": "misskey"
+    },
+    "oauth": {
+      "source": "metadata",
+      "authorization_endpoint": "https://{host}/oauth/authorize",
+      "token_endpoint": "https://{host}/oauth/token",
+      "registration_endpoint": "https://{host}/api/v1/apps",
+      "scopes": [
+        "read",
+        "write"
+      ],
+      "pkce_s256": false
+    },
+    "probes": {
+      "misskey_htl": "yes",
+      "miauth": "no",
+      "oauth_metadata": "yes",
+      "mastodon_htl": "yes"
+    },
+    "requests": [
+      "POST /api/notes/timeline",
+      "POST /api/miauth/{uuid}/check",
+      "GET /.well-known/oauth-authorization-server",
+      "GET /api/v1/timelines/home"
+    ]
+  }
+}

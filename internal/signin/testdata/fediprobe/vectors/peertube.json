@@ -1,0 +1,76 @@
+{
+  "name": "peertube",
+  "description": "PeerTube(framatube.org の観測): 独自 API。Mastodon の HTL パスは 404 JSON(Mastodon 形でない)、未対応。NodeInfo は ETag 付き",
+  "options": {
+    "nodeinfo": true
+  },
+  "responses": {
+    "GET /api/v1/timelines/home": {
+      "status": 404,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"type\":\"https://docs.joinpeertube.org/api-rest-reference.html#section/Errors/not_found\",\"detail\":\"Not found\",\"status\":404}"
+    },
+    "GET /": {
+      "status": 200,
+      "content_type": "text/html; charset=utf-8",
+      "body": "<!doctype html><html><head><title>PeerTube</title></head><body></body></html>"
+    },
+    "GET /.well-known/nodeinfo": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"links\":[{\"rel\":\"http://nodeinfo.diaspora.software/ns/schema/2.0\",\"href\":\"https://{host}/nodeinfo/2.0.json\"}]}"
+    },
+    "GET /nodeinfo/2.0.json": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"version\":\"2.0\",\"software\":{\"name\":\"peertube\",\"version\":\"7.3.0\"},\"protocols\":[\"activitypub\"],\"openRegistrations\":false,\"metadata\":{\"nodeName\":\"Framatube\"}}",
+      "headers": {
+        "ETag": "W/\"5d2-abc\""
+      }
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "",
+    "auth": "",
+    "oauth_metadata": false,
+    "pkce_s256": false,
+    "undetermined": false,
+    "reason": "",
+    "mastodon_stage": "",
+    "redirect_to": "",
+    "software": "peertube",
+    "version": "7.3.0",
+    "info": {
+      "software": {
+        "name": "peertube",
+        "version": "7.3.0"
+      },
+      "protocols": [
+        "activitypub"
+      ],
+      "open_registrations": false,
+      "metadata": {
+        "nodeName": "Framatube"
+      },
+      "nodeinfo_checked_at": "2026-12-06T00:00:00Z"
+    },
+    "probes": {
+      "misskey_htl": "no",
+      "mastodon_htl": "no",
+      "indieauth": "no",
+      "nodeinfo": "yes"
+    },
+    "requests": [
+      "POST /api/notes/timeline",
+      "GET /api/v1/timelines/home",
+      "GET /",
+      "GET /.well-known/nodeinfo",
+      "GET /nodeinfo/2.0.json"
+    ]
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "name": "misskey-oauth2-other-host",
+  "description": "Misskey 系で MiAuth が無く、メタデータのエンドポイントが別ホスト(https、S256 あり)。misskey-oauth2 として採用し external: true",
+  "responses": {
+    "POST /api/notes/timeline": {
+      "status": 401,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":{\"message\":\"Credential required.\",\"code\":\"CREDENTIAL_REQUIRED\",\"id\":\"1384574d-e1e8-4b98-a8b8-c3b1d4f2e9a0\"}}"
+    },
+    "POST /api/miauth/{uuid}/check": {
+      "status": 404,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":{\"message\":\"Unknown API endpoint.\",\"code\":\"UNKNOWN_API_ENDPOINT\",\"id\":\"2ca3b769\"}}"
+    },
+    "GET /.well-known/oauth-authorization-server": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"issuer\":\"https://auth.example.net\",\"authorization_endpoint\":\"https://auth.example.net/oauth/authorize\",\"token_endpoint\":\"https://auth.example.net/oauth/token\",\"code_challenge_methods_supported\":[\"S256\"]}"
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "misskey",
+    "auth": "misskey-oauth2",
+    "oauth_metadata": true,
+    "pkce_s256": true,
+    "undetermined": false,
+    "reason": "",
+    "mastodon_stage": "",
+    "redirect_to": "",
+    "software": "",
+    "version": "",
+    "oauth": {
+      "source": "metadata",
+      "authorization_endpoint": "https://auth.example.net/oauth/authorize",
+      "token_endpoint": "https://auth.example.net/oauth/token",
+      "pkce_s256": true,
+      "external": true
+    },
+    "probes": {
+      "misskey_htl": "yes",
+      "miauth": "no",
+      "oauth_metadata": "yes"
+    },
+    "requests": [
+      "POST /api/notes/timeline",
+      "POST /api/miauth/{uuid}/check",
+      "GET /.well-known/oauth-authorization-server"
+    ]
+  }
+}

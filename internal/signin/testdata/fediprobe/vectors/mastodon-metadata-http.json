@@ -1,0 +1,52 @@
+{
+  "name": "mastodon-metadata-http",
+  "description": "Mastodon: メタデータのエンドポイントが http(https でない)なら採用しない(oauth_metadata は no)。/api/v2/instance を読み、無ければ段階 v1 で慣例のパス",
+  "responses": {
+    "GET /api/v1/timelines/home": {
+      "status": 401,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":\"The access token is invalid\"}"
+    },
+    "GET /.well-known/oauth-authorization-server": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"issuer\":\"http://{host}/\",\"authorization_endpoint\":\"http://{host}/oauth/authorize\",\"token_endpoint\":\"http://{host}/oauth/token\",\"code_challenge_methods_supported\":[\"S256\"]}"
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "mastodon",
+    "auth": "mastodon-oauth",
+    "oauth_metadata": false,
+    "pkce_s256": false,
+    "undetermined": false,
+    "reason": "",
+    "mastodon_stage": "v1",
+    "redirect_to": "",
+    "software": "",
+    "version": "",
+    "oauth": {
+      "source": "convention",
+      "authorization_endpoint": "https://{host}/oauth/authorize",
+      "token_endpoint": "https://{host}/oauth/token",
+      "registration_endpoint": "https://{host}/api/v1/apps",
+      "pkce_s256": false
+    },
+    "probes": {
+      "misskey_htl": "no",
+      "mastodon_htl": "yes",
+      "oauth_metadata": "no",
+      "v2_instance": "no"
+    },
+    "requests": [
+      "POST /api/notes/timeline",
+      "GET /api/v1/timelines/home",
+      "GET /.well-known/oauth-authorization-server",
+      "GET /api/v2/instance"
+    ]
+  }
+}

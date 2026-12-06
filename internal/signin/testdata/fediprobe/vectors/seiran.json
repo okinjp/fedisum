@@ -1,0 +1,51 @@
+{
+  "name": "seiran",
+  "description": "Misskey と Mastodon の両 API を話す実装(Seiran 風)。既定では Misskey ネイティブで読み、Mastodon のパスは送らない",
+  "responses": {
+    "POST /api/notes/timeline": {
+      "status": 401,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":{\"message\":\"Credential required.\",\"code\":\"CREDENTIAL_REQUIRED\",\"id\":\"1384574d-e1e8-4b98-a8b8-c3b1d4f2e9a0\"}}"
+    },
+    "POST /api/miauth/{uuid}/check": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"ok\":false}"
+    },
+    "GET /api/v1/timelines/home": {
+      "status": 401,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":\"The access token is invalid\"}"
+    },
+    "GET /.well-known/oauth-authorization-server": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"issuer\":\"https://{host}/\",\"authorization_endpoint\":\"https://{host}/oauth/authorize\",\"token_endpoint\":\"https://{host}/oauth/token\",\"scopes_supported\":[\"read\",\"write\",\"read:account\"],\"code_challenge_methods_supported\":[\"S256\"],\"app_registration_endpoint\":\"https://{host}/api/v1/apps\"}"
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "misskey",
+    "auth": "miauth",
+    "oauth_metadata": false,
+    "pkce_s256": false,
+    "undetermined": false,
+    "reason": "",
+    "mastodon_stage": "",
+    "redirect_to": "",
+    "software": "",
+    "version": "",
+    "probes": {
+      "misskey_htl": "yes",
+      "miauth": "yes"
+    },
+    "requests": [
+      "POST /api/notes/timeline",
+      "POST /api/miauth/{uuid}/check"
+    ]
+  }
+}

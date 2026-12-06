@@ -1,0 +1,44 @@
+{
+  "name": "indieauth-metadata-other-host-rate-limited",
+  "description": "IndieAuth: 別ホストのメタデータが 429 なら打ち切り(indieauth は unknown、判定保留 rate_limited)。rel には戻らない",
+  "responses": {
+    "GET /": {
+      "status": 200,
+      "content_type": "text/html; charset=utf-8",
+      "body": "<html><head><link rel=\"indieauth-metadata\" href=\"https://auth.example.com/metadata\"><link rel=\"authorization_endpoint\" href=\"https://{host}/auth\"><link rel=\"token_endpoint\" href=\"https://{host}/token\"></head></html>"
+    },
+    "GET https://auth.example.com/metadata": {
+      "status": 429,
+      "content_type": "text/plain",
+      "body": "slow down"
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "",
+    "auth": "",
+    "oauth_metadata": false,
+    "pkce_s256": false,
+    "undetermined": true,
+    "reason": "rate_limited",
+    "mastodon_stage": "",
+    "redirect_to": "",
+    "software": "",
+    "version": "",
+    "probes": {
+      "misskey_htl": "no",
+      "mastodon_htl": "no",
+      "indieauth": "unknown"
+    },
+    "requests": [
+      "POST /api/notes/timeline",
+      "GET /api/v1/timelines/home",
+      "GET /",
+      "GET https://auth.example.com/metadata"
+    ]
+  }
+}

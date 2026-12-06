@@ -1,0 +1,34 @@
+{
+  "name": "rate-limited",
+  "description": "最初の 429 でその場で打ち切る(1 本だけ)",
+  "responses": {
+    "POST /api/notes/timeline": {
+      "status": 429,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":\"Too many requests\"}"
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "",
+    "auth": "",
+    "oauth_metadata": false,
+    "pkce_s256": false,
+    "undetermined": true,
+    "reason": "rate_limited",
+    "mastodon_stage": "",
+    "redirect_to": "",
+    "software": "",
+    "version": "",
+    "probes": {
+      "misskey_htl": "unknown"
+    },
+    "requests": [
+      "POST /api/notes/timeline"
+    ]
+  }
+}

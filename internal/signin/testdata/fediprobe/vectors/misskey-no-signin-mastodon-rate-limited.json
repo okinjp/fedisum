@@ -1,0 +1,50 @@
+{
+  "name": "misskey-no-signin-mastodon-rate-limited",
+  "description": "Misskey API でサインインが無く、Mastodon 側のタイムラインが 429: 判定中の打ち切りなので undetermined(api は misskey のまま)",
+  "responses": {
+    "POST /api/notes/timeline": {
+      "status": 401,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":{\"message\":\"Credential required.\",\"code\":\"CREDENTIAL_REQUIRED\",\"id\":\"1384574d-e1e8-4b98-a8b8-c3b1d4f2e9a0\"}}"
+    },
+    "POST /api/miauth/{uuid}/check": {
+      "status": 404,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":{\"message\":\"Unknown API endpoint.\",\"code\":\"UNKNOWN_API_ENDPOINT\",\"id\":\"2ca3b769\"}}"
+    },
+    "GET /api/v1/timelines/home": {
+      "status": 429,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":\"Too many requests\"}"
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "misskey",
+    "auth": "",
+    "oauth_metadata": false,
+    "pkce_s256": false,
+    "undetermined": true,
+    "reason": "rate_limited",
+    "mastodon_stage": "",
+    "redirect_to": "",
+    "software": "",
+    "version": "",
+    "probes": {
+      "misskey_htl": "yes",
+      "miauth": "no",
+      "oauth_metadata": "no",
+      "mastodon_htl": "unknown"
+    },
+    "requests": [
+      "POST /api/notes/timeline",
+      "POST /api/miauth/{uuid}/check",
+      "GET /.well-known/oauth-authorization-server",
+      "GET /api/v1/timelines/home"
+    ]
+  }
+}

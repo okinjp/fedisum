@@ -8,6 +8,7 @@ package netguard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -31,6 +32,10 @@ var blocked = func() []netip.Prefix {
 	}
 	return out
 }()
+
+// ErrNonPublic is wrapped by the dial error of a refused connection, so
+// callers can tell "refused by the guard" from other network errors.
+var ErrNonPublic = errors.New("netguard: non-public address")
 
 // Public reports whether ip may be contacted. An IPv4-mapped IPv6
 // address is judged as IPv4.
@@ -66,7 +71,7 @@ func Dialer(allowPrivate bool) *net.Dialer {
 		}
 		ip := net.ParseIP(host)
 		if ip == nil || !Public(ip) {
-			return fmt.Errorf("netguard: refusing to connect to non-public address %s", address)
+			return fmt.Errorf("%w: refusing to connect to %s", ErrNonPublic, address)
 		}
 		return nil
 	}

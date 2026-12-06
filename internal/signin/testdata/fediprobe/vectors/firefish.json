@@ -1,0 +1,87 @@
+{
+  "name": "firefish",
+  "description": "Firefish(Misskey v13 系フォークの観測): MiAuth で決まる。NodeInfo の名前は記録だけ。機能: 絵文字あり、非ログイン時の検索は不可",
+  "options": {
+    "nodeinfo": true,
+    "features": true
+  },
+  "responses": {
+    "POST /api/notes/timeline": {
+      "status": 401,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":{\"message\":\"Credential required.\",\"code\":\"CREDENTIAL_REQUIRED\",\"id\":\"1384574d-e1e8-4b98-a8b8-c3b1d4f2e9a0\"}}"
+    },
+    "POST /api/miauth/{uuid}/check": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"ok\":false}"
+    },
+    "GET /.well-known/nodeinfo": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"links\":[{\"rel\":\"http://nodeinfo.diaspora.software/ns/schema/2.0\",\"href\":\"https://{host}/nodeinfo/2.0\"}]}"
+    },
+    "GET /nodeinfo/2.0": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"version\":\"2.0\",\"software\":{\"name\":\"firefish\",\"version\":\"1.0.5-rc\"},\"protocols\":[\"activitypub\"],\"openRegistrations\":false}"
+    },
+    "POST /api/emojis": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"emojis\":[{\"name\":\"blobcat\",\"url\":\"https://{host}/files/blobcat.png\"}]}"
+    },
+    "POST /api/meta": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"version\":\"1.0.5-rc\",\"policies\":{\"canSearchNotes\":false}}"
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "misskey",
+    "auth": "miauth",
+    "oauth_metadata": false,
+    "pkce_s256": false,
+    "undetermined": false,
+    "reason": "",
+    "mastodon_stage": "",
+    "redirect_to": "",
+    "software": "firefish",
+    "version": "1.0.5-rc",
+    "info": {
+      "software": {
+        "name": "firefish",
+        "version": "1.0.5-rc"
+      },
+      "protocols": [
+        "activitypub"
+      ],
+      "open_registrations": false,
+      "nodeinfo_checked_at": "2026-12-06T00:00:00Z"
+    },
+    "features": {
+      "custom_emoji": "yes",
+      "custom_emoji_endpoint": "POST /api/emojis",
+      "search": "no",
+      "checked_at": "2026-12-06T00:00:00Z"
+    },
+    "probes": {
+      "misskey_htl": "yes",
+      "miauth": "yes",
+      "nodeinfo": "yes"
+    },
+    "requests": [
+      "POST /api/notes/timeline",
+      "POST /api/miauth/{uuid}/check",
+      "GET /.well-known/nodeinfo",
+      "GET /nodeinfo/2.0",
+      "POST /api/emojis",
+      "POST /api/meta"
+    ]
+  }
+}

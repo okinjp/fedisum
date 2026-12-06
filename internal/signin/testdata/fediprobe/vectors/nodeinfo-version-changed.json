@@ -1,0 +1,98 @@
+{
+  "name": "nodeinfo-version-changed",
+  "description": "NodeInfo の版が前回と違う(0.1.0 → 0.2.0): 判定の記録を間隔を待たずに失効させ、すぐ probe し直す(名前で分岐はしない)",
+  "now": "2026-12-06T00:00:00Z",
+  "previous": {
+    "host": "{host}",
+    "status": "ok",
+    "api": "misskey",
+    "sign_in": [
+      "miauth"
+    ],
+    "info": {
+      "software": {
+        "name": "elythia",
+        "version": "0.1.0"
+      },
+      "nodeinfo_checked_at": "2026-12-05T00:00:00Z"
+    },
+    "probes": {
+      "misskey_htl": "yes",
+      "miauth": "yes",
+      "nodeinfo": "yes"
+    },
+    "checked_at": "2026-12-04T00:00:00Z",
+    "first_seen": "2026-11-01T00:00:00Z",
+    "nodeinfo_cache": {
+      "well_known": {
+        "checked_at": "2026-12-04T00:00:00Z",
+        "expires_at": "2026-12-11T00:00:00Z"
+      },
+      "href": "/nodeinfo/2.1",
+      "document": {
+        "etag": "\"v1\"",
+        "last_modified": "Fri, 04 Dec 2026 00:00:00 GMT",
+        "checked_at": "2026-12-05T00:00:00Z",
+        "expires_at": "2026-12-06T00:00:00Z"
+      }
+    }
+  },
+  "responses": {
+    "POST /api/notes/timeline": {
+      "status": 401,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":{\"message\":\"Credential required.\",\"code\":\"CREDENTIAL_REQUIRED\",\"id\":\"1384574d-e1e8-4b98-a8b8-c3b1d4f2e9a0\"}}"
+    },
+    "POST /api/miauth/{uuid}/check": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"ok\":false}"
+    },
+    "GET /nodeinfo/2.1": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"version\":\"2.1\",\"software\":{\"name\":\"elythia\",\"version\":\"0.2.0\"}}",
+      "headers": {
+        "ETag": "\"v2\""
+      }
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "misskey",
+    "auth": "miauth",
+    "oauth_metadata": false,
+    "pkce_s256": false,
+    "undetermined": false,
+    "reason": "",
+    "mastodon_stage": "",
+    "redirect_to": "",
+    "software": "elythia",
+    "version": "0.2.0",
+    "record": {
+      "checked_at": "2026-12-06T00:00:00Z",
+      "first_seen": "2026-11-01T00:00:00Z",
+      "nodeinfo_cache": {
+        "document": {
+          "etag": "\"v2\"",
+          "checked_at": "2026-12-06T00:00:00Z",
+          "expires_at": "2026-12-07T00:00:00Z"
+        }
+      }
+    },
+    "probes": {
+      "misskey_htl": "yes",
+      "miauth": "yes",
+      "nodeinfo": "yes"
+    },
+    "requests": [
+      "GET /nodeinfo/2.1",
+      "POST /api/notes/timeline",
+      "POST /api/miauth/{uuid}/check"
+    ]
+  }
+}

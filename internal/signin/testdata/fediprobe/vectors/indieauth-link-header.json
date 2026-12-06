@@ -1,0 +1,47 @@
+{
+  "name": "indieauth-link-header",
+  "description": "IndieAuth: HTTP の Link ヘッダが HTML より先。相対 URL はホームページを基準に解決し、HTML の &amp; は戻す",
+  "responses": {
+    "GET /": {
+      "status": 200,
+      "content_type": "text/html; charset=utf-8",
+      "body": "<html><head><link href='https://{host}/html-auth' rel='authorization_endpoint'><link rel=\"token_endpoint\" href=\"/token?a=1&amp;b=2\"></head></html>",
+      "headers": {
+        "Link": "</auth>; rel=\"authorization_endpoint\", <https://{host}/micropub>; rel=micropub"
+      }
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "",
+    "auth": "indieauth",
+    "oauth_metadata": false,
+    "pkce_s256": false,
+    "undetermined": false,
+    "reason": "",
+    "mastodon_stage": "",
+    "redirect_to": "",
+    "software": "",
+    "version": "",
+    "oauth": {
+      "source": "link",
+      "authorization_endpoint": "https://{host}/auth",
+      "token_endpoint": "https://{host}/token?a=1&b=2",
+      "pkce_s256": false
+    },
+    "probes": {
+      "misskey_htl": "no",
+      "mastodon_htl": "no",
+      "indieauth": "yes"
+    },
+    "requests": [
+      "POST /api/notes/timeline",
+      "GET /api/v1/timelines/home",
+      "GET /"
+    ]
+  }
+}

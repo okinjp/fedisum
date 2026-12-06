@@ -1,0 +1,50 @@
+{
+  "name": "mastodon-v2-instance-server-error",
+  "description": "Mastodon 系でメタデータ 404、/api/v2/instance が 502。段階 v1 と決めつけず undetermined(server_error)で 1 時間後に再 probe",
+  "responses": {
+    "GET /api/v1/timelines/home": {
+      "status": 401,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":\"The access token is invalid\"}"
+    },
+    "GET /.well-known/oauth-authorization-server": {
+      "status": 404,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":\"Not found\"}"
+    },
+    "GET /api/v2/instance": {
+      "status": 502,
+      "content_type": "text/html",
+      "body": "Bad Gateway"
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "mastodon",
+    "auth": "mastodon-oauth",
+    "oauth_metadata": false,
+    "pkce_s256": false,
+    "undetermined": true,
+    "reason": "server_error",
+    "mastodon_stage": "v1",
+    "redirect_to": "",
+    "software": "",
+    "version": "",
+    "probes": {
+      "misskey_htl": "no",
+      "mastodon_htl": "yes",
+      "oauth_metadata": "no",
+      "v2_instance": "unknown"
+    },
+    "requests": [
+      "POST /api/notes/timeline",
+      "GET /api/v1/timelines/home",
+      "GET /.well-known/oauth-authorization-server",
+      "GET /api/v2/instance"
+    ]
+  }
+}

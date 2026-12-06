@@ -1,0 +1,51 @@
+{
+  "name": "redirect-to-subdomain",
+  "description": "apex はホームページを出し、API だけサブドメインへ 301(GoToSocial・Akkoma の観測)。同じホスト内のリダイレクト(/ → /about)は記録しない",
+  "responses": {
+    "POST /api/notes/timeline": {
+      "status": 301,
+      "content_type": "text/html; charset=utf-8",
+      "body": "",
+      "location": "https://fedi.{host}/api/notes/timeline"
+    },
+    "GET /api/v1/timelines/home": {
+      "status": 301,
+      "content_type": "text/html; charset=utf-8",
+      "body": "",
+      "location": "https://fedi.{host}/api/v1/timelines/home"
+    },
+    "GET /": {
+      "status": 302,
+      "content_type": "text/html; charset=utf-8",
+      "body": "",
+      "location": "/about"
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "",
+    "auth": "",
+    "oauth_metadata": false,
+    "pkce_s256": false,
+    "undetermined": false,
+    "reason": "",
+    "mastodon_stage": "",
+    "redirect_to": "fedi.{host}",
+    "software": "",
+    "version": "",
+    "probes": {
+      "misskey_htl": "no",
+      "mastodon_htl": "no",
+      "indieauth": "no"
+    },
+    "requests": [
+      "POST /api/notes/timeline",
+      "GET /api/v1/timelines/home",
+      "GET /"
+    ]
+  }
+}

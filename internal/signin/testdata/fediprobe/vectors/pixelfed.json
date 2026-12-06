@@ -1,0 +1,94 @@
+{
+  "name": "pixelfed",
+  "description": "Pixelfed(pixelfed.social の観測): HTL 401 {\"error\":\"Unauthenticated.\"}、メタデータなし、v2 instance は Mastodon 互換の版を名乗る。段階 v2、慣例のエンドポイント。NodeInfo の数値は例",
+  "options": {
+    "nodeinfo": true
+  },
+  "responses": {
+    "GET /api/v1/timelines/home": {
+      "status": 401,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":\"Unauthenticated.\"}"
+    },
+    "GET /api/v2/instance": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"domain\":\"{host}\",\"title\":\"Pixelfed\",\"version\":\"3.5.3 (compatible; Pixelfed 0.15.2)\",\"configuration\":{\"statuses\":{\"max_characters\":500}}}"
+    },
+    "GET /.well-known/nodeinfo": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"links\":[{\"rel\":\"http://nodeinfo.diaspora.software/ns/schema/2.0\",\"href\":\"https://{host}/api/nodeinfo/2.0.json\"}]}"
+    },
+    "GET /api/nodeinfo/2.0.json": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"version\":\"2.0\",\"software\":{\"name\":\"pixelfed\",\"version\":\"0.15.2\"},\"protocols\":[\"activitypub\"],\"openRegistrations\":true,\"usage\":{\"users\":{\"total\":100,\"activeMonth\":10},\"localPosts\":1000},\"metadata\":{\"nodeName\":\"Pixelfed\",\"software\":{\"homepage\":\"https://pixelfed.org\",\"repo\":\"https://github.com/pixelfed/pixelfed\"}}}"
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "mastodon",
+    "auth": "mastodon-oauth",
+    "oauth_metadata": false,
+    "pkce_s256": false,
+    "undetermined": false,
+    "reason": "",
+    "mastodon_stage": "v2",
+    "redirect_to": "",
+    "software": "pixelfed",
+    "version": "0.15.2",
+    "oauth": {
+      "source": "convention",
+      "authorization_endpoint": "https://{host}/oauth/authorize",
+      "token_endpoint": "https://{host}/oauth/token",
+      "registration_endpoint": "https://{host}/api/v1/apps",
+      "pkce_s256": false
+    },
+    "info": {
+      "software": {
+        "name": "pixelfed",
+        "version": "0.15.2"
+      },
+      "protocols": [
+        "activitypub"
+      ],
+      "open_registrations": true,
+      "usage": {
+        "users": {
+          "total": 100,
+          "activeMonth": 10
+        },
+        "localPosts": 1000
+      },
+      "metadata": {
+        "nodeName": "Pixelfed",
+        "software": {
+          "homepage": "https://pixelfed.org",
+          "repo": "https://github.com/pixelfed/pixelfed"
+        }
+      },
+      "mastodon_version": "3.5.3 (compatible; Pixelfed 0.15.2)",
+      "nodeinfo_checked_at": "2026-12-06T00:00:00Z"
+    },
+    "probes": {
+      "misskey_htl": "no",
+      "mastodon_htl": "yes",
+      "oauth_metadata": "no",
+      "v2_instance": "yes",
+      "nodeinfo": "yes"
+    },
+    "requests": [
+      "POST /api/notes/timeline",
+      "GET /api/v1/timelines/home",
+      "GET /.well-known/oauth-authorization-server",
+      "GET /api/v2/instance",
+      "GET /.well-known/nodeinfo",
+      "GET /api/nodeinfo/2.0.json"
+    ]
+  }
+}

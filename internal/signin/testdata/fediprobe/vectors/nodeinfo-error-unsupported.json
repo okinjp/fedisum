@@ -1,0 +1,48 @@
+{
+  "name": "nodeinfo-error-unsupported",
+  "description": "未対応のホスト(両 HTL 404、IndieAuth なし)で NodeInfo が 503。NodeInfo は判定に使わないので判定は未対応のまま(undetermined にしない)。NodeInfo だけ 1 時間後に取り直す",
+  "options": {
+    "nodeinfo": true
+  },
+  "responses": {
+    "GET /": {
+      "status": 200,
+      "content_type": "text/html; charset=utf-8",
+      "body": "<!DOCTYPE html><html><head><title>x</title></head><body></body></html>"
+    },
+    "GET /.well-known/nodeinfo": {
+      "status": 503,
+      "content_type": "text/html; charset=utf-8",
+      "body": "Service Unavailable"
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "",
+    "auth": "",
+    "oauth_metadata": false,
+    "pkce_s256": false,
+    "undetermined": false,
+    "reason": "",
+    "mastodon_stage": "",
+    "redirect_to": "",
+    "software": "",
+    "version": "",
+    "probes": {
+      "misskey_htl": "no",
+      "mastodon_htl": "no",
+      "indieauth": "no",
+      "nodeinfo": "unknown"
+    },
+    "requests": [
+      "POST /api/notes/timeline",
+      "GET /api/v1/timelines/home",
+      "GET /",
+      "GET /.well-known/nodeinfo"
+    ]
+  }
+}

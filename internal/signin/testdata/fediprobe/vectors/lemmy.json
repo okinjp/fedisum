@@ -1,0 +1,79 @@
+{
+  "name": "lemmy",
+  "description": "Lemmy(lemmy.world の観測): 独自 API なので両 HTL とも 404、ホームページに IndieAuth の link も無い。未対応で、NodeInfo の名前が説明になる",
+  "options": {
+    "nodeinfo": true
+  },
+  "responses": {
+    "POST /api/notes/timeline": {
+      "status": 404,
+      "content_type": "text/plain; charset=utf-8",
+      "body": "404: FileNotFound"
+    },
+    "GET /": {
+      "status": 200,
+      "content_type": "text/html; charset=utf-8",
+      "body": "<!DOCTYPE html><html><head><title>Lemmy</title><link rel=\"manifest\" href=\"/manifest.webmanifest\"></head><body></body></html>"
+    },
+    "GET /.well-known/nodeinfo": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"links\":[{\"rel\":\"http://nodeinfo.diaspora.software/ns/schema/2.0\",\"href\":\"https://{host}/nodeinfo/2.1\"}]}"
+    },
+    "GET /nodeinfo/2.1": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"version\":\"2.1\",\"software\":{\"name\":\"lemmy\",\"version\":\"0.19.13\",\"repository\":\"https://github.com/LemmyNet/lemmy\",\"homepage\":\"https://join-lemmy.org/\"},\"protocols\":[\"activitypub\"],\"usage\":{\"users\":{\"total\":1000,\"activeMonth\":100},\"localPosts\":5000},\"openRegistrations\":true}"
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "",
+    "auth": "",
+    "oauth_metadata": false,
+    "pkce_s256": false,
+    "undetermined": false,
+    "reason": "",
+    "mastodon_stage": "",
+    "redirect_to": "",
+    "software": "lemmy",
+    "version": "0.19.13",
+    "info": {
+      "software": {
+        "name": "lemmy",
+        "version": "0.19.13",
+        "repository": "https://github.com/LemmyNet/lemmy",
+        "homepage": "https://join-lemmy.org/"
+      },
+      "protocols": [
+        "activitypub"
+      ],
+      "open_registrations": true,
+      "usage": {
+        "users": {
+          "total": 1000,
+          "activeMonth": 100
+        },
+        "localPosts": 5000
+      },
+      "nodeinfo_checked_at": "2026-12-06T00:00:00Z"
+    },
+    "probes": {
+      "misskey_htl": "no",
+      "mastodon_htl": "no",
+      "indieauth": "no",
+      "nodeinfo": "yes"
+    },
+    "requests": [
+      "POST /api/notes/timeline",
+      "GET /api/v1/timelines/home",
+      "GET /",
+      "GET /.well-known/nodeinfo",
+      "GET /nodeinfo/2.1"
+    ]
+  }
+}

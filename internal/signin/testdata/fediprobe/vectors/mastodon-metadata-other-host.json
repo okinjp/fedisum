@@ -1,0 +1,55 @@
+{
+  "name": "mastodon-metadata-other-host",
+  "description": "Mastodon: RFC 8414 メタデータの認可・トークンエンドポイントが別ホスト(https、S256 あり)。採用して段階 metadata、external: true。別ホストへは何も送らない",
+  "responses": {
+    "GET /api/v1/timelines/home": {
+      "status": 401,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":\"The access token is invalid\"}"
+    },
+    "GET /.well-known/oauth-authorization-server": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"issuer\":\"https://auth.example.net/\",\"authorization_endpoint\":\"https://auth.example.net/oauth/authorize\",\"token_endpoint\":\"https://auth.example.net/oauth/token\",\"scopes_supported\":[\"read\",\"write\"],\"code_challenge_methods_supported\":[\"S256\"],\"app_registration_endpoint\":\"https://{host}/api/v1/apps\"}"
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "mastodon",
+    "auth": "mastodon-oauth",
+    "oauth_metadata": true,
+    "pkce_s256": true,
+    "undetermined": false,
+    "reason": "",
+    "mastodon_stage": "metadata",
+    "redirect_to": "",
+    "software": "",
+    "version": "",
+    "oauth": {
+      "source": "metadata",
+      "authorization_endpoint": "https://auth.example.net/oauth/authorize",
+      "token_endpoint": "https://auth.example.net/oauth/token",
+      "registration_endpoint": "https://{host}/api/v1/apps",
+      "scopes": [
+        "read",
+        "write"
+      ],
+      "pkce_s256": true,
+      "external": true
+    },
+    "probes": {
+      "misskey_htl": "no",
+      "mastodon_htl": "yes",
+      "oauth_metadata": "yes"
+    },
+    "requests": [
+      "POST /api/notes/timeline",
+      "GET /api/v1/timelines/home",
+      "GET /.well-known/oauth-authorization-server"
+    ]
+  }
+}

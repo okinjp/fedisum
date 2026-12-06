@@ -1,0 +1,86 @@
+{
+  "name": "calckey",
+  "description": "Calckey(Firefish の旧名。2026-12-06 の実測、探索コマンド): HTL 401 JSON と MiAuth で決まる。Misskey の federation/instances では calckey と記録されていたが、NodeInfo は firefish 20240909 を名乗る(名前は記録だけ)。NodeInfo の metadata(管理者名・メールアドレス・サーバー名)は削った",
+  "options": {
+    "nodeinfo": true
+  },
+  "responses": {
+    "GET /.well-known/nodeinfo": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"links\":[{\"rel\":\"http://nodeinfo.diaspora.software/ns/schema/2.1\",\"href\":\"https://{host}/nodeinfo/2.1\"},{\"rel\":\"http://nodeinfo.diaspora.software/ns/schema/2.0\",\"href\":\"https://{host}/nodeinfo/2.0\"}]}"
+    },
+    "GET /nodeinfo/2.1": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"openRegistrations\":false,\"protocols\":[\"activitypub\"],\"services\":{\"inbound\":[],\"outbound\":[\"atom1.0\",\"rss2.0\"]},\"software\":{\"homepage\":\"https://firefish.dev/firefish/firefish\",\"name\":\"firefish\",\"repository\":\"https://firefish.dev/firefish/firefish\",\"version\":\"20240909\"},\"usage\":{\"localPosts\":344,\"users\":{\"activeHalfyear\":5,\"activeMonth\":4,\"total\":16}},\"version\":\"2.1\"}",
+      "headers": {
+        "Cache-Control": "public, max-age=3600"
+      }
+    },
+    "POST /api/miauth/{uuid}/check": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"ok\":false}",
+      "headers": {
+        "Cache-Control": "private, max-age=0, must-revalidate"
+      }
+    },
+    "POST /api/notes/timeline": {
+      "status": 401,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":{\"message\":\"Credential required.\",\"code\":\"CREDENTIAL_REQUIRED\",\"id\":\"1384574d-a912-4b81-8601-c7b1c4085df1\",\"kind\":\"client\"}}",
+      "headers": {
+        "Cache-Control": "private, max-age=0, must-revalidate"
+      }
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "misskey",
+    "auth": "miauth",
+    "oauth_metadata": false,
+    "pkce_s256": false,
+    "undetermined": false,
+    "reason": "",
+    "mastodon_stage": "",
+    "redirect_to": "",
+    "software": "firefish",
+    "version": "20240909",
+    "info": {
+      "software": {
+        "name": "firefish",
+        "version": "20240909",
+        "repository": "https://firefish.dev/firefish/firefish",
+        "homepage": "https://firefish.dev/firefish/firefish"
+      },
+      "protocols": [
+        "activitypub"
+      ],
+      "open_registrations": false,
+      "usage": {
+        "users": {
+          "total": 16,
+          "activeMonth": 4
+        },
+        "localPosts": 344
+      },
+      "nodeinfo_checked_at": "2026-12-06T00:00:00Z"
+    },
+    "probes": {
+      "miauth": "yes",
+      "misskey_htl": "yes",
+      "nodeinfo": "yes"
+    },
+    "requests": [
+      "POST /api/notes/timeline",
+      "POST /api/miauth/{uuid}/check",
+      "GET /.well-known/nodeinfo",
+      "GET /nodeinfo/2.1"
+    ]
+  }
+}

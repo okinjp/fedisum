@@ -1,0 +1,77 @@
+{
+  "name": "features-unknown-kept",
+  "description": "features に unknown を含んでも、確認から 1 時間たっていなければ問い合わせず記録を返す",
+  "options": {
+    "features": true
+  },
+  "now": "2026-12-06T00:00:00Z",
+  "previous": {
+    "host": "{host}",
+    "status": "ok",
+    "api": "mastodon",
+    "mastodon_stage": "v2",
+    "sign_in": [
+      "mastodon-oauth"
+    ],
+    "oauth": {
+      "source": "convention",
+      "authorization_endpoint": "https://{host}/oauth/authorize",
+      "token_endpoint": "https://{host}/oauth/token",
+      "registration_endpoint": "https://{host}/api/v1/apps",
+      "pkce_s256": false
+    },
+    "info": {
+      "mastodon_version": "4.2.13"
+    },
+    "features": {
+      "custom_emoji": "unknown",
+      "search": "unknown",
+      "checked_at": "2026-12-05T23:30:00Z"
+    },
+    "probes": {
+      "misskey_htl": "no",
+      "mastodon_htl": "yes",
+      "oauth_metadata": "no",
+      "v2_instance": "yes"
+    },
+    "checked_at": "2026-12-05T00:00:00Z",
+    "first_seen": "2026-11-01T00:00:00Z",
+    "nodeinfo_cache": {
+      "well_known": {
+        "checked_at": "2026-12-05T00:00:00Z",
+        "expires_at": "2026-12-12T00:00:00Z"
+      }
+    }
+  },
+  "responses": {},
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "mastodon",
+    "auth": "mastodon-oauth",
+    "oauth_metadata": false,
+    "pkce_s256": false,
+    "undetermined": false,
+    "reason": "",
+    "mastodon_stage": "v2",
+    "redirect_to": "",
+    "software": "",
+    "version": "",
+    "cached": true,
+    "features": {
+      "custom_emoji": "unknown",
+      "search": "unknown",
+      "checked_at": "2026-12-05T23:30:00Z"
+    },
+    "probes": {
+      "misskey_htl": "no",
+      "mastodon_htl": "yes",
+      "oauth_metadata": "no",
+      "v2_instance": "yes"
+    },
+    "requests": []
+  }
+}

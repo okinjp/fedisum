@@ -1,0 +1,26 @@
+{
+  "name": "private-refused",
+  "description": "非公開アドレスは既定で拒否する(2 節)。1 本も送らず、エラー non_public(記録しない)",
+  "private_address": true,
+  "responses": {
+    "GET /api/v1/timelines/home": {
+      "status": 401,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":\"The access token is invalid\"}"
+    },
+    "GET /.well-known/oauth-authorization-server": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"issuer\":\"https://{host}/\",\"authorization_endpoint\":\"https://{host}/oauth/authorize\",\"token_endpoint\":\"https://{host}/oauth/token\",\"code_challenge_methods_supported\":[\"S256\"]}"
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "error": "non_public",
+    "requests": []
+  }
+}

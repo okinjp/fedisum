@@ -1,0 +1,47 @@
+{
+  "name": "indieauth-metadata-other-host-private",
+  "description": "IndieAuth: rel=indieauth-metadata の別ホストが非公開アドレスだけなら接続せず(リクエストは届かない)、対象ホストは non_public にしない。メタデータを読めなかった扱いで rel に戻る。private_hosts はそのホストを非公開アドレスとして扱う",
+  "private_hosts": [
+    "auth.example.com"
+  ],
+  "responses": {
+    "GET /": {
+      "status": 200,
+      "content_type": "text/html; charset=utf-8",
+      "body": "<html><head><link rel=\"indieauth-metadata\" href=\"https://auth.example.com/metadata\"><link rel=\"authorization_endpoint\" href=\"https://{host}/auth\"><link rel=\"token_endpoint\" href=\"https://{host}/token\"></head></html>"
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "",
+    "auth": "indieauth",
+    "oauth_metadata": false,
+    "pkce_s256": false,
+    "undetermined": false,
+    "reason": "",
+    "mastodon_stage": "",
+    "redirect_to": "",
+    "software": "",
+    "version": "",
+    "oauth": {
+      "source": "link",
+      "authorization_endpoint": "https://{host}/auth",
+      "token_endpoint": "https://{host}/token",
+      "pkce_s256": false
+    },
+    "probes": {
+      "misskey_htl": "no",
+      "mastodon_htl": "no",
+      "indieauth": "yes"
+    },
+    "requests": [
+      "POST /api/notes/timeline",
+      "GET /api/v1/timelines/home",
+      "GET /"
+    ]
+  }
+}

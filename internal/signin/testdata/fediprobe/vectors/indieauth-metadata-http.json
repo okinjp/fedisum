@@ -1,0 +1,49 @@
+{
+  "name": "indieauth-metadata-http",
+  "description": "IndieAuth: rel=indieauth-metadata が http(https でない)なら取りに行かず、rel=authorization_endpoint / token_endpoint に戻る",
+  "responses": {
+    "GET /": {
+      "status": 200,
+      "content_type": "text/html; charset=utf-8",
+      "body": "<html><head><link rel=\"indieauth-metadata\" href=\"http://auth.example.com/metadata\"><link rel=\"authorization_endpoint\" href=\"/auth\"><link rel=\"token_endpoint\" href=\"/token\"></head></html>"
+    },
+    "GET http://auth.example.com/metadata": {
+      "status": 500,
+      "content_type": "text/plain",
+      "body": "must not be asked"
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "",
+    "auth": "indieauth",
+    "oauth_metadata": false,
+    "pkce_s256": false,
+    "undetermined": false,
+    "reason": "",
+    "mastodon_stage": "",
+    "redirect_to": "",
+    "software": "",
+    "version": "",
+    "oauth": {
+      "source": "link",
+      "authorization_endpoint": "https://{host}/auth",
+      "token_endpoint": "https://{host}/token",
+      "pkce_s256": false
+    },
+    "probes": {
+      "misskey_htl": "no",
+      "mastodon_htl": "no",
+      "indieauth": "yes"
+    },
+    "requests": [
+      "POST /api/notes/timeline",
+      "GET /api/v1/timelines/home",
+      "GET /"
+    ]
+  }
+}

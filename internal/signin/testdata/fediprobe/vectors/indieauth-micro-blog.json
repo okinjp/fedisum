@@ -1,0 +1,45 @@
+{
+  "name": "indieauth-micro-blog",
+  "description": "Micro.blog の独自ドメイン風: ホームページの rel が micro.blog 側の認可・トークンエンドポイントを指す。別ホストでも https なので採用し external: true。別ホストへは何も送らない",
+  "responses": {
+    "GET /": {
+      "status": 200,
+      "content_type": "text/html; charset=utf-8",
+      "body": "<!DOCTYPE html><html><head><title>blog</title><link rel=\"me\" href=\"https://micro.blog/someone\"><link rel=\"authorization_endpoint\" href=\"https://micro.blog/indieauth/auth\"><link rel=\"token_endpoint\" href=\"https://micro.blog/indieauth/token\"><link rel=\"micropub\" href=\"https://micro.blog/micropub\"></head><body></body></html>"
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "",
+    "auth": "indieauth",
+    "oauth_metadata": false,
+    "pkce_s256": false,
+    "undetermined": false,
+    "reason": "",
+    "mastodon_stage": "",
+    "redirect_to": "",
+    "software": "",
+    "version": "",
+    "oauth": {
+      "source": "link",
+      "authorization_endpoint": "https://micro.blog/indieauth/auth",
+      "token_endpoint": "https://micro.blog/indieauth/token",
+      "pkce_s256": false,
+      "external": true
+    },
+    "probes": {
+      "misskey_htl": "no",
+      "mastodon_htl": "no",
+      "indieauth": "yes"
+    },
+    "requests": [
+      "POST /api/notes/timeline",
+      "GET /api/v1/timelines/home",
+      "GET /"
+    ]
+  }
+}
