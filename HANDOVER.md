@@ -161,7 +161,10 @@ passive-visibility → summary-ui → unregister-ui → docs系 の順で
 - `tenpu/llm-parallel-design`: LLM並行利用の設計検討
   (docs/LLM_PARALLEL_DESIGN.md、実装なし)。現行は1プロセスで
   最大1件in-flight。推奨はワーカープール→map並行+
-  max_concurrency の段階分け。おきの判断待ち
+  max_concurrency の段階分け。取得抽象化+キャッシュと
+  Mistral/Groqモデル割り振りも同ブランチ
+  (docs/MODEL_ASSIGNMENT_DESIGN.md、推奨は混合C案+
+  控えをサイズ決定から外す見直し)。おきの判断待ち
 
 ### fediprobe
 
