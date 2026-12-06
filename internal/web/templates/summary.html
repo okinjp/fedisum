@@ -20,6 +20,9 @@
 {{if .Passive}}<p class="muted">簡易モードでは、あなた宛てのメンションは取得しません。</p>
 {{else}}<h2 id="mentions">あなた宛てのメンション({{.Stats.Mentions}}件{{if .Stats.MentionsHidden}}、うち非公開 {{.Stats.MentionsHidden}}件は非表示{{end}})</h2>
 {{range .Mentions}}<div class="card"><a href="{{.URL}}" rel="noopener noreferrer" target="_blank">{{.Author}}</a>{{template "excerpt" .}}</div>{{else}}<p class="muted">ありません</p>{{end}}{{end}}
+{{with .Zatsu}}<details class="card zatsu"><summary>雑まとめ(おふざけ)</summary>
+<p class="muted">これはおふざけです。本来のまとめとは関係ありません。素材になったノートの文片を機械的につなぎ合わせただけの、意味の通らない文章です(著者名・メンション・URL は含みません)。</p>
+<p>{{.}}</p></details>{{end}}
 </div>
 <aside class="side2"><p class="muted">このまとめ(要約・元ノートの URL・抜粋)は {{ms .ExpiresMs}} ごろに削除します。ノートの本文は保存していません(抜粋は先頭の数十文字、注意書き〔CW〕付きのノートは注意書きだけ)。</p>
 {{if .DeleteURL}}<form method="post" action="{{.DeleteURL}}" class="card"><input type="hidden" name="csrf" value="{{.CSRF}}">

@@ -24,6 +24,7 @@ import (
 	"gitlab.com/okin-jp-group/fedisum/internal/norm"
 	"gitlab.com/okin-jp-group/fedisum/internal/secret"
 	"gitlab.com/okin-jp-group/fedisum/internal/store"
+	"gitlab.com/okin-jp-group/fedisum/internal/zatsu"
 )
 
 type Options struct {
@@ -1127,6 +1128,12 @@ type Result struct {
 	Coverage *Coverage `json:"coverage,omitempty"`
 	Stats    Stats     `json:"stats"`
 	Headline string    `json:"headline"`
+	// Zatsu is the 雑まとめ (see internal/zatsu): a joke text stitched
+	// mechanically from the summarized notes' fragments at finish time.
+	// It is only shown folded away on the summary page; it never goes
+	// into the DM, the daily summary text or the downloads. Absent when
+	// there was not enough safe material.
+	Zatsu    string    `json:"zatsu,omitempty"`
 	Topics   []Topic   `json:"topics"`
 	Notable  []Notable `json:"notable"`
 	Mentions []NoteRef `json:"mentions"`
@@ -1143,12 +1150,14 @@ func (e *Engine) finish(ctx context.Context, src Source, r *store.Run, out reduc
 	st.Fetched = len(notes)
 	st.Truncated = len(notes) >= e.Opt.MaxNotes
 	private := false
+	var included []norm.NormNote
 	for i, rn := range rows {
 		byID[notes[i].ID] = notes[i]
 		switch rn.Excluded.String {
 		case "":
 			st.Summarized++
 			private = private || notes[i].NeedsLocal()
+			included = append(included, notes[i])
 		case norm.ExcludedThread:
 			st.MergedReplies++
 		case norm.ExcludedPrivate:
@@ -1226,6 +1235,10 @@ func (e *Engine) finish(ctx context.Context, src Source, r *store.Run, out reduc
 		return err
 	}
 	res.Stats = st
+	// 雑まとめ: built here, at finish time, from the notes just summarized
+	// (never at display time, so a run's page is stable). Deterministic in
+	// the run ID. See internal/zatsu for the safety rules.
+	res.Zatsu = zatsu.FromNotes(included, r.ID)
 	sj, _ := json.Marshal(st)
 	rj, _ := json.Marshal(res)
 	pid := secret.RandomID(16)
