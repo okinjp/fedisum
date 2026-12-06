@@ -21,17 +21,17 @@
 {{else}}<h2 id="mentions">あなた宛てのメンション({{.Stats.Mentions}}件{{if .Stats.MentionsHidden}}、うち非公開 {{.Stats.MentionsHidden}}件は非表示{{end}})</h2>
 {{range .Mentions}}<div class="card"><a href="{{.URL}}" rel="noopener noreferrer" target="_blank">{{.Author}}</a>{{template "excerpt" .}}</div>{{else}}<p class="muted">ありません</p>{{end}}{{end}}
 </div>
-{{if .ZatsuOn}}<aside class="zatsuside card" id="zatsu"><h2 class="rec">雑まとめ</h2>
-{{if .ZatsuHasShorts}}<p><span class="seg zseg"><a href="?zatsu=long#zatsu"{{if eq .ZatsuMode "long"}} class="on"{{end}}>大盛り一杯</a><a href="?zatsu=short#zatsu"{{if eq .ZatsuMode "short"}} class="on"{{end}}>小鉢三つ</a></span></p>{{end}}
-{{range .ZatsuItems}}<p>{{.Text}}{{if .ShareURL}} <a href="{{.ShareURL}}" rel="noopener noreferrer" target="_blank">投稿</a>{{end}}</p>{{end}}
-<p class="muted">素材ノートの文片を機械的につないだ、意味の通らない文章です。著者名・メンション・URLは含みません。ホーム可視性のノートの文片も混ざります。</p>
-{{range .ZatsuItems}}{{if .ShareURL}}<details><summary class="muted">コピー用テキスト</summary><p><textarea readonly rows="5">{{.ShareText}}</textarea></p></details>{{end}}{{end}}
-</aside>{{end}}
 <aside class="side2"><p class="muted">このまとめ(要約・元ノートの URL・抜粋)は {{ms .ExpiresMs}} ごろに削除します。ノートの本文は保存していません(抜粋は先頭の数十文字、注意書き〔CW〕付きのノートは注意書きだけ)。</p>
 {{if .DeleteURL}}<form method="post" action="{{.DeleteURL}}" class="card"><input type="hidden" name="csrf" value="{{.CSRF}}">
 <p><strong>このまとめを削除しますか？</strong>元に戻せません。削除しても<strong>1日の実行回数は戻りません</strong>。bot から届いたダイレクト投稿は Misskey 側に残ります。</p>
 <label><input type="checkbox" name="confirm" value="1" required{{if frozen}} disabled{{end}}> 実行回数が戻らないことを確認しました</label>
 <p><button class="danger"{{if frozen}} disabled{{end}}>このまとめを今すぐ削除</button></p></form>{{end}}
 </aside>
-{{if .Topics}}<aside class="tocpc"><nav class="card"><h2 class="rec">目次</h2>{{template "toc" .}}</nav></aside>{{end}}</div>
+{{if or .Topics .ZatsuOn}}<div class="sidecol"><div class="stickystack">{{if .Topics}}<details class="card tocpc" open><summary><strong>目次</strong></summary>{{template "toc" .}}</details>{{end}}
+{{if .ZatsuOn}}<details class="card zatsuside" id="zatsu" open><summary><strong>雑まとめ</strong></summary>
+{{if .ZatsuHasShorts}}<p><span class="seg zseg"><a href="?zatsu=long#zatsu"{{if eq .ZatsuMode "long"}} class="on"{{end}}>大盛り一杯</a><a href="?zatsu=short#zatsu"{{if eq .ZatsuMode "short"}} class="on"{{end}}>小鉢三つ</a></span></p>{{end}}
+{{range .ZatsuItems}}<p>{{.Text}}{{if .ShareURL}} <a href="{{.ShareURL}}" rel="noopener noreferrer" target="_blank">投稿</a>{{end}}</p>{{end}}
+<p class="muted">素材ノートの文片を機械的につないだ、意味の通らない文章です。著者名・メンション・URLは含みません。ホーム可視性のノートの文片も混ざります。</p>
+{{range .ZatsuItems}}{{if .ShareURL}}<details><summary class="muted">コピー用テキスト</summary><p><textarea readonly rows="5">{{.ShareText}}</textarea></p></details>{{end}}{{end}}
+</details>{{end}}</div></div>{{end}}</div>
 {{template "foot"}}
