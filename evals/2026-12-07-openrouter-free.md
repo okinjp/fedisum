@@ -1,4 +1,4 @@
-# OpenRouter `:free` の gemma-4(2026-12-07、打ち切り)
+# OpenRouter 無料モデル(2026-12-07)
 
 ## 条件
 - 12/6 と同じ map A・B と reduce の入力、同じ送信設定(temperature 0.2、json_object、max_tokens 3000、`reasoning: {enabled: false}`)。
@@ -17,11 +17,15 @@
 - 使うなら、配列だけの応答も受け付けるようにし、429 で長く待つ前提が必要。gemma の無料の控えとしては Workers AI のほうが安定している。
 - 別の時間帯(UTC の朝など)に少数の再測をする価値はある。
 
-## 進行中: 他の無料モデル(2026-12-07 23:55 JST〜、測定中)
-- 対象: `recursive/flint-v1.1:free`(推論が必須。推論 low、max_tokens 8000)、`stealth/tinsel-alpha`(推論 max で固定。max_tokens 16000)。
-- 条件: map A のチャンク 0(168 ノート)を 1 件ずつ送る。`provider.data_collection: deny` を付ける。
-- 枠の見込み: OpenRouter の無料枠を各数回、合計 10 回以内。課金はなし(キーの上限 $0)。
+## 他の無料モデル(2026-12-07 23:55〜2026-12-08 00:02 JST)
+- 対象: `recursive/flint-v1.1:free`(推論が必須で、オフにすると 400。推論 low、max_tokens 8000)、`stealth/tinsel-alpha`(推論 max 固定、max_tokens 16000)。
+- 条件: map A チャンク 0(168 ノート)を 1 件ずつ。`provider.data_collection: deny` を付けた。使った無料枠は 2 回。
+- 結果:
+  - Flint: 531.7 秒。推論だけで 8,000 トークンを使い切り、本文なし(finish_reason=length)。
+  - Tinsel: 52.1 秒。finish_reason=length で本文なし。completion_tokens は 0 と報告された(推論は暗号化されて返り、数えられていないと推定)。短い試験(max_tokens 200)でも同じだった。
+- 結論: どちらも推論を切れず、fedisum の要約には使えない。どちらもコーディング向けのモデル。Tinsel は Stealth 規約でもある。
 - データの扱い(2026-12-07 確認):
-  - Nemotron の `:free` は `/models/user` に出ない。呼ぶと「unavailable for free」になる。
-  - 上記 2 つと gemma は data_collection=deny で通る。zdr=true ではどれも 404 になり、どれも ZDR ではない。
-  - Tinsel は Stealth 規約の対象。提供元は匿名で、保存される可能性がある。OpenRouter に利用許諾を与える。
+  - Nemotron の `:free` は廃止。`/models/user` に出ず、呼ぶと「unavailable for free」。
+  - gemma・Flint・Tinsel は data_collection=deny で通った。OpenRouter 上の分類では「学習しない」。zdr=true では 3 つとも 404 で、ZDR のものはない。
+  - 今は学習する無料エンドポイントが見当たらない。アカウントの「学習オフ」設定が効いているかを実際に試す方法はない。fedisum からの要求に `provider.data_collection: "deny"` を付ければ、設定に関係なくリクエストごとに保証できる。
+- **無料で残るテキストモデルは gemma-4 の 2 つだけ**。どちらも Google の共有プールにあり、混雑で 429 になる。`openrouter/free`(無料モデルへのランダムな振り分け)と `scaledown/toolcall`(ツール呼び出しの出力だけ)は対象外。

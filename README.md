@@ -9,7 +9,7 @@ fedisum の要約(map / reduce)に使う LLM とプロバイダの検証結果�
 ## 現在の結論(2026-12-07)
 - 背景: Mistral の無料 API は 2027-01-01 から 402(code 2314)になる。
 - **主: Groq 無料枠の qwen3.8-27b**。網羅 100%・最速。ただし TPM 8K / TPD 200K がきつく 429 が出やすい。
-- **控え(無料)**: gemma-4-26b(Workers AI 無料枠、または OpenRouter `:free`)。JSON は安定、見出しは粗め。
+- **控え(無料)**: gemma-4-26b(Workers AI 無料枠)。JSON は安定、見出しは粗め。OpenRouter の無料モデルは 429・推論必須で実用外(2026-12-08)。
 - **控え(有料)**: Mistral ministral-8b 従量(鍵に支出上限)。品質は 14b と同等以上で $0.15/M。
 - 残高・無料枠が尽きたときの 402 は長期停止として扱う改修を提案中。
 
@@ -19,7 +19,7 @@ fedisum の要約(map / reduce)に使う LLM とプロバイダの検証結果�
 | [evals/2026-11-24-ovh-olala-mistral.md](evals/2026-11-24-ovh-olala-mistral.md) | 合成 30 ノートでの初回比較(OVH Olala、Mistral)→ ministral-14b 採用 |
 | [evals/2026-12-06-mistral-groq.md](evals/2026-12-06-mistral-groq.md) | 実 HTL 180 ノート。Mistral 14b/8b/3b、Groq gpt-oss/qwen3.8-27b |
 | [evals/2026-12-07-workers-ai.md](evals/2026-12-07-workers-ai.md) | 同条件で Cloudflare Workers AI(gemma-4-26b、qwen3.8-27b、glm-4.7-flash) |
-| [evals/2026-12-07-openrouter-free.md](evals/2026-12-07-openrouter-free.md) | 同条件で OpenRouter `:free` の gemma-4-26b / 31b |
+| [evals/2026-12-07-openrouter-free.md](evals/2026-12-07-openrouter-free.md) | 同条件で OpenRouter の無料モデル(gemma-4、Flint 1.1、Tinsel Alpha)。どれも実用外 |
 | [evals/2026-12-07-production-notes.md](evals/2026-12-07-production-notes.md) | 本番ログの所見(gpt-oss は reasoning_effort low で動作、reduce 見積もり超過バグと修正)と実装側の既知の弱点 |
 | [providers-and-pricing.md](providers-and-pricing.md) | 無料枠・定額・従量のプロバイダ比較と費用試算、データの扱い |
 
