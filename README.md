@@ -24,7 +24,7 @@ fedisum の要約(map / reduce)に使う LLM とプロバイダの検証結果�
 | [evals/2026-12-07-production-notes.md](evals/2026-12-07-production-notes.md) | 本番ログの所見(gpt-oss は reasoning_effort low で動作、reduce 見積もり超過バグと修正)と実装側の既知の弱点 |
 | [evals/2026-12-08-openrouter-gemma-429.md](evals/2026-12-08-openrouter-gemma-429.md) | OpenRouter `:free` gemma-4 の 429 率を一晩測定(測定中) |
 | [evals/2026-12-08-synthetic.md](evals/2026-12-08-synthetic.md) | 同条件で Synthetic Go。DeepSeek V4.1 Flash が網羅 99〜100% で最良、gpt-oss low も動く。Qwen は推論が切れず枠を食う。Infinite は Go では不可 |
-| [evals/2026-12-08-nanogpt-payg.md](evals/2026-12-08-nanogpt-payg.md) | 同条件で NanoGPT 従量(ZDR 固定: qwen@tokenwatt、DeepSeek Flash@cloudflare、gpt-oss@coreweave、gemma@deepinfra)(測定中) |
+| [evals/2026-12-08-nanogpt-payg.md](evals/2026-12-08-nanogpt-payg.md) | 同条件で NanoGPT 従量(ZDR 固定: qwen@tokenwatt、DeepSeek Flash@cloudflare、gpt-oss@coreweave、gemma@deepinfra)。qwen と DeepSeek Flash が良好、gpt-oss と gemma はこのプロバイダでは不可 |
 | [providers-and-pricing.md](providers-and-pricing.md) | 無料枠・定額・従量のプロバイダ比較と費用試算、データの扱い |
 
 ## 評価の共通条件(12/6 以降)
