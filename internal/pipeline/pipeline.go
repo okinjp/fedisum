@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"gitlab.com/okin-jp-group/fedisum/internal/fedi"
@@ -78,6 +79,89 @@ type Engine struct {
 	Log         *slog.Logger
 	// Worker identifies this process in run leases (default: random).
 	Worker string
+
+	// usage accumulates this process's LLM requests per run for the
+	// one-line summary logged when the summary is made (logUsage). A
+	// run that moves between processes (serve + cron work, a restart)
+	// is summarized per process, so the line can be partial; it is an
+	// operations record, not accounting.
+	usageMu sync.Mutex
+	usage   map[string]*runUsage
+}
+
+// runUsage is one run's LLM requests in this process, by provider.
+type runUsage struct {
+	byProvider map[string]*providerUsage
+}
+
+type providerUsage struct {
+	ok, failed int
+	in, out    int
+	took       time.Duration
+}
+
+// recordUsage notes one finished LLM request of a run (res nil = failed).
+func (e *Engine) recordUsage(runID, provider string, res *llm.Response) {
+	if runID == "" || provider == "" {
+		return
+	}
+	e.usageMu.Lock()
+	defer e.usageMu.Unlock()
+	if e.usage == nil {
+		e.usage = map[string]*runUsage{}
+	}
+	u := e.usage[runID]
+	if u == nil {
+		u = &runUsage{byProvider: map[string]*providerUsage{}}
+		e.usage[runID] = u
+	}
+	p := u.byProvider[provider]
+	if p == nil {
+		p = &providerUsage{}
+		u.byProvider[provider] = p
+	}
+	if res == nil {
+		p.failed++
+		return
+	}
+	p.ok++
+	p.in += res.InTok
+	p.out += res.OutTok
+	p.took += res.Took
+}
+
+// logUsage logs the run's LLM usage as one Info line and forgets it:
+// which providers served how many requests, the tokens they reported
+// and how long they took. Per-request detail stays at Debug.
+func (e *Engine) logUsage(runID string, chunksFailed int) {
+	e.usageMu.Lock()
+	u := e.usage[runID]
+	delete(e.usage, runID)
+	e.usageMu.Unlock()
+	if u == nil || len(u.byProvider) == 0 {
+		return
+	}
+	names := make([]string, 0, len(u.byProvider))
+	for n := range u.byProvider {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	parts := make([]string, 0, len(names))
+	var ok, failed, in, out int
+	var took time.Duration
+	for _, n := range names {
+		p := u.byProvider[n]
+		parts = append(parts, fmt.Sprintf("%s:%d ok/%d failed, %d+%d tok, %s",
+			n, p.ok, p.failed, p.in, p.out, p.took.Round(time.Millisecond)))
+		ok += p.ok
+		failed += p.failed
+		in += p.in
+		out += p.out
+		took += p.took
+	}
+	e.Log.Info("run llm usage", "run", runID, "providers", strings.Join(parts, "; "),
+		"requests", ok, "failed", failed, "in", in, "out", out,
+		"took", took.Round(time.Millisecond).String(), "chunks_failed", chunksFailed)
 }
 
 func (e *Engine) defaults() {
@@ -273,6 +357,18 @@ func (e *Engine) handleErr(ctx context.Context, r *store.Run, src Source, err er
 	case errors.As(err, &bud):
 		if derr := e.Store.Defer(ctx, r.ID, bud.RetryAt.UnixMilli(), errLLMBudget); derr != nil {
 			return derr
+		}
+		// A deferral the requester can feel (a minute or more, or every
+		// provider stopped for a day) is Info; the seconds-long pacing
+		// waits inside a mapping step are Debug, or the log fills with
+		// the normal rhythm of the free quotas.
+		wait := time.Until(bud.RetryAt).Round(time.Second)
+		args := []any{"run", r.ID, "state", r.State, "retry_at", bud.RetryAt.UTC().Format(time.RFC3339),
+			"wait", wait.String(), "disabled", bud.Disabled, "busy", strings.Join(bud.Busy, ",")}
+		if bud.Disabled || wait >= time.Minute {
+			e.Log.Info("run deferred: llm budget", args...)
+		} else {
+			e.Log.Debug("run deferred: llm budget", args...)
 		}
 		if bud.Disabled {
 			e.noticeDelayed(ctx, r, src)
@@ -737,7 +833,7 @@ const jsonRetries = 2
 // completeJSON sends req and decodes the reply into out, asking again up to
 // jsonRetries times when the reply is not valid JSON. Provider errors (and
 // budget waits) are returned as they are; errBadJSON after the retries.
-func (e *Engine) completeJSON(ctx context.Context, req llm.Request, out any) error {
+func (e *Engine) completeJSON(ctx context.Context, runID string, req llm.Request, out any) error {
 	if e.LLM.HasConditional() {
 		n, err := e.Store.LLMBacklog(ctx)
 		if err != nil {
@@ -748,14 +844,21 @@ func (e *Engine) completeJSON(ctx context.Context, req llm.Request, out any) err
 	for try := 0; ; try++ {
 		res, err := e.LLM.Complete(ctx, req)
 		if err != nil {
+			var se *llm.SendError
+			if errors.As(err, &se) {
+				e.recordUsage(runID, se.Provider, nil)
+			}
 			return err
 		}
+		e.recordUsage(runID, res.Provider, res)
 		if derr := decode(res.Content, out); derr == nil {
 			return nil
 		}
 		if try >= jsonRetries {
 			return errBadJSON
 		}
+		e.Log.Info("llm reply not valid JSON; asking again", "run", runID, "stage", req.Stage,
+			"provider", res.Provider, "try", try+1)
 	}
 }
 
@@ -914,7 +1017,7 @@ func (e *Engine) Reduce(ctx context.Context, runID string) (ReduceOut, error) {
 	}
 	input, _ := json.Marshal(map[string]any{"topics": in})
 	var out reduceOut
-	err = e.completeJSON(ctx, llm.Request{
+	err = e.completeJSON(ctx, runID, llm.Request{
 		Messages:       []llm.Message{{Role: "system", Content: pr.reduceSystem}, {Role: "user", Content: string(input)}},
 		EstInputTokens: norm.EstimateTokens(string(input)) + promptOverhead,
 		RequireLocal:   needLocal,
@@ -1223,7 +1326,11 @@ func (e *Engine) finish(ctx context.Context, src Source, r *store.Run, out reduc
 	}
 	// No topics means no summary was made (nothing in the period, every
 	// chunk failed, or nothing worth a topic): it does not use up the cap.
-	return e.Store.FinishRun(ctx, r.ID, pid, string(sj), string(rj), len(res.Topics) == 0)
+	if err := e.Store.FinishRun(ctx, r.ID, pid, string(sj), string(rj), len(res.Topics) == 0); err != nil {
+		return err
+	}
+	e.logUsage(r.ID, st.ChunksFailed)
+	return nil
 }
 
 // noteRef is what the result keeps of a note: URL, excerpt and author.

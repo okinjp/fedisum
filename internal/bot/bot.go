@@ -412,7 +412,7 @@ func (b *Bot) startPassive(ctx context.Context, n misskey.Note, home string, tri
 			pu.FollowingCount.Int64, pu.FollowingCount.Valid = int64(*us[0].FollowingCount), true
 		}
 	} else if err != nil {
-		b.Log.Info("bot: requester lookup", "user", n.UserID, "err", err)
+		b.Log.Warn("bot: requester lookup failed; continuing without it", "user", n.UserID, "err", err)
 	}
 	u, err := b.Store.UpsertPassiveUser(ctx, pu)
 	if err != nil {
@@ -445,7 +445,7 @@ func (b *Bot) period(ctx context.Context, n misskey.Note, now time.Time) (time.D
 	}
 	last, err := b.Client.LatestNoteBefore(ctx, n.UserID, n.ID)
 	if err != nil {
-		b.Log.Info("bot: requester's last note", "user", n.UserID, "err", err)
+		b.Log.Warn("bot: requester's last note lookup failed; using the default period", "user", n.UserID, "err", err)
 	}
 	if err != nil || last == nil || last.CreatedAt.IsZero() {
 		return defaultPassivePeriod, "既定"

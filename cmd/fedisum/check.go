@@ -33,6 +33,7 @@ func runCheck(path string, strict bool, out io.Writer) int {
 		}
 		fmt.Fprintf(out, "max_notes: %d  max_period_days: %d  runs_per_day: %d  session_days: %d\n",
 			cfg.MaxNotes, cfg.MaxPeriodDays, cfg.RunsPerDay, cfg.SessionDays)
+		fmt.Fprintf(out, "log_level: %s\n", cfg.LogLevel)
 		fmt.Fprintf(out, "include_home: %v  include_followers: %v (effective: %v)\n",
 			*cfg.IncludeHome, cfg.IncludeFollowers, r.IncludeFollowersEffective)
 		fmt.Fprintf(out, "retention: result %dd, run meta %dd, excerpt %d chars, max run %dh\n",

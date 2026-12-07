@@ -129,6 +129,7 @@ func main() {
 	if err != nil {
 		fatal(log, err)
 	}
+	log = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.SlogLevel()}))
 	// live holds the settings a SIGHUP reloads (serve only); every run start
 	// reads its limits through limits().
 	if cmd == "migrate" {

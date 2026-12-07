@@ -282,7 +282,7 @@ func TestParallelRespectsLimits(t *testing.T) {
 	lm.delay["b"] = 20 * time.Millisecond
 	ps := []llm.ProviderConfig{
 		{Name: "l", Model: "m", Local: true, MaxInputTokens: 1500},
-		{Name: "a", Model: "m", RPM: 300, MaxInputTokens: 1500}, // 200 ms apart
+		{Name: "a", Model: "m", RPM: 300, MaxInputTokens: 1500}, // 220 ms apart (200 ms at the limit, paced by 1.1)
 		{Name: "b", Model: "m", RPM: 300, MaxInputTokens: 1500},
 	}
 	e := parEnv(t, lm, envOpt{providers: ps}, 0)

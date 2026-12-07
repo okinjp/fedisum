@@ -52,7 +52,21 @@ func (c *Chain) UseState(s StateStore) {
 const (
 	maxBlock       = 24 * time.Hour
 	defaultBackoff = 60 * time.Second
+	// paceMargin stretches every RPM/TPM start interval by 10%. The
+	// reservation times alone are exact, but requests are sent from
+	// goroutines, so arrivals at the provider can bunch up by the
+	// scheduling jitter and cross a fixed-window boundary a hair early
+	// (a 429 at exactly the limit, and TestParallelRespectsLimits
+	// flaking at 185 ms against a 200 ms interval). rpm is an integer,
+	// so the operator cannot ask for 1.8 instead of 2; the margin is
+	// the fractional part. It costs a tenth of the pacing-bound time.
+	paceMargin = 1.1
 )
+
+// paced stretches a start interval by paceMargin.
+func paced(d time.Duration) time.Duration {
+	return time.Duration(float64(d) * paceMargin)
+}
 
 // limiter combines the persisted State (429 stops) with the RPM/TPM
 // spacing, which is kept in this process's memory only: it paces the
@@ -109,7 +123,7 @@ func nextReset(now time.Time, loc *time.Location) time.Time {
 
 // reserve decides whether a request of toks tokens may be sent now. It
 // reads the stored state (no write); if allowed, the in-memory spacing
-// moves to now+60/RPM and now+60*toks/TPM.
+// moves to now+paceMargin*60/RPM and now+paceMargin*60*toks/TPM.
 //
 // disabled reports that the provider is stopped by a Disabled verdict.
 // A state that cannot be decoded is logged and treated as the zero state.
@@ -135,10 +149,10 @@ func (l *limiter) reserve(ctx context.Context, now time.Time, toks int, log *slo
 		return false, l.paceUntil, false, nil
 	}
 	if l.cfg.RPM > 0 {
-		l.pace(now.Add(time.Duration(float64(time.Minute) / float64(l.cfg.RPM))))
+		l.pace(now.Add(paced(time.Duration(float64(time.Minute) / float64(l.cfg.RPM)))))
 	}
 	if l.cfg.TPM > 0 {
-		l.pace(now.Add(time.Duration(float64(time.Minute) * float64(toks) / float64(l.cfg.TPM))))
+		l.pace(now.Add(paced(time.Duration(float64(time.Minute) * float64(toks) / float64(l.cfg.TPM)))))
 	}
 	return true, time.Time{}, false, nil
 }

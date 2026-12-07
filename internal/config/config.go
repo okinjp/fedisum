@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/url"
 	"os"
@@ -36,6 +37,11 @@ type Config struct {
 	// rpm / tpm still decide when each request may start); 1 = one request
 	// at a time, as before 2026-12.
 	Parallel         int   `json:"parallel,omitempty"`
+	// LogLevel is the lowest level written to the log: "debug", "info"
+	// (default), "warn" or "error". Debug adds the per-request detail
+	// (which provider answered, how long it took, pacing waits) that
+	// the default log summarises; it never adds note texts or tokens.
+	LogLevel string `json:"log_level,omitempty"`
 	MaxPeriodDays    int   `json:"max_period_days"`   // default 7
 	RunsPerDay       int   `json:"runs_per_day"`      // per account, default 3
 	IncludeHome      *bool `json:"include_home"`      // default true (Misskey "home" is public on profiles)
@@ -56,6 +62,20 @@ type Config struct {
 	// base64), keys being rotated out: they still decrypt and verify, but
 	// nothing new is sealed or signed with them (spec §22.3).
 	PreviousKeys [][]byte `json:"-"`
+}
+
+// SlogLevel is LogLevel as a slog level (info when unset or unknown:
+// Load rejects unknown values, this is for hand-built configs).
+func (c *Config) SlogLevel() slog.Level {
+	switch c.LogLevel {
+	case "debug":
+		return slog.LevelDebug
+	case "warn":
+		return slog.LevelWarn
+	case "error":
+		return slog.LevelError
+	}
+	return slog.LevelInfo
 }
 
 func Load(path string) (*Config, error) {
@@ -109,6 +129,13 @@ func load(path string, getenv func(string) string, requireEnv bool) (*Config, er
 	}
 	if c.SessionDays < 0 || c.MaxNotes < 0 || c.MaxPeriodDays < 0 || c.RunsPerDay < 0 || c.ChunkNotes < 0 || c.Parallel < 0 {
 		return nil, errors.New("config: numeric settings must not be negative")
+	}
+	switch c.LogLevel {
+	case "":
+		c.LogLevel = "info"
+	case "debug", "info", "warn", "error":
+	default:
+		return nil, fmt.Errorf("config: log_level %q must be debug, info, warn or error", c.LogLevel)
 	}
 	// host names are compared lowercase everywhere
 	for i, h := range c.AllowedHosts {

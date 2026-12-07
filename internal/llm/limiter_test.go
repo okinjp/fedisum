@@ -27,34 +27,37 @@ func mustDeny(t *testing.T, l *limiter, now time.Time, toks int, want time.Time)
 	}
 }
 
-// RPM spaces requests 60/RPM seconds apart (GCRA with no burst).
+// RPM spaces requests paceMargin*60/RPM seconds apart (GCRA with no
+// burst; the margin keeps arrivals off the exact window boundary).
 func TestRPMInterval(t *testing.T) {
-	l := newLimiter(ProviderConfig{Name: "p", RPM: 2})
+	l := newLimiter(ProviderConfig{Name: "p", RPM: 2}) // 33 s apart
 	mustReserve(t, l, t0, 1)
-	mustDeny(t, l, t0.Add(10*time.Second), 1, t0.Add(30*time.Second))
-	mustReserve(t, l, t0.Add(30*time.Second), 1)
-	mustDeny(t, l, t0.Add(59*time.Second), 1, t0.Add(60*time.Second))
+	mustDeny(t, l, t0.Add(10*time.Second), 1, t0.Add(33*time.Second))
+	mustDeny(t, l, t0.Add(30*time.Second), 1, t0.Add(33*time.Second)) // the exact limit is not enough
+	mustReserve(t, l, t0.Add(33*time.Second), 1)
+	mustDeny(t, l, t0.Add(59*time.Second), 1, t0.Add(66*time.Second))
 	// RPM above 60: sub-second spacing (Until keeps milliseconds)
-	f := newLimiter(ProviderConfig{Name: "f", RPM: 600})
+	f := newLimiter(ProviderConfig{Name: "f", RPM: 600}) // 110 ms apart
 	mustReserve(t, f, t0, 1)
-	mustDeny(t, f, t0.Add(50*time.Millisecond), 1, t0.Add(100*time.Millisecond))
-	mustReserve(t, f, t0.Add(100*time.Millisecond), 1)
+	mustDeny(t, f, t0.Add(50*time.Millisecond), 1, t0.Add(110*time.Millisecond))
+	mustReserve(t, f, t0.Add(110*time.Millisecond), 1)
 }
 
-// TPM holds the next request 60*tokens/TPM seconds; the later of RPM and TPM wins.
+// TPM holds the next request paceMargin*60*tokens/TPM seconds; the later
+// of RPM and TPM wins.
 func TestTPMInterval(t *testing.T) {
 	l := newLimiter(ProviderConfig{Name: "p", RPM: 30, TPM: 1000})
-	mustReserve(t, l, t0, 500) // RPM: +2s, TPM: +30s
-	mustDeny(t, l, t0.Add(5*time.Second), 10, t0.Add(30*time.Second))
-	mustReserve(t, l, t0.Add(30*time.Second), 10) // small: RPM's 2s is longer than TPM's 0.6s
-	mustDeny(t, l, t0.Add(31*time.Second), 10, t0.Add(32*time.Second))
+	mustReserve(t, l, t0, 500) // RPM: +2.2s, TPM: +33s
+	mustDeny(t, l, t0.Add(5*time.Second), 10, t0.Add(33*time.Second))
+	mustReserve(t, l, t0.Add(33*time.Second), 10) // small: RPM's 2.2s is longer than TPM's 0.66s
+	mustDeny(t, l, t0.Add(34*time.Second), 10, t0.Add(35200*time.Millisecond))
 	// spacing lives in memory: it is not persisted
 	if st := stateOf(t, l); st.Until != 0 {
 		t.Errorf("RPM/TPM spacing was stored: %+v", st)
 	}
 	// a request bigger than TPM still goes, and holds the next one longer
 	mustReserve(t, l, t0.Add(40*time.Second), 3000)
-	mustDeny(t, l, t0.Add(41*time.Second), 10, t0.Add(220*time.Second))
+	mustDeny(t, l, t0.Add(41*time.Second), 10, t0.Add(238*time.Second)) // 40 + 1.1*180
 }
 
 // Midnight Pacific across the DST change (2026-11-01 02:00 PDT -> 01:00 PST).

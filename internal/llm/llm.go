@@ -117,6 +117,8 @@ type Response struct {
 	Provider string
 	InTok    int
 	OutTok   int
+	// Took is how long the request took (set by Slot.Send).
+	Took time.Duration
 }
 
 // ErrBudget means every provider is out of budget right now. Disabled is
@@ -126,6 +128,9 @@ type Response struct {
 type ErrBudget struct {
 	RetryAt  time.Time
 	Disabled bool
+	// Busy names the providers that could serve the request but are
+	// pacing or stopped right now (for the deferral log line).
+	Busy []string
 }
 
 func (e *ErrBudget) Error() string {

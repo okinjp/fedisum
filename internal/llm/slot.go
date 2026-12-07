@@ -50,7 +50,8 @@ type flight struct {
 func (p *Provider) paced() bool { return p.cfg.RPM > 0 || p.cfg.TPM > 0 }
 
 // interval is the start spacing of a full-size request (InputBudget +
-// max_output_tokens): the longer of 60/RPM and 60×tokens/TPM.
+// max_output_tokens): the longer of 60/RPM and 60×tokens/TPM, stretched
+// by paceMargin like the limiter's reservations.
 func (p *Provider) interval() time.Duration {
 	var d time.Duration
 	if p.cfg.RPM > 0 {
@@ -62,7 +63,7 @@ func (p *Provider) interval() time.Duration {
 			d = t
 		}
 	}
-	return d
+	return paced(d)
 }
 
 // flightCap is how many requests the provider may have in flight: 1
@@ -154,6 +155,7 @@ func (c *Chain) Fanout(parallel int) int {
 type Slot struct {
 	c      *Chain
 	p      *Provider
+	stage  string
 	maxOut int
 	done   bool
 }
@@ -221,8 +223,24 @@ func (s *Slot) Send(ctx context.Context, msgs []Message) (*Response, error) {
 			s.c.logStop(p, he, until, now)
 			return nil, &SendError{Provider: p.cfg.Name, Err: err, Stopped: true, Until: until, Disabled: he.verdict.Kind == VerdictDisabled}
 		}
+		// A failure the caller recovers from by trying another provider
+		// (5xx, timeout, a 400 the parser does not stop on) used to leave
+		// no trace at all unless every provider failed. One Info line:
+		// it is not an operator problem yet (that is Warn, when the step
+		// fails), but a provider failing often should be visible without
+		// turning Debug on. Truncation is left to the caller, which logs
+		// the split / step failure.
+		if s.c.Log != nil && !errors.Is(err, ErrTruncated) && ctx.Err() == nil {
+			args := []any{"provider", p.cfg.Name, "stage", s.stage,
+				"took", elapsed.Round(time.Millisecond).String(), "err", err}
+			if he != nil {
+				args = append(args, "status", he.status)
+			}
+			s.c.Log.Info("llm request failed; another provider may be tried", args...)
+		}
 		return nil, &SendError{Provider: p.cfg.Name, Err: err}
 	}
+	res.Took = elapsed
 	if err := p.lim.succeededSince(ctx, start); err != nil {
 		return nil, err
 	}
@@ -267,6 +285,7 @@ func skipNames(m map[string]bool) func(*Provider) bool {
 // one-pass Complete of before.
 func (c *Chain) pick(ctx context.Context, r Request, skip func(*Provider) bool, minInput int) (*Slot, error) {
 	var earliest time.Time
+	var busy []string
 	allDisabled, stopped := true, 0
 	// what the earlier unconditional providers offer (for the estimate)
 	var primFree time.Time
@@ -335,6 +354,7 @@ func (c *Chain) pick(ctx context.Context, r Request, skip func(*Provider) bool, 
 		ok, at := p.acquire(now)
 		if !ok {
 			markPrim(at)
+			busy = append(busy, p.cfg.Name)
 			stopped++
 			allDisabled = false
 			if earliest.IsZero() || at.Before(earliest) {
@@ -350,6 +370,7 @@ func (c *Chain) pick(ctx context.Context, r Request, skip func(*Provider) bool, 
 		if !ok {
 			p.release(0)
 			markPrim(at)
+			busy = append(busy, p.cfg.Name)
 			stopped++
 			allDisabled = allDisabled && disabled
 			if earliest.IsZero() || at.Before(earliest) {
@@ -357,10 +378,10 @@ func (c *Chain) pick(ctx context.Context, r Request, skip func(*Provider) bool, 
 			}
 			continue
 		}
-		return &Slot{c: c, p: p, maxOut: maxOut}, nil
+		return &Slot{c: c, p: p, stage: r.Stage, maxOut: maxOut}, nil
 	}
 	if !earliest.IsZero() {
-		return nil, &ErrBudget{RetryAt: earliest, Disabled: stopped > 0 && allDisabled}
+		return nil, &ErrBudget{RetryAt: earliest, Disabled: stopped > 0 && allDisabled, Busy: busy}
 	}
 	return nil, ErrNoProvider
 }

@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/base64"
 	"errors"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -161,6 +162,22 @@ func TestLocalWarnings(t *testing.T) {
 }
 
 // The shipped example loads.
+// log_level defaults to info, accepts the four levels, rejects others.
+func TestLogLevel(t *testing.T) {
+	setSecret(t)
+	c, err := Load(write(t, minimal+`}`))
+	if err != nil || c.LogLevel != "info" || c.SlogLevel() != slog.LevelInfo {
+		t.Errorf("default: %+v %v", c, err)
+	}
+	c, err = Load(write(t, minimal+`,"log_level":"debug"}`))
+	if err != nil || c.SlogLevel() != slog.LevelDebug {
+		t.Errorf("debug: %+v %v", c, err)
+	}
+	if _, err := Load(write(t, minimal+`,"log_level":"verbose"}`)); err == nil || !strings.Contains(err.Error(), "log_level") {
+		t.Errorf("verbose accepted: %v", err)
+	}
+}
+
 func TestExampleConfig(t *testing.T) {
 	setSecret(t)
 	t.Setenv("FEDISUM_BOT_TOKEN", "x")

@@ -156,7 +156,7 @@ func TestFlightCap(t *testing.T) {
 		t.Errorf("cap %d, want the maximum", c)
 	}
 	tpm := prov(ProviderConfig{Name: "g", RPM: 30, TPM: 8000, MaxInputTokens: 5500, MaxOutputTokens: 1500})
-	if iv := tpm.interval(); iv != 52500*time.Millisecond {
+	if iv := tpm.interval(); iv != 57750*time.Millisecond { // 52.5 s at the limit, paced by 1.1
 		t.Errorf("tpm interval %v", iv)
 	}
 	tpm.release(10 * time.Second) // Groq answers well within its spacing

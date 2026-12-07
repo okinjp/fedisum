@@ -11,6 +11,7 @@
   "include_home": false,
   "include_followers": false,
   "session_days": 30,
+  "log_level": "info",
   "retention": {
     "result_days": 7,
     "run_meta_days": 30,

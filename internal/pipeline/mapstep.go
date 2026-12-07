@@ -358,6 +358,11 @@ func (m *mapper) send(ctx context.Context, slot *llm.Slot, j *mapJob, req llm.Re
 func (m *mapper) handle(ctx context.Context, d mapReply) ([]*mapJob, bool, error) {
 	e, j := m.e, d.job
 	var se *llm.SendError
+	if d.err == nil {
+		e.recordUsage(m.run.ID, d.provider, d.res)
+	} else if errors.As(d.err, &se) {
+		e.recordUsage(m.run.ID, se.Provider, nil)
+	}
 	switch {
 	case d.err == nil:
 	case errors.Is(d.err, llm.ErrTruncated):
@@ -393,6 +398,8 @@ func (m *mapper) handle(ctx context.Context, d mapReply) ([]*mapJob, bool, error
 		if j.tries > jsonRetries {
 			return nil, true, m.drop(ctx, j)
 		}
+		e.Log.Info("map chunk reply not valid JSON; asking again", "run", m.run.ID, "chunk", j.idx,
+			"provider", d.provider, "try", j.tries)
 		return []*mapJob{j}, false, nil // ask again (on whichever provider is free)
 	}
 	clean := mapOut{}
@@ -446,5 +453,6 @@ func mergeWait(a, b *llm.ErrBudget) *llm.ErrBudget {
 		out.RetryAt = b.RetryAt
 	}
 	out.Disabled = a.Disabled && b.Disabled
+	out.Busy = append(append([]string(nil), a.Busy...), b.Busy...)
 	return &out
 }
