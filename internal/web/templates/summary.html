@@ -49,7 +49,7 @@
 {{if .ZatsuOn}}<details class="card zatsuside" id="zatsu" open><summary><strong>雑まとめ</strong></summary>
 {{if .ZatsuHasShorts}}<p><span class="seg zseg"><a href="?zatsu=long#zatsu"{{if eq .ZatsuMode "long"}} class="on"{{end}}>大盛り一杯</a><a href="?zatsu=short#zatsu"{{if eq .ZatsuMode "short"}} class="on"{{end}}>小鉢三つ</a></span></p>{{end}}
 {{range .ZatsuItems}}<p>{{.Text}}{{if .ShareURL}} <a href="{{.ShareURL}}" rel="noopener noreferrer" target="_blank">投稿</a>{{end}}</p>{{end}}
-<p class="muted">文片をつないだ意味の通らない文章です (著者名・メンション・URLなし、ホーム可視性の文片も混ざります)。</p>
+<p class="muted">素材の文をマルコフ連鎖でつないだ意味の通らない文章です (著者名・メンション・URLなし、ホーム可視性の文も混ざります)。</p>
 {{range .ZatsuItems}}{{if .ShareURL}}<details><summary class="muted">コピー用テキスト</summary><p><textarea readonly rows="5">{{.ShareText}}</textarea></p></details>{{end}}{{end}}
 </details>{{end}}</div></div>{{end}}</div>
 {{template "foot"}}

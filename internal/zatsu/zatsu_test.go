@@ -105,14 +105,59 @@ func TestTooLittleMaterial(t *testing.T) {
 	}
 }
 
-func TestSplit(t *testing.T) {
-	frags := split("朝の紅茶がおいしいです、窓の外は雨。次は本を読む。")
-	if len(frags) < 3 {
-		t.Fatalf("too few fragments: %v", frags)
+func TestSentences(t *testing.T) {
+	got := sentences("朝の紅茶がおいしいです、窓の外は雨。次は本を読む！\n最後の行")
+	want := []string{"朝の紅茶がおいしいです、窓の外は雨。", "次は本を読む！", "最後の行"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("sentences = %q, want %q", got, want)
 	}
-	for _, f := range frags {
-		if strings.ContainsAny(f, "、。") {
-			t.Fatalf("fragment keeps punctuation: %q", f)
+}
+
+// Emoji survive tokenization whole: Unicode clusters (ZWJ, skin tone,
+// flag), :shortcode:, and ASCII word runs such as an emoji name left by
+// MFM stripping.
+func TestTokenizeEmoji(t *testing.T) {
+	got := tokenize("プリン🍮と:blobcat:と blobcat と👩‍💻と👍🏽と🇯🇵です。")
+	want := []string{"プ", "リ", "ン", "🍮", "と", ":blobcat:", "と", " ", "blobcat", " ", "と", "👩‍💻", "と", "👍🏽", "と", "🇯🇵", "で", "す", "。"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("tokenize = %q\nwant     %q", got, want)
+	}
+}
+
+// MFM function syntax is stripped to its content before training, so
+// broken notation never reaches the output, while emoji stay.
+func TestStripMFM(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"$[sparkle プリン🍮] おいしい", "プリン🍮 おいしい"},
+		{"$[x2 $[spin :blobcat:]] かわいい", ":blobcat: かわいい"},
+		{"$[fg.color=f0f 色付き]の文字", "色付きの文字"},
+		{"<center>中央</center>と<small>小さい</small>", "中央と小さい"},
+		{"**太字**と~~取り消し~~", "太字と取り消し"},
+	}
+	for _, c := range cases {
+		if got := stripMFM(c.in); got != c.want {
+			t.Errorf("stripMFM(%q) = %q, want %q", c.in, got, c.want)
 		}
+	}
+}
+
+// Material carrying MFM and emoji generates text with the emoji kept and
+// no MFM syntax left.
+func TestEmojiInOutput(t *testing.T) {
+	var ns []norm.NormNote
+	for i := 0; i < 30; i++ {
+		ns = append(ns, note(fmt.Sprint(i), "@u"+fmt.Sprint(i)+"@example.net", "public",
+			fmt.Sprintf("$[sparkle プリン🍮]がおいしい。:blobcat: が窓辺で眠っている。%d杯目の紅茶☕を淹れて本を読む。", i)))
+	}
+	long, shorts := FromNotes(ns, "run-emoji")
+	out := long + strings.Join(shorts, "")
+	if out == "" {
+		t.Fatal("no 雑まとめ")
+	}
+	if strings.Contains(out, "$[") || strings.ContainsAny(out, "<>") {
+		t.Fatalf("MFM syntax leaked: %s", out)
+	}
+	if !strings.Contains(out, "🍮") && !strings.Contains(out, ":blobcat:") && !strings.Contains(out, "☕") {
+		t.Fatalf("no emoji survived: %s", out)
 	}
 }
