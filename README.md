@@ -13,6 +13,7 @@ fedisum の要約(map / reduce)に使う LLM とプロバイダの検証結果�
 - **控え(有料)**: Mistral ministral-8b 従量(鍵に支出上限)。品質は 14b と同等以上で $0.15/M。
 - 2026-12-08 追記: **有料の候補に Synthetic Go($9/月)の DeepSeek V4.1 Flash**。12/6 の条件で網羅 99〜100%、学習なし・保存なし。1000 ノート/回で週約 370 回分(推定、週の枠の実測から)。採否は未決定。
 - 残高・無料枠が尽きたときの 402 は長期停止として扱う改修を提案中。
+- 2026-12-08 追記: 控えの有料候補に NanoGPT 従量(ZDR 固定)の DeepSeek Flash / qwen3.8-27b。残量を見て Synthetic → NanoGPT → 無料枠と切り替える案を [proposals/2026-12-08-budget-aware-routing.md](proposals/2026-12-08-budget-aware-routing.md) に置いた(提案)。
 
 ## 目次
 | 文書 | 内容 |
@@ -25,6 +26,7 @@ fedisum の要約(map / reduce)に使う LLM とプロバイダの検証結果�
 | [evals/2026-12-08-openrouter-gemma-429.md](evals/2026-12-08-openrouter-gemma-429.md) | OpenRouter `:free` gemma-4 の 429 率を一晩測定(測定中) |
 | [evals/2026-12-08-synthetic.md](evals/2026-12-08-synthetic.md) | 同条件で Synthetic Go。DeepSeek V4.1 Flash が網羅 99〜100% で最良、gpt-oss low も動く。Qwen は推論が切れず枠を食う。Infinite は Go では不可 |
 | [evals/2026-12-08-nanogpt-payg.md](evals/2026-12-08-nanogpt-payg.md) | 同条件で NanoGPT 従量(ZDR 固定: qwen@tokenwatt、DeepSeek Flash@cloudflare、gpt-oss@coreweave、gemma@deepinfra)。qwen と DeepSeek Flash が良好、gpt-oss と gemma はこのプロバイダでは不可 |
+| [proposals/2026-12-08-budget-aware-routing.md](proposals/2026-12-08-budget-aware-routing.md) | 提案: 残量(Synthetic の週枠 %、NanoGPT 残高)を見てプロバイダを切り替える |
 | [providers-and-pricing.md](providers-and-pricing.md) | 無料枠・定額・従量のプロバイダ比較と費用試算、データの扱い |
 
 ## 評価の共通条件(12/6 以降)

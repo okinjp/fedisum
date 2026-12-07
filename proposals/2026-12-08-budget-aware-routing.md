@@ -1,0 +1,36 @@
+# 提案: 残量に応じてプロバイダを切り替える(2026-12-08)
+
+状態: **提案**(決定ではない)。おきの「残予算によって戦略を変える」案を、検証結果をもとに整理したもの。fedisum 本体の改修は fedisum 側で判断する。
+
+## 前提(2026-12-08 時点の検証より)
+- 主の候補: Synthetic Go($9/月)の DeepSeek V4.1 Flash(reasoning none)。[evals/2026-12-08-synthetic.md](../evals/2026-12-08-synthetic.md)
+- 控えの候補: NanoGPT 従量の DeepSeek V4.1 Flash@cloudflare または qwen3.8-27b@tokenwatt(どちらも ZDR に固定)。[evals/2026-12-08-nanogpt-payg.md](../evals/2026-12-08-nanogpt-payg.md)
+- 無料の控え: Workers AI の gemma-4-26b、または Groq 無料枠の qwen3.8-27b。
+
+## 残量を取る API(どちらも枠を消費しない。観測)
+| プロバイダ | 呼び出し | 返る値 |
+|---|---|---|
+| Synthetic | `GET https://api.synthetic.new/v2/quotas` | `planWeeklyLimit.percentRemaining`(週の枠の残り %。額は出ない。2% ずつ回復)、`subscription`(5 時間ごとに 500 リクエスト) |
+| NanoGPT | `POST https://nano-gpt.com/api/check-balance` | `usd_spendable_balance`(使える残高、USD) |
+
+## 方式(案)
+要約 1 回ごとに、始める前に残量を読んで、使うプロバイダを決める。
+
+1. Synthetic の残りが閾値(例: 20%)以上 → Synthetic(DeepSeek Flash)。
+2. 足りない → NanoGPT 従量(DeepSeek Flash@cloudflare、ZDR 固定)。
+3. NanoGPT の残高が閾値(例: $1)を切った → 無料枠(Workers AI gemma / Groq qwen)に回すか、対象ノート数を減らす。
+4. どの段でも 402・429 が返ったら次の段へ回す。閾値の予測が外れても止まらない。402 は長期停止として扱う(既存の改修案)。
+
+- 閾値は設定で変えられるようにする。
+- 残量 API が失敗したら、前回の値を使うか、主のまま進めて 402・429 で回す。
+- 残量の読み取りは 1 回の要約につき 1〜2 リクエスト程度。
+
+## 難しさ・注意
+- 実装は小さい(残量の読み取り 2 つと、閾値による分岐、既存のフォールバック)と見込む(推定)。
+- Synthetic は % しか返さないので、「あと何回回せるか」の予測は粗い。1 回あたりの消費 % は 12/8 の単発観測しかない(DeepSeek 0.009%、36 ノートの 1 チャンク)。
+- 切り替えると要約の文体が変わる。DeepSeek Flash 同士なら差は小さい見込み(推定)。
+- 複数ユーザー分を同時に回す場合、残量の読み取りと消費が競合する。閾値に余裕を持たせて吸収する。
+
+## 置かれた問い
+- 閾値(20%、$1)は仮の値。実運用の消費ペースを見て決める。
+- 無料の控えを Workers AI gemma と Groq qwen のどちらにするか。
