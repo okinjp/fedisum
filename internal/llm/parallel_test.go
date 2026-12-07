@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -264,5 +265,28 @@ func TestReduceOrder(t *testing.T) {
 	}
 	if a != 1 || b != 1 {
 		t.Errorf("calls 14b=%d groq=%d (each request goes to one provider)", a, b)
+	}
+}
+
+// ErrNoProvider names the request and why each provider refused it, so a
+// deterministic refusal (input over every budget, local required but none
+// configured) is diagnosable from the log line alone.
+func TestNoProviderDetail(t *testing.T) {
+	ch := &Chain{Providers: []*Provider{
+		prov(ProviderConfig{Name: "mistral-14b", MaxInputTokens: 12000, MaxOutputTokens: 3000}),
+		prov(ProviderConfig{Name: "groq-20b", MaxInputTokens: 5500, Stages: []string{StageMap}}),
+	}}
+	_, err := ch.Reserve(context.Background(), Request{EstInputTokens: 12092, Stage: StageReduce}, nil)
+	if !errors.Is(err, ErrNoProvider) {
+		t.Fatalf("err %v, want ErrNoProvider", err)
+	}
+	for _, want := range []string{"stage=reduce", "est_input=12092", "mistral-14b: input budget 12000 < est 12092", "groq-20b: does not serve reduce"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("err %q lacks %q", err, want)
+		}
+	}
+	_, err = ch.Reserve(context.Background(), Request{EstInputTokens: 100, Stage: StageReduce, RequireLocal: true}, nil)
+	if !errors.Is(err, ErrNoProvider) || !strings.Contains(err.Error(), "require_local=true") || !strings.Contains(err.Error(), "mistral-14b: not local") {
+		t.Errorf("require local: %v", err)
 	}
 }

@@ -995,27 +995,17 @@ func (e *Engine) Reduce(ctx context.Context, runID string) (ReduceOut, error) {
 		}
 		return len(topics[i].NoteIDs) > len(topics[j].NoteIDs)
 	})
-	budget := e.LLM.MaxInputTokensFor(needLocal, llm.StageReduce) - promptOverhead
-	var kept []mapTopic
-	used := 0
-	for _, t := range topics {
-		j, _ := json.Marshal(t)
-		tk := norm.EstimateTokens(string(j))
-		if used+tk > budget {
-			break // lowest-weight topics are dropped first
-		}
-		kept = append(kept, t)
-		used += tk
+	headBudget := e.LLM.MaxInputTokensFor(needLocal, llm.StageReduce)
+	kept, input := fitReduceTopics(topics, headBudget)
+	if len(kept) == 0 {
+		// No provider can take a reduce request at all (no local provider
+		// for a followers-only run, or even one topic is over the head
+		// budget): retrying cannot change that, so deliver the map topics
+		// as they are instead of failing the run after maxAttempts.
+		e.Log.Warn("reduce: no provider can take the request; using the map topics as they are",
+			"run", runID, "topics", len(topics), "head_budget", headBudget, "require_local", needLocal)
+		return fallbackReduce(topics, valid, pr), nil
 	}
-	type indexed struct {
-		I int `json:"i"`
-		mapTopic
-	}
-	in := make([]indexed, len(kept))
-	for i, t := range kept {
-		in[i] = indexed{i, t}
-	}
-	input, _ := json.Marshal(map[string]any{"topics": in})
 	var out reduceOut
 	err = e.completeJSON(ctx, runID, llm.Request{
 		Messages:       []llm.Message{{Role: "system", Content: pr.reduceSystem}, {Role: "user", Content: string(input)}},
@@ -1025,6 +1015,13 @@ func (e *Engine) Reduce(ctx context.Context, runID string) (ReduceOut, error) {
 	}, &out)
 	if errors.Is(err, errBadJSON) {
 		e.Log.Warn("reduce: no valid JSON; using the map topics as they are", "run", runID)
+		return fallbackReduce(kept, valid, pr), nil
+	}
+	if errors.Is(err, llm.ErrNoProvider) {
+		// Deterministic: the same request is refused before sending on
+		// every retry, so do not burn the run's attempts on it.
+		e.Log.Warn("reduce: no provider can serve the request; using the map topics as they are",
+			"run", runID, "err", err)
 		return fallbackReduce(kept, valid, pr), nil
 	}
 	if err != nil {
@@ -1044,6 +1041,51 @@ func (e *Engine) Reduce(ctx context.Context, runID string) (ReduceOut, error) {
 	}
 	out.Topics, out.Notable = cleanTopics, cleanNotable
 	return out, nil
+}
+
+// fitReduceTopics packs the highest-weight topics (topics is sorted) into
+// the reduce input and returns them with the marshalled input. The packed
+// estimate, promptOverhead included, never exceeds headBudget (the input
+// budget of the reduce head, llm.Chain.MaxInputTokensFor): topics are
+// counted in their indexed form ({"i":N, ...}), and the built input is
+// checked as a whole, dropping from the tail until it fits. Counting the
+// bare topic JSON instead undercounts by the wrapper of every topic, so a
+// run with many small topics could pack "within budget" and still hand
+// the chain a request no provider may take (ErrNoProvider on every retry,
+// 2026-12-07). kept is empty when not even one topic fits, or when
+// headBudget is 0 (no provider serves reduce, or none is local when the
+// run needs one).
+func fitReduceTopics(topics []mapTopic, headBudget int) (kept []mapTopic, input []byte) {
+	type indexed struct {
+		I int `json:"i"`
+		mapTopic
+	}
+	build := func(kept []mapTopic) []byte {
+		in := make([]indexed, len(kept))
+		for i, t := range kept {
+			in[i] = indexed{i, t}
+		}
+		b, _ := json.Marshal(map[string]any{"topics": in})
+		return b
+	}
+	used := norm.EstimateTokens(`{"topics":[]}`)
+	for i, t := range topics {
+		j, _ := json.Marshal(indexed{i, t})
+		tk := norm.EstimateTokens(string(j))
+		if used+tk+promptOverhead > headBudget {
+			break // lowest-weight topics are dropped first
+		}
+		kept = append(kept, t)
+		used += tk
+	}
+	input = build(kept)
+	// EstimateTokens is not additive (ascii/4 rounding), so verify the
+	// exact input the chain will judge and shed from the tail if needed.
+	for len(kept) > 0 && norm.EstimateTokens(string(input))+promptOverhead > headBudget {
+		kept = kept[:len(kept)-1]
+		input = build(kept)
+	}
+	return kept, input
 }
 
 // fallbackReduce builds a result straight from the map topics (highest
