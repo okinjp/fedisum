@@ -1,6 +1,6 @@
 {
   "name": "akkoma",
-  "description": "Akkoma 3.20.0(2026-12-08 の実測、探索コマンド): Misskey パスは 404 JSON、HTL は 403 JSON(Invalid credentials.)、メタデータの場所は 200 text/html(Akkoma FE の SPA)で no、/api/v2/instance は 404 JSON(Not implemented)。段階 v1、慣例のエンドポイント。Pleroma 2.7 以降と違い v2 instance に答えない。SPA の HTML は骨組みだけに縮め(埋め込みの初期データ・連絡先を削除)、NodeInfo の metadata(サーバー名・説明・スタッフ)は削った",
+  "description": "Akkoma 3.20.0(2026-12-08 の実測、探索コマンド): Misskey パスは 404 JSON、HTL は 403 JSON(Invalid credentials.)、メタデータの場所は 200 text/html(Akkoma FE の SPA)で no、/api/v2/instance は 404 JSON(Not implemented)。段階 v1、慣例のエンドポイント。Pleroma 2.7 以降と違い v2 instance に答えない。SPA の HTML は骨組みだけに縮め(埋め込みの初期データ・連絡先を削除)、NodeInfo の metadata(サーバー名・説明・スタッフ)は削った。NodeInfo の版文字列からホスティング業者名の接尾辞を削った(3.20.0-0-g7fc379b37)",
   "options": {
     "nodeinfo": true
   },
@@ -40,7 +40,7 @@
     "GET /nodeinfo/2.1.json": {
       "status": 200,
       "content_type": "application/json; profile=\"http://nodeinfo.diaspora.software/ns/schema/2.1#\"; charset=utf-8",
-      "body": "{\"openRegistrations\":true,\"protocols\":[\"activitypub\"],\"services\":{\"inbound\":[],\"outbound\":[]},\"software\":{\"name\":\"akkoma\",\"repository\":\"https://akkoma.dev/AkkomaGang/akkoma\",\"version\":\"3.20.0-0-g7fc379b37-hostdon-akkoma-latest\"},\"usage\":{\"localPosts\":245,\"users\":{\"activeHalfyear\":433,\"activeMonth\":56,\"total\":453}},\"version\":\"2.1\"}",
+      "body": "{\"openRegistrations\":true,\"protocols\":[\"activitypub\"],\"services\":{\"inbound\":[],\"outbound\":[]},\"software\":{\"name\":\"akkoma\",\"repository\":\"https://akkoma.dev/AkkomaGang/akkoma\",\"version\":\"3.20.0-0-g7fc379b37\"},\"usage\":{\"localPosts\":245,\"users\":{\"activeHalfyear\":433,\"activeMonth\":56,\"total\":453}},\"version\":\"2.1\"}",
       "headers": {
         "Cache-Control": "max-age=0, private, must-revalidate"
       }
@@ -69,7 +69,7 @@
     "mastodon_stage": "v1",
     "redirect_to": "",
     "software": "akkoma",
-    "version": "3.20.0-0-g7fc379b37-hostdon-akkoma-latest",
+    "version": "3.20.0-0-g7fc379b37",
     "oauth": {
       "source": "convention",
       "authorization_endpoint": "https://{host}/oauth/authorize",
@@ -80,7 +80,7 @@
     "info": {
       "software": {
         "name": "akkoma",
-        "version": "3.20.0-0-g7fc379b37-hostdon-akkoma-latest",
+        "version": "3.20.0-0-g7fc379b37",
         "repository": "https://akkoma.dev/AkkomaGang/akkoma"
       },
       "protocols": [
