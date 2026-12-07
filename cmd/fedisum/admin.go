@@ -72,7 +72,7 @@ func adminEnv(cfgPath string, redact bool) (*admin.Env, func(), error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("database %s: %w", cfg.DB, err)
 	}
-	e := &admin.Env{Store: st, Cfg: cfg, DBPath: cfg.DB, Version: version, Now: time.Now(), Loc: time.Local, Redact: redact}
+	e := &admin.Env{Store: st, Cfg: cfg, Check: r, DBPath: cfg.DB, Version: version, Now: time.Now(), Loc: time.Local, Redact: redact}
 	if redact {
 		e.RedactKey = admin.NewRedactKey(cfg.MasterKey)
 	}
@@ -183,6 +183,11 @@ func registerAdmin(cmd string, fs *flag.FlagSet) adminBuild {
 				return r, 0, err
 			}
 			return nil, 0, errors.New("usage: fedisum runs [-since 24h] [-state S] [-limit N] | fedisum runs show RUN_ID")
+		}
+	case "llm":
+		return func(ctx context.Context, e *admin.Env, pos []string) (admin.Report, int, error) {
+			r, err := admin.BuildLLM(ctx, e)
+			return r, 0, err
 		}
 	}
 	return nil

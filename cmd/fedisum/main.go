@@ -64,6 +64,9 @@
 //	fedisum runs show RUN_ID
 //	                 runs: owner, kind, step, attempts, time taken, error
 //	                 kind; show adds the chunk and followee progress.
+//	fedisum llm      providers in chain order: model, stages, rpm / tpm,
+//	                 effective reasoning_effort, key env set or not, and
+//	                 whether a 429 / 401 stopped it (until when).
 package main
 
 import (

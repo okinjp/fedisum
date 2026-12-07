@@ -30,8 +30,11 @@ import (
 
 // Env is what every report reads.
 type Env struct {
-	Store   *store.Store
-	Cfg     *config.Config
+	Store *store.Store
+	Cfg   *config.Config
+	// Check is the offline config check (which environment variables are
+	// set; never their values). nil in tests that build Cfg by hand.
+	Check   *config.CheckReport
 	DBPath  string
 	Version string
 	// Now is the report's time; Loc the zone times are shown in.

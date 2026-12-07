@@ -36,8 +36,8 @@ func testCfg() *config.Config {
 		RunsPerDay: 3,
 		Retention:  config.Retention{ResultDays: 7, RunMetaDays: 30, MaxRunHours: 24},
 		Providers: []llm.ProviderConfig{
-			{Name: "mistral", BaseURL: "https://api.mistral.example/v1", Model: "mistral-small-latest", RPM: 2, TPM: 500000},
-			{Name: "groq", BaseURL: "https://api.groq.example/openai/v1", Model: "openai/gpt-oss-20b", RPM: 30, TPM: 8000, Stages: []string{"map"}},
+			{Name: "mistral", BaseURL: "https://api.mistral.example/v1", Model: "mistral-small-latest", RPM: 2, TPM: 500000, APIKeyEnv: "MISTRAL_API_KEY"},
+			{Name: "groq", BaseURL: "https://api.groq.example/openai/v1", Model: "openai/gpt-oss-20b", RPM: 30, TPM: 8000, Stages: []string{"map"}, ReasoningEffort: "low"},
 		},
 		Bot:          &config.BotConfig{Host: "mi.example", PollSec: 30},
 		AllowedHosts: []string{"mi.example", "mstdn.example"},

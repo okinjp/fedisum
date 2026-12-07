@@ -79,3 +79,19 @@ func TestRunShow(t *testing.T) {
 		t.Error("unknown run")
 	}
 }
+
+func TestLLM(t *testing.T) {
+	e := testEnv(t)
+	l, err := BuildLLM(context.Background(), e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tb, _ := render(t, l)
+	p := l.Providers
+	if !p[0].Blocked || p[0].Fails != 2 || p[1].Blocked || p[1].Reasoning != "low" || p[1].ReasoningPreset || p[0].KeyEnv != "MISTRAL_API_KEY" || p[0].Host != "api.mistral.example" {
+		t.Errorf("providers: %+v\n%s", p, tb)
+	}
+	if strings.Join(l.Order["map"], ",") != "mistral,groq" || strings.Join(l.Order["reduce"], ",") != "mistral" || l.Waiting != 1 || l.Backlog != 2 {
+		t.Errorf("order %v waiting %d backlog %d", l.Order, l.Waiting, l.Backlog)
+	}
+}
