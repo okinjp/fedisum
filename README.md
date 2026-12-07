@@ -244,6 +244,59 @@ Docker では `fedisum.env` を書き換えて `docker compose up -d --force-rec
 
 鍵の交換は Misskey のトークン漏洩の対策にはならない(漏洩時は Misskey 側でトークンを取り消し、再ログインしてもらう)。
 
+## 管理コマンド(状態確認、spec/v1.md §25)
+
+稼働中の `serve` の横でそのまま使える読み取り専用のコマンド。
+
+```sh
+fedisum status   -config fedisum.json            # 全体の要約。終了コード 0 正常 / 1 警告 / 2 異常
+fedisum runs     -config fedisum.json -state failed -since 48h
+fedisum runs show -config fedisum.json RUN_ID    # チャンク・フォロー先の進み具合(本文なし)
+fedisum llm      -config fedisum.json            # プロバイダの設定と停止状態(429 / 401 でいつまで止まっているか)
+fedisum tokens   -config fedisum.json            # トークン取り消しキュー
+fedisum bot      -config fedisum.json [-online]  # 最終ポーリング、DM の失敗、1日の上限に達した人数
+fedisum accounts -config fedisum.json [-host mi.example]
+fedisum accounts show -config fedisum.json @user@host
+fedisum hosts    -config fedisum.json            # サーバーごとの利用者数・失敗率(allowed_hosts の判断材料)
+fedisum gc -dry-run -config fedisum.json         # 次の掃除で消える件数(何も消さない)
+fedisum doctor   -config fedisum.json [-online]  # 設定・環境変数・DB、-online でプロバイダのモデル一覧と bot トークン
+```
+
+Docker: `docker compose exec fedisum /usr/local/bin/fedisum status -config /etc/fedisum/fedisum.json`
+
+- DB は読み取り専用で開き(SQLite `mode=ro`、`query_only`)、マイグレーションも掃除もしない。DB のファイルが無ければ作らずに失敗する。1文ずつ短く読み、長いトランザクションを取らない。runs 表は索引(状態・終了時刻・所有者)を通して読み、全件は走査しない(`gc -dry-run` だけは掃除と同じ条件で数えるので、掃除と同じだけ読む)
+- `-online` を付けた `bot` と `doctor` だけが外へ通信する(netguard 経由。プライベートアドレスへは `allow_private_hosts` か `"local": true` のプロバイダのときだけ)。`doctor -online` はモデル一覧(`GET base_url/models`)を取るだけで、生成はしない
+- ノートの本文・まとめ・トークン・秘密の値は表示しない。トークンは端末のラベルと時刻だけ、API キーと bot トークンは環境変数名と「設定済みかどうか」だけ。run のエラーは分類(`rate_limit`・`auth`・`server_5xx`・`timeout`・`llm_budget` など)で示し、`runs show` は応答本文の抜粋を除いた文を出す
+- アカウントは既定で `@user@host`。`-redact` で `~` と 10 桁のハッシュにする(`FEDISUM_SECRET` があればそれを鍵にするので毎回同じ値になり、公開のハンドルから逆算できない。無ければ実行ごとに変わる)。サーバー名(hosts)は伏せない
+- 出力は表か `-json`(どのコマンドも)。時刻はサーバーのタイムゾーン(`TZ`、Web と同じ)で表示し、JSON はオフセット付きの RFC 3339
+- 設定は `check` と同じく秘密の環境変数なしで読める(`-online` の確認にだけ要る)
+
+### status の判定と閾値
+
+| 項目 | 既定 | フラグ |
+|---|---|---|
+| work ループの heartbeat の古さ | 3分で警告、15分で異常 | `-work-warn` `-work-crit` |
+| bot の最後の成功ポーリング(bot 設定時) | 5分で警告、30分で異常(freeze 中は判定しない) | `-bot-warn` `-bot-crit` |
+| 期間内の失敗 run | 1件で警告 | `-failed-warn` `-failed-crit`、期間は `-since`(既定 24h) |
+| 最も古い未完了 run | 1時間で警告、6時間で異常 | `-stuck-warn` `-stuck-crit` |
+| 待っている未完了 run の数 | 判定しない | `-queue-warn` `-queue-crit` |
+| LLM | 段(map / reduce)の全プロバイダが停止中で警告、全部が無効化(401/403 など)で異常 | なし |
+| スキーマ | 未適用のステップで警告、DB の方が新しい・DB が読めないと異常 | なし |
+| freeze 中 | 警告 | なし |
+
+閾値は 0 で無効。監視(cron や Nagios 系)からは `fedisum status -config … >/dev/null; echo $?` で使える。
+
+### heartbeat
+
+`serve` と `work` の work ループは 30秒ごとに bot_state の `hb_work`(時刻・`serve` か `work`・pid・版・最後の掃除の時刻)を書く。bot はメンションを読むたびに `hb_bot_ok`(成功)か `hb_bot_err`(失敗の時刻と分類。文面は書かない)を書く。どれもスキーマ版は変えず、export しない(freeze の印と同じくサーバーごと)。この版より前の `serve` が動いている間は heartbeat が無いので、status は work を「記録なし」の警告にする。
+
+### 記録していないもの
+
+- プロバイダごとの今日のリクエスト数・429 / タイムアウトの件数(日ごとの集計は持たない。ログの `run llm usage` 行にある)
+- run がどのプロバイダで処理されたか
+- サーバーに拒否された(4xx)・1日失敗し続けて諦めたトークン取り消しの件数(キューから消える。ログにある)
+- チャンクごとの再試行回数(run の再試行回数 `attempts` だけ)
+
 ## 未実装(次にやること)
 
 - 実サーバーでの確認: passive(users/following の FORBIDDEN、リモート依頼者のカバー率、users/notes のページングと新しい順の打ち切り)、リノートミュート・チャンネルミュートの反映
