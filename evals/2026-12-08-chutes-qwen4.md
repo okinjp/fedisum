@@ -38,3 +38,7 @@
 - 対象:`dealignai/GLM-5.3-Flash-UNCENSORED-TEE`。第三者による調整版で、TEE。単価は入力 $0.12、出力 $0.45(per M)。
 - 条件は上と同じで、思考はオフ(`enable_thinking=false`)。
 - 見込み:8 リクエストと再試行で $0.01 未満(推定)。
+
+## GLM-5.3-Flash-UNCENSORED-TEE の結果(2026-12-08 04:00)
+- **不可**。JSON が有効だったのは 1/8、網羅は A 7%・B 0%。map の大半で推論が max_tokens 3000 を使い切り(finish length、content 空)、504(upstream deadline、120 秒)も 3 回出た。1 応答は約 30〜80 秒。
+- 推論のオフを `enable_thinking=false`、`thinking:{type:disabled}`、`reasoning_effort:none` の 3 通りで試したが、どれでも推論は止まらなかった(短文の検証で 68〜236 tok 出た)。
