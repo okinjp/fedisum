@@ -427,6 +427,25 @@ func TestReduceBudgetDropsTopics(t *testing.T) {
 	}
 }
 
+// No provider serves reduce (here: map-only): the run is delivered with
+// the map topics as they are instead of failing after maxAttempts of
+// ErrNoProvider, which retrying cannot change.
+func TestReduceNoProviderFallsBack(t *testing.T) {
+	e := newEnv(t, envOpt{providers: []llm.ProviderConfig{{Name: "x", Model: "m", MaxInputTokens: 6000, Stages: []string{llm.StageMap}}}})
+	e.f.tl = notes(20, "n")
+	e.botRun("r1", base.Add(-5*time.Hour), base, store.PeriodSinceLast)
+	r := e.drive("r1", true)
+	if r.State != store.StateDone {
+		t.Fatalf("state %s %q", r.State, r.Error.String)
+	}
+	if e.lm.count("reduce") != 0 {
+		t.Errorf("reduce calls %d, want 0 (no provider may take it)", e.lm.count("reduce"))
+	}
+	if res := result(t, r); len(res.Topics) == 0 {
+		t.Errorf("fallback delivered no topics: %+v", res)
+	}
+}
+
 // Replies that are not JSON are asked for again at most twice; a chunk that
 // never parses is dropped (and counted), an unreadable reduce falls back to
 // the map topics.

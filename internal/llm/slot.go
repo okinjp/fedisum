@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"sync"
 	"time"
 )
@@ -286,23 +287,32 @@ func skipNames(m map[string]bool) func(*Provider) bool {
 func (c *Chain) pick(ctx context.Context, r Request, skip func(*Provider) bool, minInput int) (*Slot, error) {
 	var earliest time.Time
 	var busy []string
+	var refused []string // why each provider may not take r (ErrNoProvider detail)
 	allDisabled, stopped := true, 0
 	// what the earlier unconditional providers offer (for the estimate)
 	var primFree time.Time
 	primRPM, primN, primUnpaced := 0, 0, false
 	for _, p := range c.Providers {
-		if r.RequireLocal && !p.cfg.Local || !p.serves(r.Stage) {
+		if r.RequireLocal && !p.cfg.Local {
+			refused = append(refused, p.cfg.Name+": not local")
+			continue
+		}
+		if !p.serves(r.Stage) {
+			refused = append(refused, p.cfg.Name+": does not serve "+r.Stage)
 			continue
 		}
 		if minInput > 0 {
 			if minInput > p.InputBudget() {
+				refused = append(refused, fmt.Sprintf("%s: input budget %d < %d", p.cfg.Name, p.InputBudget(), minInput))
 				continue
 			}
 		} else {
 			if r.EstInputTokens > p.InputBudget() {
+				refused = append(refused, fmt.Sprintf("%s: input budget %d < est %d", p.cfg.Name, p.InputBudget(), r.EstInputTokens))
 				continue
 			}
 			if r.NeedOutputTokens > 0 && r.NeedOutputTokens > p.cfg.MaxOutputTokens {
+				refused = append(refused, fmt.Sprintf("%s: max output %d < need %d", p.cfg.Name, p.cfg.MaxOutputTokens, r.NeedOutputTokens))
 				continue
 			}
 		}
@@ -316,6 +326,7 @@ func (c *Chain) pick(ctx context.Context, r Request, skip func(*Provider) bool, 
 				wait += time.Duration(float64(r.Backlog) * float64(time.Minute) / float64(primRPM))
 			}
 			if wait <= time.Duration(t)*time.Second {
+				refused = append(refused, p.cfg.Name+": fallback, queue short")
 				continue // short queue: wait for the earlier providers
 			}
 			if c.Log != nil {
@@ -340,6 +351,7 @@ func (c *Chain) pick(ctx context.Context, r Request, skip func(*Provider) bool, 
 		if skip != nil && skip(p) {
 			markPrim(time.Now())
 			allDisabled = false
+			refused = append(refused, p.cfg.Name+": already failed this request")
 			continue
 		}
 		maxOut := r.MaxOutputTokens
@@ -383,7 +395,15 @@ func (c *Chain) pick(ctx context.Context, r Request, skip func(*Provider) bool, 
 	if !earliest.IsZero() {
 		return nil, &ErrBudget{RetryAt: earliest, Disabled: stopped > 0 && allDisabled, Busy: busy}
 	}
-	return nil, ErrNoProvider
+	// The bare error left operators guessing which test refused the
+	// request (2026-12-07: reduce inputs a few dozen tokens over every
+	// budget looked like a provider outage). Name the request and each
+	// provider's reason; errors.Is(err, ErrNoProvider) still holds.
+	if len(refused) == 0 {
+		refused = append(refused, "no providers configured")
+	}
+	return nil, fmt.Errorf("%w (stage=%s est_input=%d need_output=%d require_local=%v; %s)",
+		ErrNoProvider, r.Stage, r.EstInputTokens, r.NeedOutputTokens, r.RequireLocal, strings.Join(refused, ", "))
 }
 
 // String describes a slot for logs.
