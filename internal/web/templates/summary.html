@@ -1,7 +1,7 @@
 {{define "toc"}}<ol class="toc">{{range $i, $t := .Topics}}<li><a href="#t{{$i}}">{{md $t.Title}}</a> <span class="imp">{{stars $t.Importance}}</span></li>{{end}}</ol>
 {{if or .Notable (not .Passive)}}<ul class="toc2">{{if .Notable}}<li><a href="#notable">見逃すと惜しいノート</a> <span class="muted">{{len .Notable}}</span></li>{{end}}{{if not .Passive}}<li><a href="#mentions">あなた宛てのメンション</a> <span class="muted">{{.Stats.Mentions}}</span></li>{{end}}</ul>{{end}}{{end}}
 {{template "head"}}<title>不在中のまとめ</title></head><body class="wide">
-<h1><span>不在中のまとめ{{if .Passive}}(簡易モード){{end}}{{if .MadeMs}}<span class="sub made">{{ms .MadeMs}} 作成</span>{{end}}</span></h1>
+<h1><span>不在中のまとめ{{if .Passive}}(簡易モード){{end}}{{if .MadeMs}}<span class="sub made">{{ms .MadeMs}} 作成</span>{{end}}</span><form method="get" action="/" class="topbtn"><button>トップ</button></form></h1>
 <div class="cols sum"><aside class="side card">
 <dl class="meta">
 <dt>アカウント</dt><dd class="left">{{.Account}}</dd>
