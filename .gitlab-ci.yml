@@ -1,0 +1,4 @@
+# model-eval ブランチはドキュメントだけ。パイプラインは作らない(SAST・Auto DevOps も含めて止める)。
+workflow:
+  rules:
+    - when: never

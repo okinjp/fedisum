@@ -1,0 +1,29 @@
+# fedisum モデル検証ドキュメント(model-eval ブランチ)
+
+fedisum の要約(map / reduce)に使う LLM とプロバイダの検証結果をまとめたブランチです。
+
+- **ドキュメント専用**です。コード・生のリクエスト/応答・ノート本文は置きません(検証の素材は他人の公開ノートのため)。
+- **CI 対象外**です。`.gitlab-ci.yml` で `workflow: rules: - when: never` にしています。main へはマージしません。
+- 価格や無料枠は調べた日時点のものです。推定値は「推定」と書いています。
+
+## 現在の結論(2026-12-07)
+- 背景: Mistral の無料 API は 2027-01-01 から 402(code 2314)になる。
+- **主: Groq 無料枠の qwen3.8-27b**。網羅 100%・最速。ただし TPM 8K / TPD 200K がきつく 429 が出やすい。
+- **控え(無料)**: gemma-4-26b(Workers AI 無料枠、または OpenRouter `:free`)。JSON は安定、見出しは粗め。
+- **控え(有料)**: Mistral ministral-8b 従量(鍵に支出上限)。品質は 14b と同等以上で $0.15/M。
+- 残高・無料枠が尽きたときの 402 は長期停止として扱う改修を提案中。
+
+## 目次
+| 文書 | 内容 |
+|---|---|
+| [evals/2026-11-24-ovh-olala-mistral.md](evals/2026-11-24-ovh-olala-mistral.md) | 合成 30 ノートでの初回比較(OVH Olala、Mistral)→ ministral-14b 採用 |
+| [evals/2026-12-06-mistral-groq.md](evals/2026-12-06-mistral-groq.md) | 実 HTL 180 ノート。Mistral 14b/8b/3b、Groq gpt-oss/qwen3.8-27b |
+| [evals/2026-12-07-workers-ai.md](evals/2026-12-07-workers-ai.md) | 同条件で Cloudflare Workers AI(gemma-4-26b、qwen3.8-27b、glm-4.7-flash) |
+| [evals/2026-12-07-openrouter-free.md](evals/2026-12-07-openrouter-free.md) | 同条件で OpenRouter `:free` の gemma-4-26b / 31b |
+| [providers-and-pricing.md](providers-and-pricing.md) | 無料枠・定額・従量のプロバイダ比較と費用試算、データの扱い |
+
+## 評価の共通条件(12/6 以降)
+- 素材: 2026-11-24 の HTL 公開ノート 299 件を本番の `stepScreen`(#nobot・除外・会話統合)と `stepChunk` に通した 180 件。
+- セット A: 本番の自動サイズ(168 + 12 ノートの 2 チャンク)。セット B: 36 ノート × 5 チャンク。
+- 送信: `llm.Provider.complete` と同じ(temperature 0.2、json_object、max_tokens は Mistral・Workers・OpenRouter 3000 / Groq 1500、推論オフ)。
+- 採点: JSON 有効率、網羅率(どの話題にも入らなかったノートの割合)、存在しない番号、reduce の入力話題の採用数と notable の実在。
