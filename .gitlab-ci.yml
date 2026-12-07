@@ -1,4 +1,12 @@
 # model-eval ブランチはドキュメントだけ。パイプラインは作らない(SAST・Auto DevOps も含めて止める)。
+# workflow だけでジョブが 1 つもないと「jobs config should contain at least one visible job」で
+# 設定エラーになり、失敗したパイプラインが毎回できる。そのため、動かないジョブを 1 つ置く。
 workflow:
+  rules:
+    - when: never
+
+noop:
+  script:
+    - "true"
   rules:
     - when: never
