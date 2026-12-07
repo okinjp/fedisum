@@ -78,3 +78,25 @@ build-release:
     name: fedisum-linux-$GOARCH-$CI_COMMIT_TAG
     paths: [dist/]
     expire_in: 1 year
+
+# fediprobe の共通試験データの写し(internal/signin/testdata/fediprobe)が
+# fediprobe main に追随しているかを見る。ずれていたらこのジョブが落ちる。
+# allow_failure: fediprobe 側の更新で fedisum 本体のマージを止めないため。
+# 代わりにスケジュール実行の失敗で気付く形にする(同期は
+# scripts/sync-fediprobe-testdata.sh)。
+# 前提(おき側の設定作業):
+#   - fediprobe 側 Settings > CI/CD > Job token permissions で
+#     fedisum プロジェクトからの CI_JOB_TOKEN アクセスを許可する。
+#   - fedisum 側 Build > Pipeline schedules で定期実行(例: 毎日)を設定する。
+fediprobe-sync-check:
+  stage: check
+  needs: []
+  cache: []
+  allow_failure: true
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  script:
+    - git clone --depth 1 --branch main "https://gitlab-ci-token:$CI_JOB_TOKEN@gitlab.com/okin-jp-group/fediprobe.git" /tmp/fediprobe
+    - scripts/sync-fediprobe-testdata.sh --check /tmp/fediprobe
