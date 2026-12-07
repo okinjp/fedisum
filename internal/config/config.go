@@ -36,17 +36,17 @@ type Config struct {
 	// adds up to 4, each unpaced / local one 1, at most 6 in all; their
 	// rpm / tpm still decide when each request may start); 1 = one request
 	// at a time, as before 2026-12.
-	Parallel         int   `json:"parallel,omitempty"`
+	Parallel int `json:"parallel,omitempty"`
 	// LogLevel is the lowest level written to the log: "debug", "info"
 	// (default), "warn" or "error". Debug adds the per-request detail
 	// (which provider answered, how long it took, pacing waits) that
 	// the default log summarises; it never adds note texts or tokens.
-	LogLevel string `json:"log_level,omitempty"`
-	MaxPeriodDays    int   `json:"max_period_days"`   // default 7
-	RunsPerDay       int   `json:"runs_per_day"`      // per account, default 3
-	IncludeHome      *bool `json:"include_home"`      // default true (Misskey "home" is public on profiles)
-	IncludeFollowers bool  `json:"include_followers"` // honored only with a local provider
-	SessionDays      int   `json:"session_days"`      // web login lifetime, default 30
+	LogLevel         string `json:"log_level,omitempty"`
+	MaxPeriodDays    int    `json:"max_period_days"`   // default 7
+	RunsPerDay       int    `json:"runs_per_day"`      // per account, default 3
+	IncludeHome      *bool  `json:"include_home"`      // default true (Misskey "home" is public on profiles)
+	IncludeFollowers bool   `json:"include_followers"` // honored only with a local provider
+	SessionDays      int    `json:"session_days"`      // web login lifetime, default 30
 	// Retention: how long results and run records are kept (spec "保持").
 	// The 2026-11-27 key keep_raw_days is gone (intermediate data is deleted
 	// when a run ends); an old config that still has it is accepted and the
