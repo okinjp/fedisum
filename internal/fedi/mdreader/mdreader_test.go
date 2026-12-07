@@ -105,6 +105,54 @@ func TestAuthorsFallback(t *testing.T) {
 	}
 }
 
+// Friendica answers 501 for the unimplemented batch endpoint; that
+// must fall back to one-by-one lookups just like an old Mastodon 404.
+func TestAuthorsFallback501(t *testing.T) {
+	batchCalls, oneCalls := 0, 0
+	c := client(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v1/accounts":
+			batchCalls++
+			w.WriteHeader(501)
+			fmt.Fprint(w, `{"error":"API endpoint GET api/v1/accounts is not implemented but might be in the future."}`)
+		case r.URL.Path == "/api/v1/accounts/a1":
+			oneCalls++
+			fmt.Fprint(w, `{"id":"a1","username":"u","acct":"u","note":"<p>#nobot</p>"}`)
+		default:
+			oneCalls++
+			w.WriteHeader(404)
+		}
+	})
+	r := New(c)
+	as, err := r.Authors(context.Background(), []string{"a1", "gone"})
+	if err != nil || len(as) != 1 || !as[0].NoBot {
+		t.Fatalf("%v %+v", err, as)
+	}
+	if _, err := r.Authors(context.Background(), []string{"a1"}); err != nil || batchCalls != 1 || oneCalls != 3 {
+		t.Errorf("batch=%d one=%d (batch endpoint must not be retried)", batchCalls, oneCalls)
+	}
+}
+
+// A 500 is a transient server failure, not a missing endpoint: no
+// fallback, the error propagates.
+func TestAuthorsNoFallback500(t *testing.T) {
+	oneCalls := 0
+	c := client(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/accounts" {
+			oneCalls++
+		}
+		w.WriteHeader(500)
+		fmt.Fprint(w, `{"error":"x"}`)
+	})
+	r := New(c)
+	if _, err := r.Authors(context.Background(), []string{"a1"}); err == nil {
+		t.Fatal("want error")
+	}
+	if oneCalls != 0 || r.noBatch {
+		t.Errorf("one=%d noBatch=%v (500 must not fall back)", oneCalls, r.noBatch)
+	}
+}
+
 func TestErrors(t *testing.T) {
 	code := 429
 	c := client(t, func(w http.ResponseWriter, r *http.Request) {

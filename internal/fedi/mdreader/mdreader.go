@@ -19,8 +19,9 @@ const accountsBatch = 40
 
 type Reader struct {
 	C *mastodon.Client
-	// noBatch: the server has no GET /api/v1/accounts?id[] (before 4.3),
-	// look accounts up one by one.
+	// noBatch: the server has no GET /api/v1/accounts?id[] (Mastodon
+	// before 4.3, or an implementation that answers 501), look
+	// accounts up one by one.
 	noBatch bool
 }
 
@@ -96,10 +97,10 @@ func (r *Reader) Authors(ctx context.Context, ids []string) ([]fedi.Author, erro
 		end := min(start+accountsBatch, len(ids))
 		accs, err := r.C.Accounts(ctx, ids[start:end])
 		if err != nil {
-			if fedi.IsAuthError(err) || !isClientError(err) {
+			if fedi.IsAuthError(err) || !batchUnsupported(err) {
 				return nil, err
 			}
-			r.noBatch = true // an older server: fall back below
+			r.noBatch = true // no batch endpoint: fall back below
 			out = nil
 			break
 		}
@@ -126,4 +127,16 @@ func (r *Reader) Authors(ctx context.Context, ids []string) ([]fedi.Author, erro
 func isClientError(err error) bool {
 	var ae *mastodon.APIError
 	return errors.As(err, &ae) && ae.Status/100 == 4 && ae.Status != 429
+}
+
+// batchUnsupported: the batch endpoint is not there. Older Mastodon
+// answers 404 (or another 4xx); Friendica answers 501 for endpoints it
+// has not implemented. Other 5xx are treated as transient failures:
+// falling back to one-by-one lookups would only add load.
+func batchUnsupported(err error) bool {
+	if isClientError(err) {
+		return true
+	}
+	var ae *mastodon.APIError
+	return errors.As(err, &ae) && ae.Status == 501
 }
