@@ -16,3 +16,12 @@
 - **今夜の時点では控えとしても当てにできない**。混む時間帯の共有プールでは 1 時間に数件しか通らない見込み(推定)。Groq が 429 で止まる時間と重なればなおさら。
 - 使うなら、配列だけの応答も受け付けるようにし、429 で長く待つ前提が必要。gemma の無料の控えとしては Workers AI のほうが安定している。
 - 別の時間帯(UTC の朝など)に少数の再測をする価値はある。
+
+## 進行中: 他の無料モデル(2026-12-07 23:55 JST〜、測定中)
+- 対象: `recursive/flint-v1.1:free`(推論が必須。推論 low、max_tokens 8000)、`stealth/tinsel-alpha`(推論 max で固定。max_tokens 16000)。
+- 条件: map A のチャンク 0(168 ノート)を 1 件ずつ送る。`provider.data_collection: deny` を付ける。
+- 枠の見込み: OpenRouter の無料枠を各数回、合計 10 回以内。課金はなし(キーの上限 $0)。
+- データの扱い(2026-12-07 確認):
+  - Nemotron の `:free` は `/models/user` に出ない。呼ぶと「unavailable for free」になる。
+  - 上記 2 つと gemma は data_collection=deny で通る。zdr=true ではどれも 404 になり、どれも ZDR ではない。
+  - Tinsel は Stealth 規約の対象。提供元は匿名で、保存される可能性がある。OpenRouter に利用許諾を与える。
