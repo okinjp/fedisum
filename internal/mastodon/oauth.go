@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"gitlab.com/okin-jp-group/fedisum/internal/apierr"
 )
 
 // OAuth 2.0 calls (the authorization code flow). The endpoints are absolute
@@ -22,13 +24,30 @@ type App struct {
 }
 
 // OAuthError is an error reply of the token or revocation endpoint
-// (RFC 6749 section 5.2: {"error": "invalid_client", ...}).
+// (RFC 6749 section 5.2: {"error": "invalid_client", ...}). Endpoint
+// is the request path only (no query), and Body notes an unstructured
+// reply without quoting it: these requests carry secrets, and a
+// broken server might echo them back.
 type OAuthError struct {
-	Status int
-	Code   string
+	Status   int
+	Code     string
+	Endpoint string
+	Body     string
 }
 
-func (e *OAuthError) Error() string   { return fmt.Sprintf("oauth %d: %s", e.Status, e.Code) }
+func (e *OAuthError) Error() string {
+	msg := e.Code
+	if msg == "" {
+		msg = e.Body
+	}
+	if msg == "" {
+		msg = "(no error message)"
+	}
+	if e.Endpoint != "" {
+		return fmt.Sprintf("oauth %d %s: %s", e.Status, e.Endpoint, msg)
+	}
+	return fmt.Sprintf("oauth %d: %s", e.Status, msg)
+}
 func (e *OAuthError) HTTPStatus() int { return e.Status }
 
 // IsInvalidClient reports that the server no longer knows fedisum's
@@ -107,7 +126,12 @@ func (c *Client) postOAuth(ctx context.Context, endpoint, ctype string, body io.
 			Error string `json:"error"`
 		}
 		_ = json.Unmarshal(data, &e)
-		return &OAuthError{Status: res.StatusCode, Code: e.Error}
+		oe := &OAuthError{Status: res.StatusCode, Code: e.Error,
+			Endpoint: http.MethodPost + " " + u.Path}
+		if oe.Code == "" {
+			oe.Body = apierr.EmptyNote(data, res.Header.Get("Content-Type"))
+		}
+		return oe
 	}
 	if out == nil {
 		return nil

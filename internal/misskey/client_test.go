@@ -231,3 +231,35 @@ func TestSSRFGuard(t *testing.T) {
 		t.Errorf("allowPrivate: %v", err)
 	}
 }
+
+func TestAPIErrorContext(t *testing.T) {
+	cases := []struct {
+		name        string
+		status      int
+		ctype, body string
+		want        []string
+	}{
+		{"empty 500", 500, "text/html", "", []string{"misskey api 500", "POST /api/meta", "(empty body, content-type text/html)"}},
+		{"html 502", 502, "text/html", "<html>bad gateway</html>", []string{"misskey api 502", "POST /api/meta", "(body: <html>bad gateway</html>)"}},
+		{"json 400", 400, "application/json", `{"error":{"code":"INVALID_PARAM","message":"bad"}}`, []string{"misskey api 400 INVALID_PARAM", "POST /api/meta", "bad"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cl, done := testClient(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", c.ctype)
+				w.WriteHeader(c.status)
+				w.Write([]byte(c.body))
+			})
+			defer done()
+			err := cl.post(context.Background(), "/api/meta", nil, nil)
+			if err == nil {
+				t.Fatal("no error")
+			}
+			for _, want := range c.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("err = %q, want substring %q", err, want)
+				}
+			}
+		})
+	}
+}

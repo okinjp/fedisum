@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"gitlab.com/okin-jp-group/fedisum/internal/apierr"
 	"gitlab.com/okin-jp-group/fedisum/internal/netguard"
 )
 
@@ -64,13 +65,31 @@ func (c *Client) httpClient() *http.Client {
 
 func (c *Client) base() string { return c.Scheme + "://" + c.Host }
 
-// APIError is a non-2xx reply other than 429.
+// APIError is a non-2xx reply other than 429. Endpoint is the request
+// line ("GET /api/v1/timelines/home?limit=40&max_id=123"; the token
+// travels in a header, never in the query) and Body describes the
+// reply when it carried no structured error message, so a bare 500
+// can be told apart from an HTML error page in the log.
 type APIError struct {
-	Status int
-	Msg    string
+	Status   int
+	Msg      string
+	Endpoint string
+	Body     string
 }
 
-func (e *APIError) Error() string   { return fmt.Sprintf("mastodon api %d: %s", e.Status, e.Msg) }
+func (e *APIError) Error() string {
+	msg := e.Msg
+	if msg == "" {
+		msg = e.Body
+	}
+	if msg == "" {
+		msg = "(no error message)"
+	}
+	if e.Endpoint != "" {
+		return fmt.Sprintf("mastodon api %d %s: %s", e.Status, e.Endpoint, msg)
+	}
+	return fmt.Sprintf("mastodon api %d: %s", e.Status, msg)
+}
 func (e *APIError) HTTPStatus() int { return e.Status }
 
 // RateLimitError is returned on HTTP 429.
@@ -114,7 +133,12 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, out any) (s
 			Error string `json:"error"`
 		}
 		_ = json.Unmarshal(data, &e)
-		return "", &APIError{Status: res.StatusCode, Msg: e.Error}
+		ae := &APIError{Status: res.StatusCode, Msg: e.Error,
+			Endpoint: http.MethodGet + " " + strings.TrimPrefix(u, c.base())}
+		if ae.Msg == "" {
+			ae.Body = apierr.BodyNote(data, res.Header.Get("Content-Type"))
+		}
+		return "", ae
 	}
 	if err := json.Unmarshal(data, out); err != nil {
 		return "", err

@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"gitlab.com/okin-jp-group/fedisum/internal/apierr"
 	"gitlab.com/okin-jp-group/fedisum/internal/netguard"
 )
 
@@ -95,18 +96,38 @@ func (e *RateLimitError) Error() string { return "rate limited, retry after " + 
 // RetryAfterDuration implements fedi's rate-limit classification.
 func (e *RateLimitError) RetryAfterDuration() time.Duration { return e.RetryAfter }
 
-// APIError is a non-2xx response other than 429.
+// APIError is a non-2xx response other than 429. Endpoint is the
+// request line ("POST /api/notes/timeline"; parameters travel in the
+// body and the token in a header, so neither is recorded) and Body
+// describes the reply when it carried no structured error message,
+// so a bare 500 can be told apart from an HTML error page in the log.
 type APIError struct {
-	Status int
-	Code   string
-	Msg    string
+	Status   int
+	Code     string
+	Msg      string
+	Endpoint string
+	Body     string
 }
 
 // HTTPStatus implements fedi's error classification.
 func (e *APIError) HTTPStatus() int { return e.Status }
 
 func (e *APIError) Error() string {
-	return fmt.Sprintf("misskey api %d %s: %s", e.Status, e.Code, e.Msg)
+	msg := e.Msg
+	if msg == "" {
+		msg = e.Body
+	}
+	if msg == "" {
+		msg = "(no error message)"
+	}
+	head := fmt.Sprintf("misskey api %d", e.Status)
+	if e.Code != "" {
+		head += " " + e.Code
+	}
+	if e.Endpoint != "" {
+		head += " " + e.Endpoint
+	}
+	return head + ": " + msg
 }
 
 // IsAuthError reports whether the token was rejected (revoked etc).
@@ -194,7 +215,8 @@ func (c *Client) post(ctx context.Context, path string, body map[string]any, out
 	if res.StatusCode/100 == 3 {
 		// Redirects are not followed (SSRF guard); an API answering 3xx
 		// is an error, not a place to send the token next.
-		return &APIError{Status: res.StatusCode, Code: "REDIRECT", Msg: "redirect not followed"}
+		return &APIError{Status: res.StatusCode, Code: "REDIRECT", Msg: "redirect not followed",
+			Endpoint: http.MethodPost + " " + path}
 	}
 	if res.StatusCode == http.StatusTooManyRequests {
 		return &RateLimitError{RetryAfter: parseRetryAfter(res.Header.Get("Retry-After"))}
@@ -207,7 +229,12 @@ func (c *Client) post(ctx context.Context, path string, body map[string]any, out
 			Error struct{ Code, Message string } `json:"error"`
 		}
 		_ = json.Unmarshal(data, &e)
-		return &APIError{Status: res.StatusCode, Code: e.Error.Code, Msg: e.Error.Message}
+		ae := &APIError{Status: res.StatusCode, Code: e.Error.Code, Msg: e.Error.Message,
+			Endpoint: http.MethodPost + " " + path}
+		if ae.Msg == "" {
+			ae.Body = apierr.BodyNote(data, res.Header.Get("Content-Type"))
+		}
+		return ae
 	}
 	if out == nil {
 		return nil
