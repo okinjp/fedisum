@@ -11,6 +11,7 @@ fedisum の要約(map / reduce)に使う LLM とプロバイダの検証結果�
 - **主: Groq 無料枠の qwen3.8-27b**。網羅 100%・最速。ただし TPM 8K / TPD 200K がきつく 429 が出やすい。
 - **控え(無料)**: gemma-4-26b(Workers AI 無料枠)。JSON は安定、見出しは粗め。OpenRouter の無料モデルは 429・推論必須で実用外(2026-12-08)。
 - **控え(有料)**: Mistral ministral-8b 従量(鍵に支出上限)。品質は 14b と同等以上で $0.15/M。
+- 2026-12-08 追記: **有料の候補に Synthetic Go($9/月)の DeepSeek V4.1 Flash**。12/6 の条件で網羅 99〜100%、学習なし・保存なし。1000 ノート/回で週約 370 回分(推定、週の枠の実測から)。採否は未決定。
 - 残高・無料枠が尽きたときの 402 は長期停止として扱う改修を提案中。
 
 ## 目次
@@ -22,7 +23,7 @@ fedisum の要約(map / reduce)に使う LLM とプロバイダの検証結果�
 | [evals/2026-12-07-openrouter-free.md](evals/2026-12-07-openrouter-free.md) | 同条件で OpenRouter の無料モデル(gemma-4、Flint 1.1、Tinsel Alpha)。どれも実用外 |
 | [evals/2026-12-07-production-notes.md](evals/2026-12-07-production-notes.md) | 本番ログの所見(gpt-oss は reasoning_effort low で動作、reduce 見積もり超過バグと修正)と実装側の既知の弱点 |
 | [evals/2026-12-08-openrouter-gemma-429.md](evals/2026-12-08-openrouter-gemma-429.md) | OpenRouter `:free` gemma-4 の 429 率を一晩測定(測定中) |
-| [evals/2026-12-08-synthetic.md](evals/2026-12-08-synthetic.md) | 同条件で Synthetic Go(gpt-oss-120b low、Qwen3.8-27B、DeepSeek V4.1 Flash、Infinite)(測定中) |
+| [evals/2026-12-08-synthetic.md](evals/2026-12-08-synthetic.md) | 同条件で Synthetic Go。DeepSeek V4.1 Flash が網羅 99〜100% で最良、gpt-oss low も動く。Qwen は推論が切れず枠を食う。Infinite は Go では不可 |
 | [providers-and-pricing.md](providers-and-pricing.md) | 無料枠・定額・従量のプロバイダ比較と費用試算、データの扱い |
 
 ## 評価の共通条件(12/6 以降)

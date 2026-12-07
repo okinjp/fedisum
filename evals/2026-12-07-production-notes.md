@@ -71,6 +71,7 @@ fallback で届ける修正を `tenpu/reduce-truncation-fallback`(`2e66db4`)に
 
 - gpt-oss の reasoning_effort low を 12/6 と同じ条件で測ると、網羅率と
   話題の粒度は qwen / ministral 8b に対してどのあたりか。
+  → 2026-12-08、Synthetic 上で測定([2026-12-08-synthetic.md](2026-12-08-synthetic.md))。網羅 96%/93% で 8b・qwen より少し低く、A の話題は粗い。Groq 上の low は未測定。
 - 主を Groq qwen に移す場合、先頭の入力枠が 12000 → 5500 になり
   チャンクが 168 → 75 ノートに細かくなる。12/6 評価で「168 ノートは
   話題が粗い」だったので品質にはプラス方向のはずだが、リクエスト数と
