@@ -22,6 +22,7 @@ fedisum の要約(map / reduce)に使う LLM とプロバイダの検証結果�
 | [evals/2026-12-07-openrouter-free.md](evals/2026-12-07-openrouter-free.md) | 同条件で OpenRouter の無料モデル(gemma-4、Flint 1.1、Tinsel Alpha)。どれも実用外 |
 | [evals/2026-12-07-production-notes.md](evals/2026-12-07-production-notes.md) | 本番ログの所見(gpt-oss は reasoning_effort low で動作、reduce 見積もり超過バグと修正)と実装側の既知の弱点 |
 | [evals/2026-12-08-openrouter-gemma-429.md](evals/2026-12-08-openrouter-gemma-429.md) | OpenRouter `:free` gemma-4 の 429 率を一晩測定(測定中) |
+| [evals/2026-12-08-synthetic.md](evals/2026-12-08-synthetic.md) | 同条件で Synthetic Go(gpt-oss-120b low、Qwen3.8-27B、DeepSeek V4.1 Flash、Infinite)(測定中) |
 | [providers-and-pricing.md](providers-and-pricing.md) | 無料枠・定額・従量のプロバイダ比較と費用試算、データの扱い |
 
 ## 評価の共通条件(12/6 以降)
