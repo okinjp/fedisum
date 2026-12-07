@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -177,9 +178,15 @@ func TestFediprobeVectors(t *testing.T) {
 func runVector(t *testing.T, v vector) {
 	var mu sync.Mutex
 	var got []string
-	var host string
+	// Take the listener first so host is fixed before the handler can
+	// run; the handler reads it from its own goroutine.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := ln.Addr().String()
 	sub := func(s string) string { return strings.ReplaceAll(s, "{host}", host) }
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := r.Method + " " + r.URL.Path
 		if r.URL.RawQuery != "" {
 			key += "?" + r.URL.RawQuery
@@ -216,14 +223,22 @@ func runVector(t *testing.T, v vector) {
 		w.WriteHeader(res.Status)
 		w.Write([]byte(sub(res.Body)))
 	}))
+	srv.Listener = ln
+	srv.Start()
 	defer srv.Close()
-	host = strings.TrimPrefix(srv.URL, "http://")
 	hc := &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	if v.PrivateAddress && !v.Options["allow_private"] {
 		hc = netguard.HTTPClient(5*time.Second, false) // the real guard, against loopback
 	}
 	d := &Detector{HTTP: hc, Scheme: "http", UserAgent: "fedisum-test"}
 	res, err := d.Detect(context.Background(), host)
+	// Close waits for in-flight handlers; snapshot got under the same
+	// mutex the handler appends with. Detect can return (network
+	// error) while a handler goroutine is still finishing.
+	srv.Close()
+	mu.Lock()
+	gotReq := slices.Clone(got)
+	mu.Unlock()
 	e := v.Expect
 	if e.Error != "" {
 		if !errors.Is(err, ErrNonPublic) {
@@ -297,8 +312,8 @@ func runVector(t *testing.T, v vector) {
 				wantReq = append(wantReq, r)
 			}
 		}
-		if !slices.Equal(got, wantReq) {
-			t.Errorf("requests %v, want %v", got, wantReq)
+		if !slices.Equal(gotReq, wantReq) {
+			t.Errorf("requests %v, want %v", gotReq, wantReq)
 		}
 	}
 	if want == MethodMastodonOAuth && e.OAuth != nil {
