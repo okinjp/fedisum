@@ -14,6 +14,7 @@ fedisum の要約(map / reduce)に使う LLM とプロバイダの検証結果�
 - 2026-12-08 追記: **有料の候補に Synthetic Go($9/月)の DeepSeek V4.1 Flash**。12/6 の条件で網羅 99〜100%、学習なし・保存なし。1000 ノート/回で週約 370 回分(推定、週の枠の実測から)。採否は未決定。
 - 残高・無料枠が尽きたときの 402 は長期停止として扱う改修を提案中。
 - **決定(2026-12-08、おき)**: 有料は **DeepSeek V4.1 Flash を基本**にする。Synthetic Go を目一杯使い、あふれた分は NanoGPT 従量の同じモデル(ZDR 固定)へ。**gpt-oss-120b(Synthetic)はユーザー急増時のピンチヒッター**。詳細は [proposals/2026-12-08-budget-aware-routing.md](proposals/2026-12-08-budget-aware-routing.md)。
+- 2026-12-08 追記: さくらのAI Engine(国内、保存・学習なし)も DeepSeek Flash 網羅 99〜100%、gpt-oss も 97〜100% で良好。月 3,000 リクエスト無料(全モデル合算)は 1000 ノート/回で約 250 回/月(推定)。無料の控え候補。詳細 [evals/2026-12-08-sakura-ai-engine.md](evals/2026-12-08-sakura-ai-engine.md)。
 - 2026-12-08 追記: 控えの有料候補に NanoGPT 従量(ZDR 固定)の DeepSeek Flash / qwen3.8-27b。残量を見て Synthetic → NanoGPT → 無料枠と切り替える案を [proposals/2026-12-08-budget-aware-routing.md](proposals/2026-12-08-budget-aware-routing.md) に置いた(提案)。
 
 ## 目次
