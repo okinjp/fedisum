@@ -33,3 +33,8 @@
 - 比較:NanoGPT の DeepSeek V4.1 Flash は $0.0087/1000ノート(推定)。Chutes の Qwen4 はその約 0.7 倍、gemma は約 0.5 倍。
 - 単価は /v1/models の 2026-12-08 時点の値。品質は 1 回の測定だけなので、ばらつきは未評価。
 - 生データ:作業環境 work/eval/2026-12-08-chutes/。
+
+## 追加の宣言(2026-12-08 03:45)
+- 対象:`dealignai/GLM-5.3-Flash-UNCENSORED-TEE`。第三者による調整版で、TEE。単価は入力 $0.12、出力 $0.45(per M)。
+- 条件は上と同じで、思考はオフ(`enable_thinking=false`)。
+- 見込み:8 リクエストと再試行で $0.01 未満(推定)。
