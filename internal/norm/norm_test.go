@@ -182,3 +182,20 @@ func TestMergeConversation(t *testing.T) {
 		t.Errorf("split: %d %d %q", out[0].ThreadCount, out[6].ThreadCount, dec2["n6"])
 	}
 }
+
+// Image alt goes through the same Strip as the body.
+func TestFromNoteAltStrip(t *testing.T) {
+	c := misskey.New("h.example", "")
+	n, ok := FromNote(c, misskey.Note{ID: "n2", CreatedAt: time.Now(), UserID: "u", User: misskey.User{Username: "a"},
+		Text: sp("写真だよ :blobcat@other.example:"), Visibility: "public",
+		Files: []misskey.File{{Comment: sp("$[x2 猫] :neko@other.example: https://example.com/cat")}}})
+	if !ok {
+		t.Fatal(n)
+	}
+	if n.Text != "写真だよ :blobcat:" {
+		t.Errorf("text %q", n.Text)
+	}
+	if n.FilesAlt != "猫 :neko: <url>" {
+		t.Errorf("alt %q", n.FilesAlt)
+	}
+}

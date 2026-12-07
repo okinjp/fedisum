@@ -41,7 +41,7 @@ var promptsJA = prompts{
 - [CW: …] のノートは CW の見出しだけを根拠にし、中身を推測しない。
 - 本文が「 / 」で区切られた行は返信の連なり(会話)を1行にまとめたもの。「@著者: 」は返信した人、「@A→@B: 」は A が B に返信したことを表す。個々の発言を並べず、会話の論点・結論として話題に入れる。
 - 日付・時刻は「明日」などの相対表現にせず、本文にある絶対日付(例: 11/25 23:59)を残す。
-- URL やリンクは書かない。
+- URL やリンクは書かない。絵文字ショートコード(:name: の形)も書かない。
 - 個人を攻撃・評価する表現は使わない。日本語で書く。`,
 	reduceSystem: `あなたはSNS(Misskey)のタイムライン要約アシスタントです。
 入力は、タイムラインを分割して要約した話題候補の一覧(JSON)です。各候補には番号 i があります。
@@ -56,7 +56,7 @@ var promptsJA = prompts{
 - notable は最大5件。CW 付きのノートは notable に入れない。
 - 日付・時刻は相対表現(明日・今夜など)にせず、入力にある絶対日付を残す。
 - headline に期間・年月・曜日を書かない(期間は別に表示される)。入力にない日付を推測しない。
-- URL やリンクは書かない。
+- URL やリンクは書かない。絵文字ショートコード(:name: の形)も書かない。
 - 日本語で、事実だけを書く。`,
 	empty:      "この期間に要約できる公開ノートはありませんでした。",
 	noTopics:   "目立った話題は見つかりませんでした。",
@@ -75,7 +75,7 @@ Rules:
 - For notes shown as [CW: ...], rely only on the CW label; do not guess the hidden content.
 - A line whose text is split by " / " is a reply chain (a conversation) folded into one line. "@author: " marks who replied, "@A→@B: " that A replied to B. Do not list the individual remarks; put the conversation's points and conclusion into the topic.
 - Keep absolute dates and times from the text (e.g. 11/25 23:59); do not turn them into "tomorrow" etc.
-- Do not write URLs or links.
+- Do not write URLs or links, or emoji shortcodes (the :name: form).
 - Do not attack or judge individuals. Write in English.`,
 	reduceSystem: `You summarize a Misskey (social network) home timeline.
 The input is a JSON list of candidate topics produced from parts of the timeline. Each candidate has a number i.
@@ -90,7 +90,7 @@ Rules:
 - At most 5 notable entries. Never put notes with a CW in notable.
 - Keep absolute dates and times from the input; do not use relative expressions (tomorrow, tonight).
 - Do not put the period, year, month or weekday in the headline (the period is shown separately). Do not guess dates that are not in the input.
-- Do not write URLs or links.
+- Do not write URLs or links, or emoji shortcodes (the :name: form).
 - Write in English, facts only.`,
 	empty:      "There were no public notes to summarize in this period.",
 	noTopics:   "No notable topics were found.",

@@ -123,7 +123,9 @@ func FromNote(c *misskey.Client, n misskey.Note) (NormNote, bool) {
 	var alts []string
 	for _, f := range src.Files {
 		if f.Comment != nil && *f.Comment != "" {
-			alts = append(alts, mfm.Truncate(*f.Comment, 80))
+			if alt := mfm.Truncate(mfm.Strip(*f.Comment), 80); alt != "" {
+				alts = append(alts, alt)
+			}
 		}
 	}
 	nn := NormNote{

@@ -92,3 +92,32 @@ func TestHasNoBotHTML(t *testing.T) {
 		t.Error("prefix only")
 	}
 }
+
+// Mastodon text goes through the same Strip as Misskey text: shortcodes
+// keep ":name:" (host dropped), bare URLs become <url>, and CW, filter
+// titles and image alt are stripped too.
+func TestFromStatusStrip(t *testing.T) {
+	s := status(t, `{"id":"300","created_at":"2026-12-06T01:00:00Z","visibility":"public",
+		"spoiler_text":"$[x2 ネタバレ] :blobcat@other.example:",
+		"content":"<p>見て :blobcat@other.example: https://example.com/a?b=1 $[sparkle きらきら]</p>",`+acc+`,
+		"media_attachments":[{"description":"$[x2 猫] :neko@other.example: https://example.com/cat"}]}`)
+	nn, ok := FromStatus(s)
+	if !ok {
+		t.Fatal("not ok")
+	}
+	if nn.Text != "見て :blobcat: <url> きらきら" {
+		t.Errorf("text %q", nn.Text)
+	}
+	if !nn.HasCW || nn.CW != "ネタバレ :blobcat:" {
+		t.Errorf("cw %q", nn.CW)
+	}
+	if nn.FilesAlt != "猫 :neko: <url>" {
+		t.Errorf("alt %q", nn.FilesAlt)
+	}
+	warn := status(t, `{"id":"301","created_at":"2026-12-06T01:00:00Z","visibility":"public","content":"<p>本文はたっぷりある</p>",`+acc+`,
+		"filtered":[{"filter":{"title":"$[x2 選挙] :blobcat@other.example:","filter_action":"warn"}}]}`)
+	nn, ok = FromStatus(warn)
+	if !ok || !nn.HasCW || nn.CW != "選挙 :blobcat:" {
+		t.Errorf("filter title cw: %v %q", ok, nn.CW)
+	}
+}

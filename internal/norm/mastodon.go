@@ -75,7 +75,9 @@ func FromStatus(s mastodon.Status) (NormNote, bool) {
 	var alts []string
 	for _, m := range src.Media {
 		if m.Description != nil && *m.Description != "" {
-			alts = append(alts, mfm.Truncate(*m.Description, 80))
+			if alt := mfm.Truncate(mfm.Strip(*m.Description), 80); alt != "" {
+				alts = append(alts, alt)
+			}
 		}
 	}
 	reactions := src.FavouritesCount
@@ -92,7 +94,7 @@ func FromStatus(s mastodon.Status) (NormNote, bool) {
 		AuthorID:   src.Account.ID,
 		Author:     "@" + src.Account.Acct,
 		IsBot:      src.Account.Bot,
-		Text:       mfm.Truncate(body, MaxTextRunes),
+		Text:       mfm.Truncate(mfm.Strip(body), MaxTextRunes),
 		Vis:        MastodonVis(src.Visibility),
 		FilesAlt:   strings.Join(alts, " / "),
 		Reactions:  reactions,
@@ -108,7 +110,7 @@ func FromStatus(s mastodon.Status) (NormNote, bool) {
 	}
 	if cw != "" {
 		nn.HasCW = true
-		nn.CW = mfm.Truncate(cw, 60)
+		nn.CW = mfm.Truncate(mfm.Strip(cw), 60)
 	}
 	if nn.ID == "" || src.Account.ID == "" {
 		return nn, false

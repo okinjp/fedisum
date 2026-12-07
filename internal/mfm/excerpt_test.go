@@ -18,7 +18,7 @@ func TestExcerpt(t *testing.T) {
 		{"cut", long, "", false, 40, strings.Repeat("あ", 40) + "…"},
 		{"exact", strings.Repeat("a", 40), "", false, 40, strings.Repeat("a", 40)},
 		{"lines and spaces", "一行目\n\n二行目　 三行目\t四", "", false, 40, "一行目 二行目 三行目 四"},
-		{"mfm", "$[x2 **大きい**] <center>中央</center> :blobcat: https://example.com/a", "", false, 40, "大きい 中央 blobcat <url>"},
+		{"mfm", "$[x2 **大きい**] <center>中央</center> :blobcat: https://example.com/a", "", false, 40, "大きい 中央 :blobcat: <url>"},
 		{"mention hashtag fn", "@alice@example.com #tag $[x2", "", false, 40, "＠alice＠example.com ＃tag ＄[x2"},
 		{"cw text", "本文の秘密", "ネタバレ注意", true, 40, "ネタバレ注意"},
 		{"cw empty", "本文の秘密", "", true, 40, CWPlaceholder},
