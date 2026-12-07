@@ -228,6 +228,15 @@ func registerAdmin(cmd string, fs *flag.FlagSet) adminBuild {
 			r, err := admin.BuildHosts(ctx, e, *since)
 			return r, 0, err
 		}
+	case "gc":
+		dry := fs.Bool("dry-run", false, "required: count what the next cleanup would remove (gc never removes anything itself)")
+		return func(ctx context.Context, e *admin.Env, pos []string) (admin.Report, int, error) {
+			if !*dry {
+				return nil, 0, errors.New("only -dry-run is supported: the work loop of serve / work does the cleanup itself")
+			}
+			r, err := admin.BuildGC(ctx, e)
+			return r, 0, err
+		}
 	}
 	return nil
 }

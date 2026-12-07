@@ -82,6 +82,9 @@
 //	                 per server: accounts by api, passive requesters, OAuth
 //	                 app registered, runs done / failed and the error rate,
 //	                 and whether allowed_hosts lets it in.
+//	fedisum gc -dry-run
+//	                 what the next retention cleanup would cancel, empty and
+//	                 delete, per rule (the work loop does the cleanup).
 package main
 
 import (

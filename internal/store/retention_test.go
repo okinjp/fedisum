@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -380,5 +381,59 @@ func TestExpireRuns(t *testing.T) {
 	// idempotent
 	if ids, err := s.ExpireRuns(ctx, 24*time.Hour); err != nil || len(ids) != 0 {
 		t.Errorf("second pass: %v %v", ids, err)
+	}
+}
+
+// The dry run counts, per rule, what Cleanup then removes, and writes
+// nothing itself.
+func TestCleanupPlanMatchesCleanup(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTest(t)
+	now := Now()
+	day := int64(24 * 3600 * 1000)
+	for _, q := range []string{
+		`INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,finished_ms,result_json) VALUES('old','a',0,1,'done',0,0,0,0,?, 'x')`,
+		`INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,finished_ms,result_json) VALUES('mid','a',0,1,'done',0,0,0,0,?, 'x')`,
+		`INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms) VALUES('stuck','a',0,1,'mapping',0,0,?,?)`,
+	} {
+		var args []any
+		switch {
+		case strings.Contains(q, "'old'"):
+			args = []any{now - 40*day}
+		case strings.Contains(q, "'mid'"):
+			args = []any{now - 10*day}
+		default:
+			args = []any{now - 2*day, now - 2*day}
+		}
+		if _, err := s.DB.ExecContext(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO accounts(id,host,remote_user_id,username,token_enc,settings_json,created_ms) VALUES('a','h','u','n','t','{}',0)`); err != nil {
+		t.Fatal(err)
+	}
+	keep := Retention{}
+	plan, err := s.CleanupPlan(ctx, keep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int{}
+	for _, it := range plan {
+		got[it.Action] += it.Rows
+	}
+	if got["cancel"] != 1 || got["delete"] != 1 || got["update"] != 1 {
+		t.Fatalf("plan: %+v", plan)
+	}
+	// nothing changed by the plan
+	plan2, _ := s.CleanupPlan(ctx, keep)
+	if len(plan2) != len(plan) || plan2[0].Rows != 1 {
+		t.Fatalf("plan changed the database: %+v", plan2)
+	}
+	cs, err := s.Cleanup(ctx, keep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cs.RunsExpired != 1 || cs.RunsDeleted != 1 || cs.ResultsExpired != 1 {
+		t.Fatalf("cleanup: %+v", cs)
 	}
 }
