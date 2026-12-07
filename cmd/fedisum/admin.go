@@ -237,6 +237,12 @@ func registerAdmin(cmd string, fs *flag.FlagSet) adminBuild {
 			r, err := admin.BuildGC(ctx, e)
 			return r, 0, err
 		}
+	case "doctor":
+		online := fs.Bool("online", false, "also ask each provider for its model list and the bot's server for the bot token (network)")
+		return func(ctx context.Context, e *admin.Env, pos []string) (admin.Report, int, error) {
+			d := admin.BuildDoctor(ctx, e, *online)
+			return d, d.ExitCode, nil
+		}
 	}
 	return nil
 }

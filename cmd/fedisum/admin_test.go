@@ -119,3 +119,44 @@ func TestWorkLoopHeartbeat(t *testing.T) {
 		t.Fatalf("heartbeat: %+v", w)
 	}
 }
+
+// Every admin command runs on an empty database, as a table and as JSON,
+// and writes nothing; bad arguments exit 1.
+func TestAdminCommands(t *testing.T) {
+	ctx := context.Background()
+	db := newDB(t)
+	cfg := adminConfig(t, db)
+	before, _ := os.ReadFile(db)
+	for _, args := range [][]string{
+		{"runs"}, {"runs", "-state", "failed", "-since", "48h"}, {"llm"}, {"tokens"}, {"bot"}, {"accounts"}, {"accounts", "-host", "mi.example"},
+		{"hosts"}, {"gc", "-dry-run"}, {"doctor"},
+	} {
+		for _, asJSON := range []bool{false, true} {
+			a := append([]string{"-config", cfg}, args[1:]...)
+			if asJSON {
+				a = append(a, "-json")
+			}
+			var out, errOut bytes.Buffer
+			code := runAdmin(ctx, args[0], a, &out, &errOut)
+			if code != 0 && !(args[0] == "doctor" && code == 1) {
+				t.Errorf("%v json=%v: exit %d\n%s%s", args, asJSON, code, out.String(), errOut.String())
+			}
+			if asJSON && !json.Valid(out.Bytes()) {
+				t.Errorf("%v: not JSON:\n%s", args, out.String())
+			}
+		}
+	}
+	for _, args := range [][]string{{"runs", "show", "nope"}, {"runs", "bogus"}, {"accounts", "show", "@a@b"}, {"accounts", "show", "nobody"}, {"gc"}} {
+		if code := runAdmin(ctx, args[0], append([]string{"-config", cfg}, args[1:]...), io.Discard, io.Discard); code != 1 {
+			t.Errorf("%v: exit %d", args, code)
+		}
+	}
+	// flags after the positional arguments work too
+	var out bytes.Buffer
+	if code := runAdmin(ctx, "runs", []string{"show", "nope", "-config", cfg, "-json"}, &out, io.Discard); code != 1 {
+		t.Errorf("interspersed flags: %d", code)
+	}
+	if after, _ := os.ReadFile(db); !bytes.Equal(before, after) {
+		t.Error("an admin command changed the database file")
+	}
+}

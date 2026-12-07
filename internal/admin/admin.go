@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -51,6 +52,11 @@ type Env struct {
 	// misskey.NewAllowPrivate (netguard: no private addresses unless
 	// allow_private_hosts). Tests point it at an httptest server.
 	NewBotClient func(host, token string, allowPrivate bool) *misskey.Client
+	// HTTPClient makes doctor's client for the providers; nil =
+	// netguard.HTTPClient. Getenv reads the providers' key variables; nil
+	// = os.Getenv.
+	HTTPClient func(allowPrivate bool) *http.Client
+	Getenv     func(string) string
 }
 
 // NewRedactKey derives the redaction key from the master key, or makes a

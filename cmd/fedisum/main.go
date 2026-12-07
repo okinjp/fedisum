@@ -85,6 +85,11 @@
 //	fedisum gc -dry-run
 //	                 what the next retention cleanup would cancel, empty and
 //	                 delete, per rule (the work loop does the cleanup).
+//	fedisum doctor   [-online]
+//	                 config warnings, environment variables set (names only),
+//	                 the database; -online also lists each provider's models
+//	                 (GET base_url/models, no generation) and checks the bot
+//	                 token, through netguard. Exit 0 / 1 / 2 like status.
 package main
 
 import (
