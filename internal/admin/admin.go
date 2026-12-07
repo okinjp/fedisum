@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"gitlab.com/okin-jp-group/fedisum/internal/config"
+	"gitlab.com/okin-jp-group/fedisum/internal/misskey"
 	"gitlab.com/okin-jp-group/fedisum/internal/store"
 )
 
@@ -45,6 +46,11 @@ type Env struct {
 	// guessable from public handles; else a random key per run).
 	Redact    bool
 	RedactKey []byte
+
+	// NewBotClient makes the client of the -online bot check; nil =
+	// misskey.NewAllowPrivate (netguard: no private addresses unless
+	// allow_private_hosts). Tests point it at an httptest server.
+	NewBotClient func(host, token string, allowPrivate bool) *misskey.Client
 }
 
 // NewRedactKey derives the redaction key from the master key, or makes a

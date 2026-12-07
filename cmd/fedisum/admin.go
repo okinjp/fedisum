@@ -189,6 +189,24 @@ func registerAdmin(cmd string, fs *flag.FlagSet) adminBuild {
 			r, err := admin.BuildLLM(ctx, e)
 			return r, 0, err
 		}
+	case "tokens":
+		return func(ctx context.Context, e *admin.Env, pos []string) (admin.Report, int, error) {
+			r, err := admin.BuildTokens(ctx, e)
+			return r, 0, err
+		}
+	case "bot":
+		since := fs.Duration("since", 24*time.Hour, "window of the delivery DM counts")
+		online := fs.Bool("online", false, "also check the bot token on the bot's server (/api/i)")
+		return func(ctx context.Context, e *admin.Env, pos []string) (admin.Report, int, error) {
+			r, err := admin.BuildBot(ctx, e, *since, *online)
+			if err != nil {
+				return nil, 0, err
+			}
+			if r.Online != nil && !r.Online.OK {
+				return r, 1, nil
+			}
+			return r, 0, nil
+		}
 	}
 	return nil
 }

@@ -648,3 +648,18 @@ func (s *Store) LLMStates(ctx context.Context) (map[string]string, error) {
 	}
 	return out, rows.Err()
 }
+
+// PassiveCount counts the passive requesters.
+func (s *Store) PassiveCount(ctx context.Context) (int, error) {
+	var n int
+	err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM passive_users`).Scan(&n)
+	return n, err
+}
+
+// UnhashedTokenCount counts the tokens whose hash is not known yet (copied
+// by schema step 2; the work loop fills them in).
+func (s *Store) UnhashedTokenCount(ctx context.Context) (int, error) {
+	var n int
+	err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM account_tokens WHERE token_hash=''`).Scan(&n)
+	return n, err
+}

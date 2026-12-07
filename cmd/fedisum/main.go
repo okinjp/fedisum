@@ -67,6 +67,11 @@
 //	fedisum llm      providers in chain order: model, stages, rpm / tpm,
 //	                 effective reasoning_effort, key env set or not, and
 //	                 whether a 429 / 401 stopped it (until when).
+//	fedisum tokens   the token revocation queue: queued, retrying, overdue per host.
+//	fedisum bot      [-since 24h] [-online]
+//	                 last poll, mentions in hand, delivery DMs, requesters at
+//	                 the daily cap; -online also checks the bot token (/api/i)
+//	                 and exits 1 when it fails.
 package main
 
 import (
