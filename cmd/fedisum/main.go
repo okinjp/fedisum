@@ -49,6 +49,17 @@
 //	                 most -wait; exit 1 if some are still running).
 //	fedisum unfreeze -config c.json
 //	                 end the maintenance (the message is deleted too).
+//
+// Status commands for the administrator (admin.go, README "管理コマンド"):
+// read-only, safe beside a running serve, no network unless -online; all
+// take -config, -json (JSON instead of a table) and -redact (accounts as
+// an opaque hash instead of @user@host). Times are in the server's zone.
+//
+//	fedisum status   [-since 24h] [-work-warn 3m] [-work-crit 15m] [-bot-warn 5m]
+//	                 [-bot-crit 30m] [-failed-warn 1] [-failed-crit 0]
+//	                 [-stuck-warn 1h] [-stuck-crit 6h] [-queue-warn 0] [-queue-crit 0]
+//	                 the whole picture; exit 0 ok, 1 warn, 2 crit (also when
+//	                 the database cannot be read). 0 turns a threshold off.
 package main
 
 import (
@@ -87,6 +98,12 @@ func main() {
 		usage()
 	}
 	cmd := os.Args[1]
+	if adminCommands[cmd] {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		code := runAdmin(ctx, cmd, os.Args[2:], os.Stdout, os.Stderr)
+		stop()
+		os.Exit(code)
+	}
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 	cfgPath := fs.String("config", "fedisum.json", "config file")
 	dur := fs.Duration("for", 50*time.Second, "work: how long to run")
@@ -275,7 +292,7 @@ func main() {
 				log.Warn("bot poll", "err", err)
 			}
 		}
-		workLoop(wctx, eng, st, cfg, log)
+		workLoop(wctx, eng, st, cfg, log, cmd)
 		return
 	}
 
@@ -296,7 +313,7 @@ func main() {
 	signal.Notify(hup, syscall.SIGHUP)
 	go reloadOnSignal(ctx, hup, live, *cfgPath, log)
 	hs := &http.Server{Addr: cfg.Listen, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
-	go workLoop(ctx, eng, st, cfg, log)
+	go workLoop(ctx, eng, st, cfg, log, cmd)
 	if b != nil {
 		go b.Run(ctx, time.Duration(cfg.Bot.PollSec)*time.Second)
 		log.Info("bot mode on", "host", cfg.Bot.Host)
@@ -337,10 +354,14 @@ func Retention(cfg *config.Config) store.Retention {
 	}
 }
 
-func workLoop(ctx context.Context, eng *pipeline.Engine, st *store.Store, cfg *config.Config, log *slog.Logger) {
+// heartbeatEvery is how often the work loop records that it is alive
+// (bot_state hb_work, read by fedisum status).
+const heartbeatEvery = 30 * time.Second
+
+func workLoop(ctx context.Context, eng *pipeline.Engine, st *store.Store, cfg *config.Config, log *slog.Logger, cmd string) {
 	t := time.NewTicker(500 * time.Millisecond)
 	defer t.Stop()
-	lastClean, lastDaily, lastModels, lastRevoke := time.Time{}, time.Time{}, time.Time{}, time.Time{}
+	lastClean, lastDaily, lastModels, lastRevoke, lastBeat := time.Time{}, time.Time{}, time.Time{}, time.Time{}, time.Time{}
 	allowed := func(host string) bool {
 		if len(cfg.AllowedHosts) == 0 {
 			return true
@@ -397,6 +418,16 @@ func workLoop(ctx context.Context, eng *pipeline.Engine, st *store.Store, cfg *c
 				log.Info("cleanup", "runs_cancelled", cs.RunsExpired, "results_expired", cs.ResultsExpired, "runs_deleted", cs.RunsDeleted, "passive_users", cs.PassiveUsers, "orphans", cs.Orphans)
 			}
 			lastClean = time.Now()
+		}
+		if time.Since(lastBeat) > heartbeatEvery {
+			hb := store.Heartbeat{Ms: store.Now(), Cmd: cmd, Version: version, PID: os.Getpid()}
+			if !lastClean.IsZero() {
+				hb.CleanMs = lastClean.UnixMilli()
+			}
+			if err := st.SetHeartbeat(ctx, store.HeartbeatWorkKey, hb); err != nil && ctx.Err() == nil {
+				log.Warn("heartbeat", "err", err)
+			}
+			lastBeat = time.Now()
 		}
 	}
 }
@@ -484,6 +515,7 @@ func lookupIP(host string) ([]net.IP, error) {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: fedisum {genkey|check|migrate|serve|work|addtoken|reduce|rekey|export|import|freeze|unfreeze|version} [-config fedisum.json]")
+	fmt.Fprintln(os.Stderr, "       fedisum {status|runs|llm|tokens|bot|accounts|hosts|gc|doctor} [-config fedisum.json] [-json] [-redact]  (read-only status, see README)")
 	os.Exit(2)
 }
 

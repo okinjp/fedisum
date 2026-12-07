@@ -202,6 +202,10 @@ func TestBotFlow(t *testing.T) {
 	if n, _ := b.Poll(ctx); n != 0 {
 		t.Fatalf("backlog handled: %d", n)
 	}
+	// the poll reached the server: fedisum status sees it
+	if hb, err := st.Heartbeats(ctx); err != nil || hb[store.HeartbeatBotOKKey].Ms == 0 {
+		t.Fatalf("poll heartbeat: %+v %v", hb, err)
+	}
 
 	// unregistered → registration link, specified reply to the mention
 	f.mention("m002", "alice", "alice", nil, "@sum まとめて", false)
@@ -287,5 +291,33 @@ func TestBotFlow(t *testing.T) {
 	_, _ = b.Poll(ctx)
 	if _, err := st.FindAccountByAcct(ctx, host, "alice"); err != store.ErrNotFound {
 		t.Errorf("account not deleted: %v", err)
+	}
+}
+
+// A poll that fails records when and what kind (never the error text).
+func TestPollHeartbeatError(t *testing.T) {
+	ctx := context.Background()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		w.Write([]byte("<html>down for SECRET-BODY</html>"))
+	}))
+	defer srv.Close()
+	c := misskey.New(strings.TrimPrefix(srv.URL, "http://"), "bottok")
+	c.Scheme = "http"
+	st, _ := store.Open(filepath.Join(t.TempDir(), "b.db"))
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	b := &Bot{Client: c, Store: st, Log: slog.Default()}
+	if _, err := b.Poll(ctx); err == nil {
+		t.Fatal("poll of a failing server succeeded")
+	}
+	hb, err := st.Heartbeats(ctx)
+	if err != nil || hb[store.HeartbeatBotErrKey].Ms == 0 || hb[store.HeartbeatBotErrKey].Kind != "server_5xx" || hb[store.HeartbeatBotOKKey].Ms != 0 {
+		t.Fatalf("heartbeats: %+v %v", hb, err)
+	}
+	v, _ := st.GetKV(ctx, store.HeartbeatBotErrKey)
+	if strings.Contains(v, "SECRET") {
+		t.Errorf("error text stored: %s", v)
 	}
 }

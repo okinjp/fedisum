@@ -1,0 +1,121 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"gitlab.com/okin-jp-group/fedisum/internal/config"
+	"gitlab.com/okin-jp-group/fedisum/internal/llm"
+	"gitlab.com/okin-jp-group/fedisum/internal/pipeline"
+	"gitlab.com/okin-jp-group/fedisum/internal/store"
+)
+
+// adminConfig writes a config whose database is dbPath.
+func adminConfig(t *testing.T, dbPath string) string {
+	t.Helper()
+	cfg := map[string]any{
+		"base_url": "https://sum.example",
+		"db":       dbPath,
+		"providers": []map[string]any{
+			{"name": "local", "base_url": "http://127.0.0.1:1/v1", "model": "m", "local": true},
+		},
+	}
+	b, _ := json.Marshal(cfg)
+	p := filepath.Join(t.TempDir(), "c.json")
+	if err := os.WriteFile(p, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func newDB(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "a.db")
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Migrate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	st.DB.Close()
+	return path
+}
+
+// status: exit 1 without a heartbeat, 0 with a fresh one, 2 without a
+// database (and no file is created); -json is one valid document.
+func TestAdminStatusExitCodes(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv("FEDISUM_SECRET", "") // the admin commands do not need it
+	db := newDB(t)
+	cfg := adminConfig(t, db)
+	var out, errOut bytes.Buffer
+	if code := runAdmin(ctx, "status", []string{"-config", cfg}, &out, &errOut); code != 1 || !strings.Contains(out.String(), "no heartbeat recorded") {
+		t.Fatalf("no heartbeat: %d\n%s\n%s", code, out.String(), errOut.String())
+	}
+	st, _ := store.Open(db)
+	if err := st.SetHeartbeat(ctx, store.HeartbeatWorkKey, store.Heartbeat{Ms: store.Now(), Cmd: "serve"}); err != nil {
+		t.Fatal(err)
+	}
+	st.DB.Close()
+	out.Reset()
+	if code := runAdmin(ctx, "status", []string{"-json", "-config", cfg}, &out, &errOut); code != 0 {
+		t.Fatalf("healthy: %d\n%s\n%s", code, out.String(), errOut.String())
+	}
+	var s struct {
+		Level    string `json:"level"`
+		ExitCode int    `json:"exit_code"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &s); err != nil || s.Level != "ok" || s.ExitCode != 0 {
+		t.Fatalf("json: %v %+v\n%s", err, s, out.String())
+	}
+	// thresholds come from flags
+	out.Reset()
+	if code := runAdmin(ctx, "status", []string{"-config", cfg, "-work-warn", "1ns", "-work-crit", "2ns"}, &out, &errOut); code != 2 {
+		t.Fatalf("crit threshold: %d\n%s", code, out.String())
+	}
+
+	missing := filepath.Join(t.TempDir(), "none.db")
+	out.Reset()
+	if code := runAdmin(ctx, "status", []string{"-json", "-config", adminConfig(t, missing)}, &out, io.Discard); code != 2 || !json.Valid(out.Bytes()) {
+		t.Fatalf("missing db: %d\n%s", code, out.String())
+	}
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Fatal("status created the database")
+	}
+	if code := runAdmin(ctx, "status", []string{"-config", cfg, "-nosuchflag"}, io.Discard, io.Discard); code != 2 {
+		t.Fatalf("bad flag: %d", code)
+	}
+}
+
+// The work loop records its heartbeat (cmd, pid, version).
+func TestWorkLoopHeartbeat(t *testing.T) {
+	db := newDB(t)
+	st, err := store.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.DB.Close()
+	cfg := &config.Config{Retention: config.Retention{ResultDays: 7, RunMetaDays: 30, MaxRunHours: 24}}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	eng := &pipeline.Engine{Store: st, LLM: &llm.Chain{}, Log: log}
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+	workLoop(ctx, eng, st, cfg, log, "work")
+	hb, err := st.Heartbeats(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := hb[store.HeartbeatWorkKey]
+	if w.Cmd != "work" || w.PID != os.Getpid() || w.Version != version || w.Ms == 0 || w.CleanMs == 0 {
+		t.Fatalf("heartbeat: %+v", w)
+	}
+}

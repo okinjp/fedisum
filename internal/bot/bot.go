@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"gitlab.com/okin-jp-group/fedisum/internal/apierr"
 	"gitlab.com/okin-jp-group/fedisum/internal/mfm"
 	"gitlab.com/okin-jp-group/fedisum/internal/misskey"
 	"gitlab.com/okin-jp-group/fedisum/internal/pipeline"
@@ -198,6 +199,7 @@ func (b *Bot) Poll(ctx context.Context) (int, error) {
 		cur = ""
 	}
 	notes, err := b.Client.MentionsSince(ctx, cur, 30)
+	b.beat(ctx, err)
 	if err != nil {
 		return 0, err
 	}
@@ -246,6 +248,19 @@ func (b *Bot) Poll(ctx context.Context) (int, error) {
 		}
 	}
 	return handled, nil
+}
+
+// beat records the outcome of reading the mentions (fedisum status / bot):
+// the time of the last read that reached the bot's server, or of the last
+// failure with its kind (never its text). A failed write is only logged.
+func (b *Bot) beat(ctx context.Context, err error) {
+	key, hb := store.HeartbeatBotOKKey, store.Heartbeat{Ms: store.Now()}
+	if err != nil {
+		key, hb.Kind = store.HeartbeatBotErrKey, apierr.Kind(err.Error())
+	}
+	if werr := b.Store.SetHeartbeat(ctx, key, hb); werr != nil && ctx.Err() == nil {
+		b.Log.Warn("bot: record poll heartbeat", "err", werr)
+	}
 }
 
 func (b *Bot) allowed(host string) bool {
