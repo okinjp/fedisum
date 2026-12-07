@@ -236,3 +236,81 @@ func TestOAuthStateAndApp(t *testing.T) {
 		t.Error("app kept")
 	}
 }
+
+// Switch candidates: the device's other accounts with a live token,
+// most recently used first, capped; ended tokens are not candidates.
+// Removing a candidate ends only that device's token.
+func TestDeviceAccountsAndEndDeviceToken(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTest(t)
+	mk := func(user string) *Account {
+		id, err := s.UpsertAccount(ctx, Account{ID: "acc-" + user, Host: user + ".example", RemoteUserID: "u-" + user, Username: user, TokenEnc: "enc-" + user, API: APIMisskey})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, _ := s.GetAccount(ctx, id)
+		return a
+	}
+	alice, bob, carol := mk("alice"), mk("bob"), mk("carol")
+	for _, a := range []*Account{alice, bob, carol} {
+		if _, _, err := s.PutDeviceToken(ctx, a, "dev-x", "enc-x-"+a.Username, "h-x-"+a.Username, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// bob also has another device; carol's token here is her last
+	if _, _, err := s.PutDeviceToken(ctx, bob, "dev-y", "enc-y-bob", "h-y-bob", ""); err != nil {
+		t.Fatal(err)
+	}
+	s.DB.Exec(`UPDATE account_tokens SET last_used_ms=100 WHERE account_id=?`, bob.ID)
+	s.DB.Exec(`UPDATE account_tokens SET last_used_ms=200 WHERE account_id=? AND device_id='dev-x'`, carol.ID)
+
+	cands, err := s.DeviceAccounts(ctx, "dev-x", alice.ID, 5)
+	if err != nil || len(cands) != 2 || cands[0].Username != "carol" || cands[1].Username != "bob" || cands[1].Host != "bob.example" {
+		t.Fatalf("candidates: %+v %v", cands, err)
+	}
+	if cands, _ := s.DeviceAccounts(ctx, "dev-x", alice.ID, 1); len(cands) != 1 {
+		t.Errorf("limit: %+v", cands)
+	}
+	if cands, _ := s.DeviceAccounts(ctx, "dev-none", alice.ID, 5); len(cands) != 0 {
+		t.Errorf("unknown device: %+v", cands)
+	}
+
+	// removing bob: this device's token is revoked and gone, the other
+	// device and the account stay
+	revoked, err := s.EndDeviceToken(ctx, "dev-x", bob.ID)
+	if err != nil || !revoked {
+		t.Fatalf("end bob: revoked=%v %v", revoked, err)
+	}
+	if n := countRows(t, s, `SELECT COUNT(*) FROM account_tokens WHERE account_id=?`, bob.ID); n != 1 {
+		t.Errorf("bob tokens left: %d", n)
+	}
+	if revs, _ := s.DueRevocations(ctx, Now()+1000, 10); len(revs) != 1 || revs[0].TokenHash != "h-x-bob" {
+		t.Errorf("revocation queued: %+v", revs)
+	}
+	if _, err := s.GetAccount(ctx, bob.ID); err != nil {
+		t.Errorf("bob account kept: %v", err)
+	}
+
+	// removing carol: her last token is kept ended (scheduled summaries
+	// go on) and she stops being a candidate
+	revoked, err = s.EndDeviceToken(ctx, "dev-x", carol.ID)
+	if err != nil || revoked {
+		t.Fatalf("end carol: revoked=%v %v", revoked, err)
+	}
+	if n := countRows(t, s, `SELECT COUNT(*) FROM account_tokens WHERE account_id=? AND ended=1`, carol.ID); n != 1 {
+		t.Errorf("carol last token ended: %d", n)
+	}
+	if cands, _ := s.DeviceAccounts(ctx, "dev-x", alice.ID, 5); len(cands) != 0 {
+		t.Errorf("candidates after removal: %+v", cands)
+	}
+	if _, err := s.EndDeviceToken(ctx, "dev-x", "acc-none"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown account: %v", err)
+	}
+	if _, err := s.EndDeviceToken(ctx, "dev-none", alice.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown device: %v", err)
+	}
+	// alice herself is untouched
+	if cands, _ := s.DeviceAccounts(ctx, "dev-x", bob.ID, 5); len(cands) != 1 || cands[0].Username != "alice" {
+		t.Errorf("alice still candidate for others: %+v", cands)
+	}
+}

@@ -1,0 +1,25 @@
+{{template "head"}}<title>アカウントの切り替え</title></head><body>
+<h1>アカウントの切り替え</h1>
+<div class="card">
+<p>@{{.Account.Username}}@{{.Account.Host}} でログイン中です。</p>
+{{if .Removed}}<p class="muted" role="status">候補から消しました。</p>{{end}}
+{{if .LoginError}}<p class="err" role="alert">{{.LoginError}}</p>{{end}}
+{{if .Candidates}}<p class="muted">この端末でログインしたことのあるアカウントです。選ぶと、そのサーバーでの認可へ進みます。今のアカウントのログインは、新しいログインが成功するまで残ります。</p>
+<ul class="devs">{{range .Candidates}}
+<li><div class="dv"><span class="name">@{{.Username}}@{{.Host}}</span><br><span class="muted">認可へ進みます</span></div>
+<form method="post" action="/login"><input type="hidden" name="host" value="@{{.Username}}@{{.Host}}"><input type="hidden" name="from" value="switch"><button class="pri"{{if frozen}} disabled{{end}}>切り替え</button></form>
+<form method="post" action="/switch/remove"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="account" value="{{.AccountID}}"><button class="linklike"{{if frozen}} disabled{{end}}>候補から消す</button></form></li>{{end}}
+</ul>
+{{else}}<p class="muted">この端末でログインしたことのある他のアカウントはまだありません。下の欄から別のアカウントでログインできます。</p>{{end}}
+</div>
+<div class="card">
+<h2>別のアカウントでログイン</h2>
+<form method="post" action="/login">
+<label class="host"><span>あなたのFediverseアカウント</span> <input name="host" placeholder="@user@host" value="{{.Host}}" required autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="email"></label>
+<input type="hidden" name="from" value="switch">
+<button class="pri"{{if frozen}} disabled{{end}}>ログイン</button>
+</form>
+<p class="muted">求める権限は読み取りだけです。投稿や書き込みはしません。</p>
+</div>
+<p><a href="/">トップへ戻る</a></p>
+{{template "foot"}}
