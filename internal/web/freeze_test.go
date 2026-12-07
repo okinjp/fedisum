@@ -107,7 +107,7 @@ func TestFrozenBanner(t *testing.T) {
 			t.Errorf("%s: banner text:\n%s", p.name, b)
 		}
 		for _, btn := range regexp.MustCompile(`<button[^>]*>[^<]*</button>`).FindAllString(b, -1) {
-			keep := strings.Contains(btn, "ログアウト") || strings.Contains(btn, `name="t"`)
+			keep := strings.Contains(btn, "ログアウト") || strings.Contains(btn, "トップ") || strings.Contains(btn, `name="t"`)
 			if dis := strings.Contains(btn, " disabled"); dis == keep {
 				t.Errorf("%s: %s (disabled=%v)", p.name, btn, dis)
 			}

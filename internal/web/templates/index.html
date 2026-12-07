@@ -7,9 +7,11 @@
 <div class="card">
 <p>@{{.Account.Username}}@{{.Account.Host}} でログイン中 <a class="muted nw" href="/sessions">ログイン中の端末</a></p>
 {{if .Active}}<p>実行中のまとめがあります。 <a href="/run/{{.Active.ID}}">進行状況を見る</a></p>
-<form method="post" action="/logout"><button>ログアウト</button></form>
+<div class="row"><form method="get" action="/switch"><button{{if frozen}} disabled{{end}}>切り替え</button></form>
+<form method="post" action="/logout" class="end"><button>ログアウト</button></form></div>
 {{else}}<div class="row"><form method="post" action="/run"><button class="pri"{{if frozen}} disabled{{else if .Quota}}{{if not .Quota.Left}} disabled{{end}}{{end}}>前回以降をまとめる</button></form>
-<form method="post" action="/logout" class="end"><button>ログアウト</button></form></div>{{end}}
+<form method="get" action="/switch" class="end"><button{{if frozen}} disabled{{end}}>切り替え</button></form>
+<form method="post" action="/logout"><button>ログアウト</button></form></div>{{end}}
 {{with .Quota}}<p class="muted">{{if .Left}}直近24時間で {{.Used}}/{{.Limit}}回使いました(あと{{.Left}}回)。{{else}}直近24時間の上限({{.Limit}}回)に達しました。次は {{ms .NextMs}} から使えます。{{end}}失敗した回と毎日のまとめは数えません。</p>{{end}}
 </div>
 {{if not .Active}}<div class="card">
@@ -69,7 +71,7 @@
 <div class="card">
 {{if .LoginError}}<p class="err" role="alert">{{.LoginError}}</p>{{end}}
 <form method="post" action="/login">
-<label class="host"><span>あなたのアカウント</span> <input name="host" placeholder="@user@host" value="{{.Host}}" required autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="email"></label>
+<label class="host"><span>あなたのFediverseアカウント</span> <input name="host" placeholder="@user@host" value="{{.Host}}" required autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="email"></label>
 {{if .Next}}<input type="hidden" name="next" value="{{.Next}}">{{end}}
 <button class="pri"{{if frozen}} disabled{{end}}>ログイン</button>
 </form>

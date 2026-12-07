@@ -84,6 +84,16 @@ func (s *Server) newMastodon(host, token string) *mastodon.Client {
 // loginFormError shows the login form again with one of its two messages,
 // the input kept as typed.
 func (s *Server) loginFormError(w http.ResponseWriter, r *http.Request, status int, input, msg string) {
+	if r.FormValue("from") == "switch" {
+		if a := s.account(r); a != nil {
+			// a failed switch lands back on the switching page; the
+			// current login is untouched
+			data := s.switchData(w, r, a)
+			data["Host"], data["LoginError"] = input, msg
+			s.renderStatus(w, r, status, "switch.html", data)
+			return
+		}
+	}
 	next := r.FormValue("next")
 	if !validNext(next) {
 		next = ""
@@ -355,6 +365,9 @@ func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, host, api, 
 		}
 		fcancel()
 	}
+	if old := s.sessionID(r); old != "" {
+		_ = s.Store.DeleteWebSession(ctx, old)
+	}
 	sid := secret.RandomID(24)
 	if err := s.Store.CreateTokenSession(ctx, sid, id, tokenID, s.sessionTTL()); err != nil {
 		http.Error(w, "internal error", 500)
@@ -385,11 +398,20 @@ func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, host, api, 
 
 // device returns this browser's device id, issuing the cookie when it is
 // missing or forged.
-func (s *Server) device(w http.ResponseWriter, r *http.Request) string {
+// deviceID is this browser's device id from its signed cookie (""
+// when there is none or it is forged); it issues nothing.
+func (s *Server) deviceID(r *http.Request) string {
 	if c, err := r.Cookie(deviceCookie); err == nil {
 		if v, ok := s.Box.Verify(c.Value); ok && strings.HasPrefix(v, "dev:") {
 			return strings.TrimPrefix(v, "dev:")
 		}
+	}
+	return ""
+}
+
+func (s *Server) device(w http.ResponseWriter, r *http.Request) string {
+	if id := s.deviceID(r); id != "" {
+		return id
 	}
 	id := secret.RandomID(18)
 	http.SetCookie(w, &http.Cookie{Name: deviceCookie, Value: s.Box.Sign("dev:" + id), Path: "/", HttpOnly: true, Secure: s.secureCookies(), SameSite: http.SameSiteLaxMode, MaxAge: deviceDays * 24 * 3600})

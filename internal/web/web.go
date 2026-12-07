@@ -170,6 +170,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /sessions", s.sessions)
 	mux.HandleFunc("POST /sessions/end", s.endSession)
 	mux.HandleFunc("POST /logout", s.logout)
+	mux.HandleFunc("GET /switch", s.switchPage)
+	mux.HandleFunc("POST /switch/remove", s.switchRemove)
 	mux.HandleFunc("POST /unregister", s.unregister)
 	mux.HandleFunc("POST /run", s.startRun)
 	mux.HandleFunc("POST /daily", s.setDaily)
@@ -405,7 +407,7 @@ var reNext = regexp.MustCompile(`^/s/[A-Za-z0-9_-]{1,64}$`)
 // validNext accepts only summary page paths (no open redirects).
 func validNext(p string) bool { return reNext.MatchString(p) }
 
-// csrfToken is the unregister form's token: the session id signed with a
+// csrfToken is the logged-in forms' token (unregister, sessions, switch): the session id signed with a
 // purpose prefix, so it is valid only for this login session (on top of
 // the Origin / Sec-Fetch-Site checks every POST passes).
 func (s *Server) csrfToken(r *http.Request) string {

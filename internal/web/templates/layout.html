@@ -19,6 +19,9 @@ input,select,button{font:inherit;line-height:1.4;padding:.3rem .6rem;border:1px 
 button{cursor:pointer;padding:.3rem .9rem}button:disabled{opacity:.5;cursor:default}
 button.pri{background:var(--pu);border-color:var(--pu);color:var(--on)}button.danger{color:var(--red);border-color:var(--red)}
 label{display:inline-flex;gap:.4rem;align-items:center}
+label.host{display:flex;flex-direction:column;align-items:stretch;gap:.2rem;width:100%;max-width:28rem;margin-bottom:.6rem}
+label.host input{width:100%;box-sizing:border-box}
+button.linklike{border:0;background:none;color:var(--mu);font-size:.85rem;text-decoration:underline;padding:.3rem .2rem}
 ul.refs{padding-left:1.1rem;margin:.4rem 0}ul.recent{list-style:none;padding:0}ul.recent li{padding:.5rem 0;border-bottom:1px solid var(--bd)}
 h2.rec{font-size:.95rem;margin:0}
 .foot p{margin:0}.foot{display:flex;flex-wrap:wrap;gap:.5rem 1rem;align-items:center;justify-content:space-between;margin:1rem 0}
@@ -41,7 +44,7 @@ ol.toc{padding-left:1.4rem;margin:.5rem 0}ol.toc li{margin:.15rem 0}ul.toc2{list
 details.tocsp summary{cursor:pointer;font-weight:bold}.tocpc{display:none}[id]{scroll-margin-top:1rem}
 @media (min-width:900px){body.wide{max-width:64rem}.cols{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:0 1.5rem;align-items:start}.cols.sum{grid-template-columns:minmax(0,7fr) minmax(0,4fr);grid-template-rows:auto 1fr}.sum>.main{grid-column:1;grid-row:1/span 2}.sum>.side{grid-column:2;grid-row:1}.cols.sum{grid-template-rows:auto 1fr auto}.sum>.main{grid-row:1/span 3}.sum>.sidecol{grid-column:2;grid-row:2}.sum>.side2{grid-column:2;grid-row:3}.stickystack{position:sticky;top:1rem;max-height:calc(100vh - 2rem);overflow:auto}.stickystack>.tocpc{display:block}details.tocsp{display:none}}
 @media (max-width:899px){.cols.sum{display:flex;flex-direction:column}.sum>.side{order:1}.sum>.main{order:2}.sum>.sidecol,.stickystack{display:contents}.zatsuside{order:3}.sum>.side2{order:4}}
-@media (max-width:599px){h1{font-size:1.3rem}h1 .sub{display:block;font-size:.8rem;font-weight:400;color:var(--mu);line-height:1.4}h1 .sub::before{content:none}label.host{display:flex;flex-direction:column;align-items:stretch;gap:.2rem;width:100%;margin-bottom:.6rem}button.pri{width:100%;min-height:44px}.row .end{margin-left:0}}
+@media (max-width:599px){h1{font-size:1.3rem}h1 .sub{display:block;font-size:.8rem;font-weight:400;color:var(--mu);line-height:1.4}h1 .sub::before{content:none}button.pri{width:100%;min-height:44px}.row .end{margin-left:0}}
 </style>{{emailoff}}{{end}}
 {{define "maint"}}<div class="maint" role="status"><p class="mh">メンテナンス中({{.Since}} から)</p><p>サーバー移行のため、まとめの作成・ログイン・設定の変更を止めています。これまでのまとめは読めます。</p>{{if .Message}}<p>管理者より: {{linkify .Message}}</p>{{end}}</div>{{end}}
 {{define "excerpt"}}{{if .Excerpt}} <span class="muted">{{if .CW}}[CW] {{end}}{{.Excerpt}}</span>{{end}}{{with .ConvSize}} <span class="tag conv">会話 {{.}}件</span>{{end}}{{end}}

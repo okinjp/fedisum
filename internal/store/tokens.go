@@ -300,11 +300,77 @@ func (s *Store) EndToken(ctx context.Context, acc *Account, tokenID string) (rev
 	if err != nil {
 		return false, err
 	}
-	var n int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM account_tokens WHERE account_id=?`, acc.ID).Scan(&n); err != nil {
+	revoked, err = endTokenTx(ctx, tx, acc.Host, acc.API, acc.ID, t)
+	if err != nil {
 		return false, err
 	}
-	api := acc.API
+	return revoked, tx.Commit()
+}
+
+// DeviceAccount is one account this device has logged in as: a switch
+// candidate on the account-switching page.
+type DeviceAccount struct {
+	AccountID  string
+	Username   string
+	Host       string
+	LastUsedMs int64
+}
+
+// DeviceAccounts lists the accounts with a live token on device, most
+// recently used first, leaving out exclude (the account logged in now)
+// and ended tokens (a device that logged out is not a candidate again).
+func (s *Store) DeviceAccounts(ctx context.Context, device, exclude string, limit int) ([]DeviceAccount, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT a.id,a.username,a.host,t.last_used_ms FROM account_tokens t JOIN accounts a ON a.id=t.account_id WHERE t.device_id=? AND t.account_id<>? AND t.ended=0 ORDER BY t.last_used_ms DESC, t.created_ms DESC LIMIT ?`, device, exclude, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []DeviceAccount
+	for rows.Next() {
+		var d DeviceAccount
+		if err := rows.Scan(&d.AccountID, &d.Username, &d.Host, &d.LastUsedMs); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// EndDeviceToken ends accountID's token on device only (removing it from
+// the switch candidates): like EndToken, its sessions go and the token
+// is revoked, except the account's last token, which is kept marked
+// ended. Other devices and the account itself are untouched.
+func (s *Store) EndDeviceToken(ctx context.Context, device, accountID string) (revoked bool, err error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var host, api string
+	var t AccountToken
+	var ended int
+	err = tx.QueryRowContext(ctx, `SELECT a.host,a.api,t.id,t.account_id,t.device_id,t.token_enc,t.token_hash,t.label,t.created_ms,t.last_used_ms,t.last_ok_ms,t.ended FROM account_tokens t JOIN accounts a ON a.id=t.account_id WHERE t.device_id=? AND t.account_id=?`+s.Dialect.ForUpdate(), device, accountID).
+		Scan(&host, &api, &t.ID, &t.AccountID, &t.DeviceID, &t.TokenEnc, &t.TokenHash, &t.Label, &t.CreatedMs, &t.LastUsedMs, &t.LastOKMs, &ended)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	if err != nil {
+		return false, err
+	}
+	t.Ended = ended != 0
+	revoked, err = endTokenTx(ctx, tx, host, api, accountID, &t)
+	if err != nil {
+		return false, err
+	}
+	return revoked, tx.Commit()
+}
+
+// endTokenTx is EndToken's body inside a transaction.
+func endTokenTx(ctx context.Context, tx *Tx, host, api, accountID string, t *AccountToken) (bool, error) {
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM account_tokens WHERE account_id=?`, accountID).Scan(&n); err != nil {
+		return false, err
+	}
 	if api == "" {
 		api = APIMisskey
 	}
@@ -314,15 +380,15 @@ func (s *Store) EndToken(ctx context.Context, acc *Account, tokenID string) (rev
 				return false, err
 			}
 		}
-		return false, tx.Commit()
+		return false, nil
 	}
-	if err := removeToken(ctx, tx, acc.Host, api, t, Now()); err != nil {
+	if err := removeToken(ctx, tx, host, api, t, Now()); err != nil {
 		return false, err
 	}
-	if err := syncAccountToken(ctx, tx, acc.ID); err != nil {
+	if err := syncAccountToken(ctx, tx, accountID); err != nil {
 		return false, err
 	}
-	return true, tx.Commit()
+	return true, nil
 }
 
 // ---- revocation queue ----

@@ -6,9 +6,10 @@
 {{if .Revoked}}<p><b>アクセストークンがサーバーに拒否された(取り消された)ため、登録と保存していたデータを削除しました。</b>表示するには、もう一度ログイン(登録)してください。</p>{{end}}
 {{if .Reauth}}<p><b>ミュート・ブロックの一覧を読む権限がありません。</b>もう一度ログインして、権限を許可してください。</p>{{end}}
 {{if .Other}}<p class="muted">いまは {{.Other}} でログインしています。このまとめは表示できません。</p>
-<form method="post" action="/logout"><button>ログアウト</button></form>{{end}}
+<form method="post" action="/logout"><button>ログアウト</button></form>
+<p class="muted">ログアウトしなくても、そのままログインして切り替えられます。</p>{{end}}
 <form method="post" action="/login">
-<label class="host"><span>あなたのアカウント</span> <input name="host" placeholder="@user@host" value="{{.Owner}}" required autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="email"></label>
+<label class="host"><span>あなたのFediverseアカウント</span> <input name="host" placeholder="@user@host" value="{{.Owner}}" required autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="email"></label>
 <input type="hidden" name="next" value="{{.Next}}">
 <button class="pri"{{if frozen}} disabled{{end}}>ログイン</button>
 </form>
