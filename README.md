@@ -20,6 +20,7 @@ fedisum の要約(map / reduce)に使う LLM とプロバイダの検証結果�
 | [evals/2026-12-06-mistral-groq.md](evals/2026-12-06-mistral-groq.md) | 実 HTL 180 ノート。Mistral 14b/8b/3b、Groq gpt-oss/qwen3.8-27b |
 | [evals/2026-12-07-workers-ai.md](evals/2026-12-07-workers-ai.md) | 同条件で Cloudflare Workers AI(gemma-4-26b、qwen3.8-27b、glm-4.7-flash) |
 | [evals/2026-12-07-openrouter-free.md](evals/2026-12-07-openrouter-free.md) | 同条件で OpenRouter `:free` の gemma-4-26b / 31b |
+| [evals/2026-12-07-production-notes.md](evals/2026-12-07-production-notes.md) | 本番ログの所見(gpt-oss は reasoning_effort low で動作、reduce 見積もり超過バグと修正)と実装側の既知の弱点 |
 | [providers-and-pricing.md](providers-and-pricing.md) | 無料枠・定額・従量のプロバイダ比較と費用試算、データの扱い |
 
 ## 評価の共通条件(12/6 以降)
