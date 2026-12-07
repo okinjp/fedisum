@@ -207,6 +207,21 @@ func registerAdmin(cmd string, fs *flag.FlagSet) adminBuild {
 			}
 			return r, 0, nil
 		}
+	case "accounts":
+		o := admin.AccountsOptions{}
+		fs.StringVar(&o.Host, "host", "", "only requesters of this server")
+		fs.IntVar(&o.Limit, "limit", 100, "at most this many requesters")
+		return func(ctx context.Context, e *admin.Env, pos []string) (admin.Report, int, error) {
+			switch {
+			case len(pos) == 0:
+				r, err := admin.BuildAccounts(ctx, e, o)
+				return r, 0, err
+			case pos[0] == "show" && len(pos) == 2:
+				r, err := admin.BuildAccountDetail(ctx, e, pos[1])
+				return r, 0, err
+			}
+			return nil, 0, errors.New("usage: fedisum accounts [-host H] [-limit N] | fedisum accounts show @user@host")
+		}
 	}
 	return nil
 }

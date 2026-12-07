@@ -72,6 +72,12 @@
 //	                 last poll, mentions in hand, delivery DMs, requesters at
 //	                 the daily cap; -online also checks the bot token (/api/i)
 //	                 and exits 1 when it fails.
+//	fedisum accounts [-host H] [-limit 100]
+//	fedisum accounts show @user@host
+//	                 requesters: api, tokens and devices, sessions, daily
+//	                 hour, last run, runs in the last 24h; show adds each
+//	                 device token (label and times, never the token) and the
+//	                 recent runs.
 package main
 
 import (
