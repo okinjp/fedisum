@@ -78,6 +78,10 @@
 //	                 hour, last run, runs in the last 24h; show adds each
 //	                 device token (label and times, never the token) and the
 //	                 recent runs.
+//	fedisum hosts    [-since 24h]
+//	                 per server: accounts by api, passive requesters, OAuth
+//	                 app registered, runs done / failed and the error rate,
+//	                 and whether allowed_hosts lets it in.
 package main
 
 import (

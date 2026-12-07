@@ -222,6 +222,12 @@ func registerAdmin(cmd string, fs *flag.FlagSet) adminBuild {
 			}
 			return nil, 0, errors.New("usage: fedisum accounts [-host H] [-limit N] | fedisum accounts show @user@host")
 		}
+	case "hosts":
+		since := fs.Duration("since", 24*time.Hour, "window of the run outcomes")
+		return func(ctx context.Context, e *admin.Env, pos []string) (admin.Report, int, error) {
+			r, err := admin.BuildHosts(ctx, e, *since)
+			return r, 0, err
+		}
 	}
 	return nil
 }
