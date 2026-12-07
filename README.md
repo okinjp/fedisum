@@ -6,13 +6,14 @@ fedisum の要約(map / reduce)に使う LLM とプロバイダの検証結果�
 - **CI 対象外**です。`.gitlab-ci.yml` で `workflow: rules: - when: never` にしています。main へはマージしません。
 - 価格や無料枠は調べた日時点のものです。推定値は「推定」と書いています。
 
-## 現在の結論(2026-12-07)
+## 現在の結論(2026-12-08 更新)
 - 背景: Mistral の無料 API は 2027-01-01 から 402(code 2314)になる。
 - **主: Groq 無料枠の qwen3.8-27b**。網羅 100%・最速。ただし TPM 8K / TPD 200K がきつく 429 が出やすい。
 - **控え(無料)**: gemma-4-26b(Workers AI 無料枠)。JSON は安定、見出しは粗め。OpenRouter の無料モデルは 429・推論必須で実用外(2026-12-08)。
 - **控え(有料)**: Mistral ministral-8b 従量(鍵に支出上限)。品質は 14b と同等以上で $0.15/M。
 - 2026-12-08 追記: **有料の候補に Synthetic Go($9/月)の DeepSeek V4.1 Flash**。12/6 の条件で網羅 99〜100%、学習なし・保存なし。1000 ノート/回で週約 370 回分(推定、週の枠の実測から)。採否は未決定。
 - 残高・無料枠が尽きたときの 402 は長期停止として扱う改修を提案中。
+- **決定(2026-12-08、おき)**: 有料は **DeepSeek V4.1 Flash を基本**にする。Synthetic Go を目一杯使い、あふれた分は NanoGPT 従量の同じモデル(ZDR 固定)へ。**gpt-oss-120b(Synthetic)はユーザー急増時のピンチヒッター**。詳細は [proposals/2026-12-08-budget-aware-routing.md](proposals/2026-12-08-budget-aware-routing.md)。
 - 2026-12-08 追記: 控えの有料候補に NanoGPT 従量(ZDR 固定)の DeepSeek Flash / qwen3.8-27b。残量を見て Synthetic → NanoGPT → 無料枠と切り替える案を [proposals/2026-12-08-budget-aware-routing.md](proposals/2026-12-08-budget-aware-routing.md) に置いた(提案)。
 
 ## 目次
