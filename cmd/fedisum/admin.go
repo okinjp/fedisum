@@ -168,6 +168,22 @@ func registerAdmin(cmd string, fs *flag.FlagSet) adminBuild {
 			}
 			return s, s.ExitCode, nil
 		}
+	case "runs":
+		o := admin.RunsOptions{}
+		fs.DurationVar(&o.Since, "since", 24*time.Hour, "list runs that ended this far back (unfinished runs are always listed)")
+		fs.StringVar(&o.State, "state", "", "only runs in this state: unfinished, done, failed, or a step (mapping, ...)")
+		fs.IntVar(&o.Limit, "limit", 50, "at most this many runs")
+		return func(ctx context.Context, e *admin.Env, pos []string) (admin.Report, int, error) {
+			switch {
+			case len(pos) == 0:
+				r, err := admin.BuildRuns(ctx, e, o)
+				return r, 0, err
+			case pos[0] == "show" && len(pos) == 2:
+				r, err := admin.BuildRunDetail(ctx, e, pos[1])
+				return r, 0, err
+			}
+			return nil, 0, errors.New("usage: fedisum runs [-since 24h] [-state S] [-limit N] | fedisum runs show RUN_ID")
+		}
 	}
 	return nil
 }

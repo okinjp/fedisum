@@ -296,8 +296,9 @@ func (s *Store) FinishedOutcomes(ctx context.Context, sinceMs int64) ([]OwnerOut
 
 // ChunkInfo is one map chunk's progress (no note ids, no result).
 type ChunkInfo struct {
-	Idx, Notes int
-	State      string
+	Idx   int    `json:"idx"`
+	State string `json:"state"`
+	Notes int    `json:"notes"`
 }
 
 // RunChunks lists a run's chunks with the number of notes in each.

@@ -60,6 +60,10 @@
 //	                 [-stuck-warn 1h] [-stuck-crit 6h] [-queue-warn 0] [-queue-crit 0]
 //	                 the whole picture; exit 0 ok, 1 warn, 2 crit (also when
 //	                 the database cannot be read). 0 turns a threshold off.
+//	fedisum runs     [-since 24h] [-state unfinished|done|failed|STEP] [-limit 50]
+//	fedisum runs show RUN_ID
+//	                 runs: owner, kind, step, attempts, time taken, error
+//	                 kind; show adds the chunk and followee progress.
 package main
 
 import (
