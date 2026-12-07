@@ -58,3 +58,8 @@
 ## 12/7 の推定との違い
 - 12/7 の机上試算(TokenWatt qwen27b、約 85 人)より実測では少なめ(約 58 人、推定)。出力トークンが想定より多かったため。
 - 1 回だけの測定。プロバイダごとの単価・ZDR 表記は 2026-12-08 時点の NanoGPT providers API による。
+
+## 追記(2026-12-08 03:3x):gpt-oss@coreweave が崩れた理由の切り分け
+- コンテキスト長は原因ではない(推定)。coreweave は maxInputTokens 131072。入力 prompt_tokens も Synthetic・さくらとほぼ同じ(A 7403 対 7385)で、切り詰めの形跡はない。
+- 差は推論の有無。coreweave は推論の文字数が全件 0 で、出力も短い(A 164 tok)。B の 2 件は `json_object` のまま空白と改行を 3000 tok まで出し続けて length になった。Synthetic とさくらは推論 200〜1600 文字を出したうえで正常に終わっている。
+- 仮説(未検証):coreweave(fp4)は reasoning_effort low を無視しているか、推論を出さずに JSON 制約付きの生成に入っている。
