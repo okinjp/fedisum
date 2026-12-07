@@ -1,0 +1,60 @@
+{
+  "name": "mastodon-misskey-scopes",
+  "description": "Mastodon API で判定されるホストのメタデータが Misskey の scope だけ(read:account など、read・write なし、S256 あり)。Mastodon 側では使えないメタデータとして扱い、/api/v2/instance を尋ねて段階 v2・慣例パス(PKCE なし)。oauth_metadata は yes のまま(4 節)",
+  "responses": {
+    "GET /api/v1/timelines/home": {
+      "status": 401,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":\"The access token is invalid\"}"
+    },
+    "GET /.well-known/oauth-authorization-server": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"issuer\":\"https://{host}\",\"authorization_endpoint\":\"https://{host}/oauth/authorize\",\"token_endpoint\":\"https://{host}/oauth/token\",\"scopes_supported\":[\"read:account\",\"write:account\",\"read:notifications\",\"write:notes\"],\"response_types_supported\":[\"code\"],\"code_challenge_methods_supported\":[\"S256\"]}"
+    },
+    "GET /api/v2/instance": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"domain\":\"{host}\",\"version\":\"4.2.0 (compatible; Example)\",\"configuration\":{}}"
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "mastodon",
+    "auth": "mastodon-oauth",
+    "oauth_metadata": true,
+    "pkce_s256": false,
+    "undetermined": false,
+    "reason": "",
+    "mastodon_stage": "v2",
+    "redirect_to": "",
+    "software": "",
+    "version": "",
+    "oauth": {
+      "source": "convention",
+      "authorization_endpoint": "https://{host}/oauth/authorize",
+      "token_endpoint": "https://{host}/oauth/token",
+      "registration_endpoint": "https://{host}/api/v1/apps",
+      "pkce_s256": false
+    },
+    "info": {
+      "mastodon_version": "4.2.0 (compatible; Example)"
+    },
+    "probes": {
+      "misskey_htl": "no",
+      "mastodon_htl": "yes",
+      "oauth_metadata": "yes",
+      "v2_instance": "yes"
+    },
+    "requests": [
+      "POST /api/notes/timeline",
+      "GET /api/v1/timelines/home",
+      "GET /.well-known/oauth-authorization-server",
+      "GET /api/v2/instance"
+    ]
+  }
+}

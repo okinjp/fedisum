@@ -1,21 +1,57 @@
 {
   "name": "pleroma",
-  "description": "現行の Pleroma 風(調査で /api/v2/instance に 200): HTL 403 JSON、メタデータ 404、v2 instance は Mastodon 互換の版を名乗り api_versions なし。段階 v2、慣例のエンドポイント。版の文字列は調査の「2.7.2 (compatible; Pleroma …)」に合わせた仮の値",
+  "description": "現行の Pleroma 2.12.0(2026-12-04 公開の最新リリース。2026-12-08 の実測): Misskey パスは 404 JSON、HTL は 403 JSON(Invalid credentials.)、メタデータの場所は 200 text/html(Pleroma FE の SPA)で no、/api/v2/instance は 200 で版は「2.7.2 (compatible; Pleroma 2.12.0)」、api_versions なし。段階 v2、慣例のエンドポイント。/api/v2/instance は Pleroma 2.7.0 で入った(CHANGELOG)。2.10.2 の別の 1 台も同じ形。SPA の HTML は骨組みだけに縮め、NodeInfo の metadata(サーバー名・説明・管理者)と v2 instance の title・説明・連絡先・pleroma 拡張・VAPID 鍵などは削った(configuration は statuses・accounts・polls だけ残した)",
+  "options": {
+    "nodeinfo": true
+  },
   "responses": {
+    "GET /.well-known/nodeinfo": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"links\":[{\"rel\":\"http://nodeinfo.diaspora.software/ns/schema/2.0\",\"href\":\"https://{host}/nodeinfo/2.0.json\"},{\"rel\":\"http://nodeinfo.diaspora.software/ns/schema/2.1\",\"href\":\"https://{host}/nodeinfo/2.1.json\"}]}",
+      "headers": {
+        "Cache-Control": "max-age=0, private, must-revalidate"
+      }
+    },
+    "GET /.well-known/oauth-authorization-server": {
+      "status": 200,
+      "content_type": "text/html; charset=utf-8",
+      "body": "<!DOCTYPE html><html lang=en><head><meta charset=utf-8><title>Pleroma</title></head><body><noscript>To use Pleroma, please enable JavaScript.</noscript><div id=app></div></body></html>",
+      "headers": {
+        "Cache-Control": "max-age=0, private, must-revalidate"
+      }
+    },
     "GET /api/v1/timelines/home": {
       "status": 403,
       "content_type": "application/json; charset=utf-8",
-      "body": "{\"error\":\"Invalid credentials.\"}"
-    },
-    "GET /.well-known/oauth-authorization-server": {
-      "status": 404,
-      "content_type": "application/json; charset=utf-8",
-      "body": "{\"error\":\"Not found\"}"
+      "body": "{\"error\":\"Invalid credentials.\"}",
+      "headers": {
+        "Cache-Control": "max-age=0, private, must-revalidate"
+      }
     },
     "GET /api/v2/instance": {
       "status": 200,
       "content_type": "application/json; charset=utf-8",
-      "body": "{\"domain\":\"{host}\",\"title\":\"pleroma\",\"version\":\"2.7.2 (compatible; Pleroma 2.7.0)\",\"configuration\":{\"statuses\":{\"max_characters\":5000}}}"
+      "body": "{\"version\":\"2.7.2 (compatible; Pleroma 2.12.0)\",\"domain\":\"{host}\",\"source_url\":\"https://git.pleroma.social/pleroma/pleroma\",\"configuration\":{\"statuses\":{\"max_media_attachments\":1000,\"characters_reserved_per_url\":0,\"max_characters\":60000},\"accounts\":{\"max_pinned_statuses\":2,\"max_featured_tags\":0,\"max_profile_fields\":50,\"profile_field_name_limit\":512,\"profile_field_value_limit\":2048},\"polls\":{\"max_expiration\":31536000,\"max_options\":20,\"min_expiration\":0,\"max_characters_per_option\":200}}}",
+      "headers": {
+        "Cache-Control": "max-age=0, private, must-revalidate"
+      }
+    },
+    "GET /nodeinfo/2.1.json": {
+      "status": 200,
+      "content_type": "application/json; profile=\"http://nodeinfo.diaspora.software/ns/schema/2.1#\"; charset=utf-8",
+      "body": "{\"version\":\"2.1\",\"protocols\":[\"activitypub\"],\"usage\":{\"users\":{\"total\":1524,\"activeHalfyear\":33,\"activeMonth\":17},\"localPosts\":141235},\"services\":{\"inbound\":[],\"outbound\":[]},\"software\":{\"name\":\"pleroma\",\"version\":\"2.12.0\",\"repository\":\"https://git.pleroma.social/pleroma/pleroma\"},\"openRegistrations\":false}",
+      "headers": {
+        "Cache-Control": "max-age=0, private, must-revalidate"
+      }
+    },
+    "POST /api/notes/timeline": {
+      "status": 404,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"errors\":{\"detail\":\"Page not found\"}}",
+      "headers": {
+        "Cache-Control": "max-age=0, private, must-revalidate"
+      }
     }
   },
   "default": {
@@ -32,8 +68,8 @@
     "reason": "",
     "mastodon_stage": "v2",
     "redirect_to": "",
-    "software": "",
-    "version": "",
+    "software": "pleroma",
+    "version": "2.12.0",
     "oauth": {
       "source": "convention",
       "authorization_endpoint": "https://{host}/oauth/authorize",
@@ -42,11 +78,29 @@
       "pkce_s256": false
     },
     "info": {
-      "mastodon_version": "2.7.2 (compatible; Pleroma 2.7.0)"
+      "software": {
+        "name": "pleroma",
+        "version": "2.12.0",
+        "repository": "https://git.pleroma.social/pleroma/pleroma"
+      },
+      "protocols": [
+        "activitypub"
+      ],
+      "open_registrations": false,
+      "usage": {
+        "users": {
+          "total": 1524,
+          "activeMonth": 17
+        },
+        "localPosts": 141235
+      },
+      "mastodon_version": "2.7.2 (compatible; Pleroma 2.12.0)",
+      "nodeinfo_checked_at": "2026-12-06T00:00:00Z"
     },
     "probes": {
-      "misskey_htl": "no",
       "mastodon_htl": "yes",
+      "misskey_htl": "no",
+      "nodeinfo": "yes",
       "oauth_metadata": "no",
       "v2_instance": "yes"
     },
@@ -54,7 +108,9 @@
       "POST /api/notes/timeline",
       "GET /api/v1/timelines/home",
       "GET /.well-known/oauth-authorization-server",
-      "GET /api/v2/instance"
+      "GET /api/v2/instance",
+      "GET /.well-known/nodeinfo",
+      "GET /nodeinfo/2.1.json"
     ]
   }
 }

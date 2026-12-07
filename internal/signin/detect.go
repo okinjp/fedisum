@@ -172,14 +172,14 @@ func (r *run) mastodonRest(pr map[string]string, meta **oauthMeta) {
 	if _, ok := pr[ProbeOAuthMeta]; !ok {
 		r.step(pr, ProbeOAuthMeta, func() string { v, m := r.oauthMeta(); *meta = m; return v })
 	}
-	if pr[ProbeOAuthMeta] != yes {
+	if pr[ProbeOAuthMeta] != yes || *meta == nil || !(*meta).mastodon {
 		r.step(pr, ProbeV2Instance, r.v2Instance)
 	}
 }
 
 func mastodonOAuth(host string, pr map[string]string, meta *oauthMeta) *OAuth {
 	var o *OAuth
-	if pr[ProbeOAuthMeta] == yes && meta != nil {
+	if pr[ProbeOAuthMeta] == yes && meta != nil && meta.mastodon {
 		o = &OAuth{Source: "metadata", AuthorizationEndpoint: meta.auth, TokenEndpoint: meta.token,
 			RegistrationEndpoint: meta.apps, RevocationEndpoint: meta.revoke, Scopes: meta.scopes, PKCES256: meta.pkce}
 		if o.RegistrationEndpoint == "" {
@@ -391,6 +391,12 @@ type oauthMeta struct {
 	auth, token, apps, revoke string
 	scopes                    []string
 	pkce                      bool
+	// mastodon: usable on the Mastodon side (fediprobe spec section 4).
+	// Sharkey forks publish Misskey OAuth2 metadata (only Misskey scopes
+	// like read:account) at the same place; Mastodon scopes would not
+	// pass there, so such metadata counts as absent for Mastodon.
+	// No scopes listed at all is no evidence either way: usable.
+	mastodon bool
 }
 
 func (r *run) oauthMeta() (string, *oauthMeta) {
@@ -425,6 +431,17 @@ func (r *run) oauthMeta() (string, *oauthMeta) {
 		}
 	}
 	m.scopes = strs(raw.Scopes, scopesLimit)
+	m.mastodon = true
+	if a, ok := raw.Scopes.([]any); ok {
+		any, rw := false, false
+		for _, x := range a {
+			if s, ok := x.(string); ok {
+				any = true
+				rw = rw || s == "read" || s == "write"
+			}
+		}
+		m.mastodon = !any || rw
+	}
 	return yes, m
 }
 

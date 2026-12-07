@@ -1,0 +1,88 @@
+{
+  "name": "groundpolis-milkey",
+  "description": "Groundpolis Milkey 2022.07.03-milkey-3.8(2026-12-07 の実測、探索コマンド): HTL 401 JSON と MiAuth で決まる。also_mastodon で Mastodon 側も確かめたが、/api/v1/timelines/home は text/plain の 404 で secondary なし。NodeInfo は 2.0 だけ。確かめたのは 1 台(FediDB には無く、mi.okin-jp.net の federation/instances から)",
+  "options": {
+    "nodeinfo": true,
+    "also_mastodon": true
+  },
+  "responses": {
+    "GET /.well-known/nodeinfo": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"links\":[{\"rel\":\"http://nodeinfo.diaspora.software/ns/schema/2.0\",\"href\":\"https://{host}/nodeinfo/2.0\"}]}"
+    },
+    "GET /api/v1/timelines/home": {
+      "status": 404,
+      "content_type": "text/plain; charset=utf-8",
+      "body": "Not Found",
+      "headers": {
+        "Cache-Control": "private, max-age=0, must-revalidate"
+      }
+    },
+    "GET /nodeinfo/2.0": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"version\":\"2.0\",\"software\":{\"name\":\"groundpolis-milkey\",\"version\":\"2022.07.03-milkey-3.8\"},\"protocols\":[\"activitypub\"],\"services\":{\"inbound\":[],\"outbound\":[\"atom1.0\",\"rss2.0\"]},\"openRegistrations\":true,\"usage\":{\"users\":{}}}",
+      "headers": {
+        "Cache-Control": "public, max-age=600"
+      }
+    },
+    "POST /api/miauth/{uuid}/check": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"ok\":false}",
+      "headers": {
+        "Cache-Control": "private, max-age=0, must-revalidate"
+      }
+    },
+    "POST /api/notes/timeline": {
+      "status": 401,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":{\"message\":\"Credential required.\",\"code\":\"CREDENTIAL_REQUIRED\",\"id\":\"1384574d-a912-4b81-8601-c7b1c4085df1\",\"kind\":\"client\"}}",
+      "headers": {
+        "Cache-Control": "private, max-age=0, must-revalidate"
+      }
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "misskey",
+    "auth": "miauth",
+    "oauth_metadata": false,
+    "pkce_s256": false,
+    "undetermined": false,
+    "reason": "",
+    "mastodon_stage": "",
+    "redirect_to": "",
+    "software": "groundpolis-milkey",
+    "version": "2022.07.03-milkey-3.8",
+    "info": {
+      "software": {
+        "name": "groundpolis-milkey",
+        "version": "2022.07.03-milkey-3.8"
+      },
+      "protocols": [
+        "activitypub"
+      ],
+      "open_registrations": true,
+      "nodeinfo_checked_at": "2026-12-06T00:00:00Z"
+    },
+    "probes": {
+      "mastodon_htl": "no",
+      "miauth": "yes",
+      "misskey_htl": "yes",
+      "nodeinfo": "yes"
+    },
+    "requests": [
+      "POST /api/notes/timeline",
+      "POST /api/miauth/{uuid}/check",
+      "GET /api/v1/timelines/home",
+      "GET /.well-known/nodeinfo",
+      "GET /nodeinfo/2.0"
+    ]
+  }
+}

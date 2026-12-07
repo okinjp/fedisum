@@ -1,0 +1,96 @@
+{
+  "name": "yojo-art",
+  "description": "yojo-art 1.12.0(CherryPick のフォーク、2026-12-07 の実測、探索コマンド): HTL 401 JSON と MiAuth で決まる。also_mastodon で Mastodon 側も確かめたが、/api/v1/timelines/home は Misskey 形式の 404 JSON(UNKNOWN_API_ENDPOINT)で secondary なし。3 台(1.10.0・1.12.0)とも同じ。NodeInfo の metadata(サーバー名・説明・管理者)は削った",
+  "options": {
+    "nodeinfo": true,
+    "also_mastodon": true
+  },
+  "responses": {
+    "GET /.well-known/nodeinfo": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"links\":[{\"rel\":\"http://nodeinfo.diaspora.software/ns/schema/2.1\",\"href\":\"https://{host}/nodeinfo/2.1\"},{\"rel\":\"http://nodeinfo.diaspora.software/ns/schema/2.0\",\"href\":\"https://{host}/nodeinfo/2.0\"}]}"
+    },
+    "GET /api/v1/timelines/home": {
+      "status": 404,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":{\"message\":\"Unknown API endpoint.\",\"code\":\"UNKNOWN_API_ENDPOINT\",\"id\":\"2ca3b769-540a-4f08-9dd5-b5a825b6d0f1\",\"kind\":\"client\"}}",
+      "headers": {
+        "Cache-Control": "private, max-age=0, must-revalidate"
+      }
+    },
+    "GET /nodeinfo/2.1": {
+      "status": 200,
+      "content_type": "application/json; profile=\"http://nodeinfo.diaspora.software/ns/schema/2.1#\"; charset=utf-8",
+      "body": "{\"version\":\"2.1\",\"software\":{\"name\":\"yojo-art\",\"version\":\"1.12.0\",\"basedMisskeyVersion\":\"2026.10.0\",\"basedCherrypickVersion\":\"4.17.0\",\"homepage\":\"https://github.com/yojo-art/cherrypick\",\"repository\":\"https://github.com/yojo-art/cherrypick\"},\"protocols\":[\"activitypub\"],\"services\":{\"inbound\":[],\"outbound\":[\"atom1.0\",\"rss2.0\"]},\"openRegistrations\":false,\"usage\":{\"users\":{\"total\":27,\"activeHalfyear\":null,\"activeMonth\":null},\"localPosts\":14943,\"localComments\":0}}",
+      "headers": {
+        "Cache-Control": "public, max-age=600"
+      }
+    },
+    "POST /api/miauth/{uuid}/check": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"ok\":false}",
+      "headers": {
+        "Cache-Control": "private, max-age=0, must-revalidate"
+      }
+    },
+    "POST /api/notes/timeline": {
+      "status": 401,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":{\"message\":\"Credential required.\",\"code\":\"CREDENTIAL_REQUIRED\",\"id\":\"1384574d-a912-4b81-8601-c7b1c4085df1\",\"kind\":\"client\"}}",
+      "headers": {
+        "Cache-Control": "private, max-age=0, must-revalidate"
+      }
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "misskey",
+    "auth": "miauth",
+    "oauth_metadata": false,
+    "pkce_s256": false,
+    "undetermined": false,
+    "reason": "",
+    "mastodon_stage": "",
+    "redirect_to": "",
+    "software": "yojo-art",
+    "version": "1.12.0",
+    "info": {
+      "software": {
+        "name": "yojo-art",
+        "version": "1.12.0",
+        "repository": "https://github.com/yojo-art/cherrypick",
+        "homepage": "https://github.com/yojo-art/cherrypick"
+      },
+      "protocols": [
+        "activitypub"
+      ],
+      "open_registrations": false,
+      "usage": {
+        "users": {
+          "total": 27
+        },
+        "localPosts": 14943
+      },
+      "nodeinfo_checked_at": "2026-12-06T00:00:00Z"
+    },
+    "probes": {
+      "mastodon_htl": "no",
+      "miauth": "yes",
+      "misskey_htl": "yes",
+      "nodeinfo": "yes"
+    },
+    "requests": [
+      "POST /api/notes/timeline",
+      "POST /api/miauth/{uuid}/check",
+      "GET /api/v1/timelines/home",
+      "GET /.well-known/nodeinfo",
+      "GET /nodeinfo/2.1"
+    ]
+  }
+}

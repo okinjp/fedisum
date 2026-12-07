@@ -1,6 +1,6 @@
 {
   "name": "pleroma-old",
-  "description": "古い Pleroma 系(v2 instance 無し)を模す、段階 v1 の Mastodon 互換: HTL 403 JSON、メタデータも /api/v2/instance も無い。慣例のエンドポイント、PKCE なし(現行の Pleroma は v2 instance に答える: pleroma)",
+  "description": "古い Pleroma 系(v2 instance 無し)を模す、段階 v1 の Mastodon 互換の作例: HTL 403 JSON、メタデータも /api/v2/instance も無い。慣例のエンドポイント、PKCE なし(実測は pleroma-2-5・akkoma。/api/v2/instance は Pleroma 2.7.0 で入り、現行の Pleroma は v2 に答える: pleroma)",
   "responses": {
     "GET /api/v1/timelines/home": {
       "status": 403,

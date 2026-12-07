@@ -1,0 +1,125 @@
+{
+  "name": "letter",
+  "description": "letter 0.1(1〜2 人用の Rails 実装、2026-12-07 の実測、探索コマンド): Misskey パスは 404 JSON、HTL 401 JSON、メタデータは 404 JSON、v2 instance は「4.5.0 (compatible; letter 0.1)」と api_versions.mastodon 7。段階 v2、慣例のエンドポイント。確かめたのは 1 台。v2 instance の管理者アカウント・連絡先・説明・サムネイル・VAPID 鍵・添付の設定と、NodeInfo の metadata(サーバー名・説明・管理者)は削った",
+  "options": {
+    "nodeinfo": true,
+    "also_mastodon": true
+  },
+  "responses": {
+    "GET /.well-known/nodeinfo": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"links\":[{\"rel\":\"http://nodeinfo.diaspora.software/ns/schema/2.1\",\"href\":\"https://{host}/nodeinfo/2.1\"}]}",
+      "headers": {
+        "Cache-Control": "max-age=0, private, must-revalidate",
+        "ETag": "W/\"37531fdb9452ed51ad4bac0b04c0ccc9\""
+      }
+    },
+    "GET /.well-known/oauth-authorization-server": {
+      "status": 404,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":\"Not Found\"}",
+      "headers": {
+        "Cache-Control": "no-cache"
+      }
+    },
+    "GET /api/v1/timelines/home": {
+      "status": 401,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":\"This action requires authentication\"}",
+      "headers": {
+        "Cache-Control": "no-store"
+      }
+    },
+    "GET /api/v2/instance": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"domain\":\"{host}\",\"title\":\"letter\",\"version\":\"4.5.0 (compatible; letter 0.1)\",\"source_url\":\"https://github.com/riq0h/letter\",\"languages\":[\"ja\",\"en\"],\"configuration\":{\"urls\":{\"streaming\":\"wss://{host}\"},\"accounts\":{\"max_featured_tags\":10,\"max_note_length\":500,\"max_display_name_length\":30},\"statuses\":{\"max_characters\":9999,\"max_media_attachments\":16,\"characters_reserved_per_url\":23},\"polls\":{\"max_options\":4,\"max_characters_per_option\":50,\"min_expiration\":300,\"max_expiration\":2629746}},\"registrations\":{\"enabled\":false,\"approval_required\":false,\"message\":null},\"rules\":[],\"api_versions\":{\"mastodon\":7}}",
+      "headers": {
+        "Cache-Control": "no-store",
+        "ETag": "W/\"542d0e72a687d3a811bb340c3d4dd90e\""
+      }
+    },
+    "GET /nodeinfo/2.1": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"version\":\"2.1\",\"software\":{\"name\":\"letter\",\"version\":\"0.1\",\"homepage\":\"https://github.com/riq0h/letter\",\"repository\":\"https://github.com/riq0h/letter\"},\"protocols\":[\"activitypub\"],\"services\":{\"outbound\":[],\"inbound\":[]},\"usage\":{\"users\":{\"total\":2,\"activeMonth\":0,\"activeHalfyear\":0},\"localPosts\":6321,\"localComments\":168},\"openRegistrations\":false}",
+      "headers": {
+        "Cache-Control": "max-age=3600",
+        "ETag": "W/\"bba20a00b5e837f56c4b76fc32e94453\""
+      }
+    },
+    "POST /api/notes/timeline": {
+      "status": 404,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":\"Not Found\"}",
+      "headers": {
+        "Cache-Control": "no-cache"
+      }
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "mastodon",
+    "auth": "mastodon-oauth",
+    "oauth_metadata": false,
+    "pkce_s256": false,
+    "undetermined": false,
+    "reason": "",
+    "mastodon_stage": "v2",
+    "mastodon_api_version": 7,
+    "redirect_to": "",
+    "software": "letter",
+    "version": "0.1",
+    "oauth": {
+      "source": "convention",
+      "authorization_endpoint": "https://{host}/oauth/authorize",
+      "token_endpoint": "https://{host}/oauth/token",
+      "registration_endpoint": "https://{host}/api/v1/apps",
+      "pkce_s256": false
+    },
+    "info": {
+      "software": {
+        "name": "letter",
+        "version": "0.1",
+        "repository": "https://github.com/riq0h/letter",
+        "homepage": "https://github.com/riq0h/letter"
+      },
+      "protocols": [
+        "activitypub"
+      ],
+      "open_registrations": false,
+      "usage": {
+        "users": {
+          "total": 2,
+          "activeMonth": 0
+        },
+        "localPosts": 6321
+      },
+      "mastodon_version": "4.5.0 (compatible; letter 0.1)",
+      "api_versions": {
+        "mastodon": 7
+      },
+      "nodeinfo_checked_at": "2026-12-06T00:00:00Z"
+    },
+    "probes": {
+      "mastodon_htl": "yes",
+      "misskey_htl": "no",
+      "nodeinfo": "yes",
+      "oauth_metadata": "no",
+      "v2_instance": "yes"
+    },
+    "requests": [
+      "POST /api/notes/timeline",
+      "GET /api/v1/timelines/home",
+      "GET /.well-known/oauth-authorization-server",
+      "GET /api/v2/instance",
+      "GET /.well-known/nodeinfo",
+      "GET /nodeinfo/2.1"
+    ]
+  }
+}

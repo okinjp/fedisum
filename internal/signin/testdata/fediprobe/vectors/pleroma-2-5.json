@@ -1,0 +1,115 @@
+{
+  "name": "pleroma-2-5",
+  "description": "Pleroma 2.5.0(/api/v2/instance が入る 2.7.0 より前。2026-12-08 の実測、探索コマンド): Misskey パスは 404 JSON、HTL は 403 JSON(Invalid credentials.)、メタデータの場所は 200 text/html(管理者の案内ページ)で no、/api/v2/instance は 404 JSON(Not implemented)。段階 v1、慣例のエンドポイント(作例 pleroma-old の実測版)。案内ページの HTML は骨組みだけに縮め、NodeInfo の metadata(サーバー名・説明・管理者・連合の設定)は削った",
+  "options": {
+    "nodeinfo": true
+  },
+  "responses": {
+    "GET /.well-known/nodeinfo": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"links\":[{\"href\":\"https://{host}/nodeinfo/2.0.json\",\"rel\":\"http://nodeinfo.diaspora.software/ns/schema/2.0\"},{\"href\":\"https://{host}/nodeinfo/2.1.json\",\"rel\":\"http://nodeinfo.diaspora.software/ns/schema/2.1\"}]}",
+      "headers": {
+        "Cache-Control": "max-age=0, private, must-revalidate"
+      }
+    },
+    "GET /.well-known/oauth-authorization-server": {
+      "status": 200,
+      "content_type": "text/html; charset=utf-8",
+      "body": "<!DOCTYPE html><html><head><title>pleroma</title></head><body><main><p>This is a pleroma instance.</p></main></body></html>",
+      "headers": {
+        "Cache-Control": "max-age=0, private, must-revalidate"
+      }
+    },
+    "GET /api/v1/timelines/home": {
+      "status": 403,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":\"Invalid credentials.\"}",
+      "headers": {
+        "Cache-Control": "max-age=0, private, must-revalidate"
+      }
+    },
+    "GET /api/v2/instance": {
+      "status": 404,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":\"Not implemented\"}",
+      "headers": {
+        "Cache-Control": "max-age=0, private, must-revalidate"
+      }
+    },
+    "GET /nodeinfo/2.1.json": {
+      "status": 200,
+      "content_type": "application/json; profile=http://nodeinfo.diaspora.software/ns/schema/2.0#; charset=utf-8",
+      "body": "{\"openRegistrations\":true,\"protocols\":[\"activitypub\"],\"services\":{\"inbound\":[],\"outbound\":[]},\"software\":{\"name\":\"pleroma\",\"repository\":\"https://git.pleroma.social/pleroma/pleroma\",\"version\":\"2.5.0\"},\"usage\":{\"localPosts\":95057,\"users\":{\"activeHalfyear\":192,\"activeMonth\":47,\"total\":1214}},\"version\":\"2.1\"}",
+      "headers": {
+        "Cache-Control": "max-age=0, private, must-revalidate"
+      }
+    },
+    "POST /api/notes/timeline": {
+      "status": 404,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"errors\":{\"detail\":\"Page not found\"}}",
+      "headers": {
+        "Cache-Control": "max-age=0, private, must-revalidate"
+      }
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "mastodon",
+    "auth": "mastodon-oauth",
+    "oauth_metadata": false,
+    "pkce_s256": false,
+    "undetermined": false,
+    "reason": "",
+    "mastodon_stage": "v1",
+    "redirect_to": "",
+    "software": "pleroma",
+    "version": "2.5.0",
+    "oauth": {
+      "source": "convention",
+      "authorization_endpoint": "https://{host}/oauth/authorize",
+      "token_endpoint": "https://{host}/oauth/token",
+      "registration_endpoint": "https://{host}/api/v1/apps",
+      "pkce_s256": false
+    },
+    "info": {
+      "software": {
+        "name": "pleroma",
+        "version": "2.5.0",
+        "repository": "https://git.pleroma.social/pleroma/pleroma"
+      },
+      "protocols": [
+        "activitypub"
+      ],
+      "open_registrations": true,
+      "usage": {
+        "users": {
+          "total": 1214,
+          "activeMonth": 47
+        },
+        "localPosts": 95057
+      },
+      "nodeinfo_checked_at": "2026-12-06T00:00:00Z"
+    },
+    "probes": {
+      "mastodon_htl": "yes",
+      "misskey_htl": "no",
+      "nodeinfo": "yes",
+      "oauth_metadata": "no",
+      "v2_instance": "no"
+    },
+    "requests": [
+      "POST /api/notes/timeline",
+      "GET /api/v1/timelines/home",
+      "GET /.well-known/oauth-authorization-server",
+      "GET /api/v2/instance",
+      "GET /.well-known/nodeinfo",
+      "GET /nodeinfo/2.1.json"
+    ]
+  }
+}

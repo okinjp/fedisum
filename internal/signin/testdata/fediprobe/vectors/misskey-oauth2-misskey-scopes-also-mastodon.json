@@ -1,0 +1,94 @@
+{
+  "name": "misskey-oauth2-misskey-scopes-also-mastodon",
+  "description": "Misskey 系で MiAuth が無く、メタデータは S256 あり・Misskey の scope だけ(read:account など)・登録先なし。Misskey 側はこのメタデータで misskey-oauth2(Misskey 側の採用条件は scope を見ない)。also_mastodon の Mastodon 側は scopes_supported に read・write が無いのでメタデータを使わず、/api/v2/instance から段階 v2・慣例パスの secondary になる(4 節)。主の oauth と secondary の oauth は別物",
+  "options": {
+    "also_mastodon": true
+  },
+  "responses": {
+    "POST /api/notes/timeline": {
+      "status": 401,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":{\"message\":\"Credential required.\",\"code\":\"CREDENTIAL_REQUIRED\",\"id\":\"1384574d-e1e8-4b98-a8b8-c3b1d4f2e9a0\"}}"
+    },
+    "POST /api/miauth/{uuid}/check": {
+      "status": 404,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":{\"message\":\"Unknown API endpoint.\",\"code\":\"UNKNOWN_API_ENDPOINT\",\"id\":\"2ca3b769\"}}"
+    },
+    "GET /.well-known/oauth-authorization-server": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"issuer\":\"https://{host}\",\"authorization_endpoint\":\"https://{host}/oauth/authorize\",\"token_endpoint\":\"https://{host}/oauth/token\",\"scopes_supported\":[\"read:account\",\"write:account\",\"read:notifications\",\"write:notes\"],\"response_types_supported\":[\"code\"],\"code_challenge_methods_supported\":[\"S256\"]}"
+    },
+    "GET /api/v1/timelines/home": {
+      "status": 401,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"error\":\"The access token is invalid\"}"
+    },
+    "GET /api/v2/instance": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"domain\":\"{host}\",\"version\":\"4.2.0 (compatible; Example)\",\"configuration\":{}}"
+    }
+  },
+  "default": {
+    "status": 404,
+    "content_type": "text/html; charset=utf-8",
+    "body": "<!DOCTYPE html><html></html>"
+  },
+  "expect": {
+    "api": "misskey",
+    "auth": "misskey-oauth2",
+    "oauth_metadata": true,
+    "pkce_s256": true,
+    "undetermined": false,
+    "reason": "",
+    "mastodon_stage": "",
+    "redirect_to": "",
+    "software": "",
+    "version": "",
+    "secondary": {
+      "api": "mastodon",
+      "mastodon_stage": "v2",
+      "sign_in": [
+        "mastodon-oauth"
+      ],
+      "oauth": {
+        "source": "convention",
+        "authorization_endpoint": "https://{host}/oauth/authorize",
+        "token_endpoint": "https://{host}/oauth/token",
+        "registration_endpoint": "https://{host}/api/v1/apps",
+        "pkce_s256": false
+      }
+    },
+    "oauth": {
+      "source": "metadata",
+      "authorization_endpoint": "https://{host}/oauth/authorize",
+      "token_endpoint": "https://{host}/oauth/token",
+      "scopes": [
+        "read:account",
+        "write:account",
+        "read:notifications",
+        "write:notes"
+      ],
+      "pkce_s256": true
+    },
+    "info": {
+      "mastodon_version": "4.2.0 (compatible; Example)"
+    },
+    "probes": {
+      "misskey_htl": "yes",
+      "miauth": "no",
+      "oauth_metadata": "yes",
+      "mastodon_htl": "yes",
+      "v2_instance": "yes"
+    },
+    "requests": [
+      "POST /api/notes/timeline",
+      "POST /api/miauth/{uuid}/check",
+      "GET /.well-known/oauth-authorization-server",
+      "GET /api/v1/timelines/home",
+      "GET /api/v2/instance"
+    ]
+  }
+}

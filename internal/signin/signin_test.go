@@ -270,10 +270,10 @@ func runVector(t *testing.T, v vector) {
 	if res.RedirectTo != sub(e.RedirectTo) {
 		t.Errorf("redirect_to %q, want %q", res.RedirectTo, sub(e.RedirectTo))
 	}
-	// also_mastodon probes the Mastodon side of a Misskey host with MiAuth
-	// too (fediprobe's Secondary); Detect stops at MiAuth.
+	// also_mastodon probes the Mastodon side of a Misskey host too
+	// (fediprobe's Secondary); Detect stops at the Misskey verdict.
 	alsoOnly := func(k string) bool {
-		return v.Options["also_mastodon"] && res.Method == MethodMiAuth && res.Probes[k] == ""
+		return v.Options["also_mastodon"] && res.API == "misskey" && res.Probes[k] == ""
 	}
 	for k, x := range e.Probes {
 		if ours(map[string]string{ProbeMisskeyHTL: "POST /api/notes/timeline", ProbeMiAuth: "POST /api/miauth/{uuid}/check",
