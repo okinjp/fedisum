@@ -30,6 +30,12 @@ var ErrNoModelList = errors.New("provider has no model list")
 // served model is listed (Mistral still answers some legacy ids it no
 // longer lists), so "not listed" only means it may have been retired.
 func (p *Provider) CheckModel(ctx context.Context) (ModelInfo, error) {
+	return p.CheckModelWith(ctx, p.http)
+}
+
+// CheckModelWith is CheckModel sending the request with hc (fedisum doctor
+// passes a netguard client). It only lists models; nothing is generated.
+func (p *Provider) CheckModelWith(ctx context.Context, hc *http.Client) (ModelInfo, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(p.cfg.BaseURL, "/")+"/models", nil)
@@ -39,7 +45,7 @@ func (p *Provider) CheckModel(ctx context.Context) (ModelInfo, error) {
 	if p.apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+p.apiKey)
 	}
-	res, err := p.http.Do(req)
+	res, err := hc.Do(req)
 	if err != nil {
 		return ModelInfo{}, err
 	}

@@ -700,7 +700,12 @@ func (s *Store) DeleteWebSession(ctx context.Context, id string) error {
 // QuotaWindow and, when that reaches limit, when the next run is accepted
 // (0 otherwise). limit <= 0 means no cap: used is still counted.
 func (s *Store) QuotaUsage(ctx context.Context, ownerKey string, limit int) (used int, nextMs int64, err error) {
-	since := Now() - QuotaWindow.Milliseconds()
+	return s.QuotaUsageAt(ctx, ownerKey, limit, Now())
+}
+
+// QuotaUsageAt is QuotaUsage as of nowMs.
+func (s *Store) QuotaUsageAt(ctx context.Context, ownerKey string, limit int, nowMs int64) (used int, nextMs int64, err error) {
+	since := nowMs - QuotaWindow.Milliseconds()
 	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM run_quota WHERE owner_key=? AND counted=1 AND created_ms>=?`, ownerKey, since).Scan(&used); err != nil {
 		return 0, 0, err
 	}

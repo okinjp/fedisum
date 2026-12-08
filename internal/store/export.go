@@ -54,12 +54,15 @@ const MaintenanceMessageKey = "maintenance_message"
 var notExportedKeys = map[string]string{
 	MaintenanceKey:        "the freeze flag of the old server",
 	MaintenanceMessageKey: "the old server's maintenance message",
+	HeartbeatWorkKey:      "the old server's work loop heartbeat",
+	HeartbeatBotOKKey:     "the old server's last bot poll",
+	HeartbeatBotErrKey:    "the old server's last failed bot poll",
 }
 
 // localKeysCond is the WHERE that skips notExportedKeys; localKeys are its
 // arguments (in a fixed order).
 var (
-	localKeys     = []any{MaintenanceKey, MaintenanceMessageKey}
+	localKeys     = []any{MaintenanceKey, MaintenanceMessageKey, HeartbeatWorkKey, HeartbeatBotOKKey, HeartbeatBotErrKey}
 	localKeysCond = ` WHERE k NOT IN (` + strings.TrimSuffix(strings.Repeat("?,", len(localKeys)), ",") + `)`
 )
 

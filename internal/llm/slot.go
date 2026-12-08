@@ -209,21 +209,27 @@ func (s *Slot) Send(ctx context.Context, msgs []Message) (*Response, error) {
 	elapsed := time.Since(start)
 	var he *httpError
 	replied := err == nil || errors.As(err, &he) || errors.Is(err, ErrTruncated)
+	if he != nil && he.verdict != nil {
+		// Record the stop before the in-flight place is given back. The
+		// other order left a moment where the provider was free and not
+		// stopped yet, and a parallel map step reserved it again in
+		// between (TestParallelFailuresRedistributed: a provider answering
+		// 429 got a second chunk, 2026-12-08).
+		now := time.Now()
+		until, perr := p.lim.penalize(ctx, now, *he.verdict)
+		p.release(elapsed)
+		if perr != nil {
+			return nil, perr
+		}
+		s.c.logStop(p, he, until, now)
+		return nil, &SendError{Provider: p.cfg.Name, Err: err, Stopped: true, Until: until, Disabled: he.verdict.Kind == VerdictDisabled}
+	}
 	if replied {
 		p.release(elapsed)
 	} else {
 		p.release(0)
 	}
 	if err != nil {
-		if errors.As(err, &he) && he.verdict != nil {
-			now := time.Now()
-			until, perr := p.lim.penalize(ctx, now, *he.verdict)
-			if perr != nil {
-				return nil, perr
-			}
-			s.c.logStop(p, he, until, now)
-			return nil, &SendError{Provider: p.cfg.Name, Err: err, Stopped: true, Until: until, Disabled: he.verdict.Kind == VerdictDisabled}
-		}
 		// A failure the caller recovers from by trying another provider
 		// (5xx, timeout, a 400 the parser does not stop on) used to leave
 		// no trace at all unless every provider failed. One Info line:

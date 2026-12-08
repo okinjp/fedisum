@@ -188,6 +188,30 @@ type CleanupStats struct {
 // statement is idempotent. Zero durations take the defaults.
 func (s *Store) Cleanup(ctx context.Context, keep Retention) (CleanupStats, error) {
 	var st CleanupStats
+	keep = keep.withDefaults()
+	expired, err := s.ExpireRuns(ctx, keep.MaxRun)
+	st.RunsExpired = len(expired)
+	if err != nil {
+		return st, err
+	}
+	for _, x := range cleanupRules(Now(), keep) {
+		q := `DELETE FROM ` + x.table + ` WHERE ` + x.where
+		if x.set != "" {
+			q = `UPDATE ` + x.table + ` SET ` + x.set + ` WHERE ` + x.where
+		}
+		res, err := s.DB.ExecContext(ctx, q, x.args...)
+		if err != nil {
+			return st, err
+		}
+		if x.stat != nil {
+			k, _ := res.RowsAffected()
+			*x.stat(&st) += int(k)
+		}
+	}
+	return st, nil
+}
+
+func (keep Retention) withDefaults() Retention {
 	if keep.Result <= 0 {
 		keep.Result = DefaultResultKeep
 	}
@@ -197,62 +221,100 @@ func (s *Store) Cleanup(ctx context.Context, keep Retention) (CleanupStats, erro
 	if keep.RunMeta < keep.Result {
 		keep.RunMeta = keep.Result
 	}
-	expired, err := s.ExpireRuns(ctx, keep.MaxRun)
-	st.RunsExpired = len(expired)
-	if err != nil {
-		return st, err
+	if keep.MaxRun <= 0 {
+		keep.MaxRun = DefaultMaxRun
 	}
-	now := Now()
-	exec := func(n *int, q string, args ...any) error {
-		res, err := s.DB.ExecContext(ctx, q, args...)
-		if err != nil {
-			return err
-		}
-		if n != nil {
-			k, _ := res.RowsAffected()
-			*n += int(k)
-		}
-		return nil
-	}
+	return keep
+}
+
+// cleanupRule is one statement of Cleanup: DELETE FROM table WHERE where,
+// or UPDATE table SET set WHERE where. stat picks the CleanupStats counter
+// it adds to (nil: not counted). name is how gc -dry-run lists it.
+type cleanupRule struct {
+	name, table, set, where string
+	args                    []any
+	stat                    func(*CleanupStats) *int
+}
+
+// cleanupRules are Cleanup's statements after ExpireRuns, in order. The
+// dry run (CleanupPlan) counts the rows each would touch with the same
+// table and condition.
+func cleanupRules(now int64, keep Retention) []cleanupRule {
 	resultCut := now - keep.Result.Milliseconds()
 	metaCut := now - keep.RunMeta.Milliseconds()
-	steps := []struct {
-		n    *int
-		q    string
-		args []any
-	}{
+	deleted := func(c *CleanupStats) *int { return &c.RunsDeleted }
+	orphans := func(c *CleanupStats) *int { return &c.Orphans }
+	return []cleanupRule{
 		// run records past their term
-		{&st.RunsDeleted, `DELETE FROM runs WHERE state IN ('done','failed') AND finished_ms < ?`, []any{metaCut}},
-		// results past their term: keep only the body-less record
-		{&st.ResultsExpired, `UPDATE runs SET result_json=NULL, error=NULL WHERE state IN ('done','failed') AND finished_ms < ? AND (result_json IS NOT NULL OR error IS NOT NULL)`, []any{resultCut}},
+		{name: "run records past run_meta_days", table: "runs", where: `state IN ('done','failed') AND finished_ms < ?`, args: []any{metaCut}, stat: deleted},
+		// results past their term: keep only the body-less record (the
+		// lower bound only leaves out the rows the rule above deleted)
+		{name: "results past result_days (the run record stays)", table: "runs", set: `result_json=NULL, error=NULL`,
+			where: `state IN ('done','failed') AND finished_ms < ? AND finished_ms >= ? AND (result_json IS NOT NULL OR error IS NOT NULL)`, args: []any{resultCut, metaCut},
+			stat: func(c *CleanupStats) *int { return &c.ResultsExpired }},
 		// runs whose owner is gone (an owner deleted while a run was being created)
-		{&st.RunsDeleted, `DELETE FROM runs WHERE mode='passive' AND account_id NOT IN (SELECT id FROM passive_users)`, nil},
-		{&st.RunsDeleted, `DELETE FROM runs WHERE mode<>'passive' AND account_id NOT IN (SELECT id FROM accounts)`, nil},
+		{name: "runs of a deleted passive requester", table: "runs", where: `mode='passive' AND account_id NOT IN (SELECT id FROM passive_users)`, stat: deleted},
+		{name: "runs of a deleted account", table: "runs", where: `mode<>'passive' AND account_id NOT IN (SELECT id FROM accounts)`, stat: deleted},
 		// passive requesters with no run left, first seen before the record term
-		{&st.PassiveUsers, `DELETE FROM passive_users WHERE created_ms < ? AND id NOT IN (SELECT account_id FROM runs)`, []any{metaCut}},
+		{name: "passive requesters with no run left", table: "passive_users", where: `created_ms < ? AND id NOT IN (SELECT account_id FROM runs)`, args: []any{metaCut},
+			stat: func(c *CleanupStats) *int { return &c.PassiveUsers }},
 		// intermediate rows of finished or missing runs (normally deleted with
 		// the run already; this catches what a crash left behind)
-		{&st.Orphans, `DELETE FROM run_notes WHERE run_id NOT IN (SELECT id FROM runs WHERE state NOT IN ('done','failed'))`, nil},
-		{&st.Orphans, `DELETE FROM run_chunks WHERE run_id NOT IN (SELECT id FROM runs WHERE state NOT IN ('done','failed'))`, nil},
-		{&st.Orphans, `DELETE FROM run_followees WHERE run_id NOT IN (SELECT id FROM runs WHERE state NOT IN ('done','failed'))`, nil},
-		{&st.Orphans, `DELETE FROM web_sessions WHERE expires_ms < ? OR account_id NOT IN (SELECT id FROM accounts)`, []any{now}},
-		{nil, `DELETE FROM miauth_sessions WHERE created_ms < ?`, []any{now - miauthKeep.Milliseconds()}},
-		{nil, `DELETE FROM oauth_states WHERE created_ms < ?`, []any{now - OAuthStateTTL.Milliseconds()}},
+		{name: "notes of ended or missing runs", table: "run_notes", where: `run_id NOT IN (SELECT id FROM runs WHERE state NOT IN ('done','failed'))`, stat: orphans},
+		{name: "chunks of ended or missing runs", table: "run_chunks", where: `run_id NOT IN (SELECT id FROM runs WHERE state NOT IN ('done','failed'))`, stat: orphans},
+		{name: "followees of ended or missing runs", table: "run_followees", where: `run_id NOT IN (SELECT id FROM runs WHERE state NOT IN ('done','failed'))`, stat: orphans},
+		{name: "expired login sessions", table: "web_sessions", where: `expires_ms < ? OR account_id NOT IN (SELECT id FROM accounts)`, args: []any{now}, stat: orphans},
+		{name: "MiAuth sessions not completed", table: "miauth_sessions", where: `created_ms < ?`, args: []any{now - miauthKeep.Milliseconds()}},
+		{name: "OAuth authorizations not completed", table: "oauth_states", where: `created_ms < ?`, args: []any{now - OAuthStateTTL.Milliseconds()}},
 		// tokens of a deleted account (DeleteAccount queues them for
 		// revocation first; this catches what a crash left behind), and
 		// revocations that kept failing past RevokeKeep
-		{&st.Orphans, `DELETE FROM account_tokens WHERE account_id NOT IN (SELECT id FROM accounts)`, nil},
-		{nil, `DELETE FROM token_revocations WHERE created_ms < ?`, []any{now - RevokeKeep.Milliseconds()}},
-		{nil, `DELETE FROM run_quota WHERE created_ms < ?`, []any{now - quotaKeep.Milliseconds()}},
-		{nil, `DELETE FROM bot_seen WHERE created_ms < ?`, []any{now - BotSeenKeep.Milliseconds()}},
-		{nil, `DELETE FROM author_cache WHERE fetched_ms < ?`, []any{now - AuthorCacheKeep.Milliseconds()}},
+		{name: "tokens of a deleted account", table: "account_tokens", where: `account_id NOT IN (SELECT id FROM accounts)`, stat: orphans},
+		{name: "revocations still failing after a day (given up)", table: "token_revocations", where: `created_ms < ?`, args: []any{now - RevokeKeep.Milliseconds()}},
+		{name: "daily-cap records past their window", table: "run_quota", where: `created_ms < ?`, args: []any{now - quotaKeep.Milliseconds()}},
+		{name: "handled-mention records", table: "bot_seen", where: `created_ms < ?`, args: []any{now - BotSeenKeep.Milliseconds()}},
+		{name: "#nobot / bot lookups", table: "author_cache", where: `fetched_ms < ?`, args: []any{now - AuthorCacheKeep.Milliseconds()}},
 	}
-	for _, x := range steps {
-		if err := exec(x.n, x.q, x.args...); err != nil {
-			return st, err
+}
+
+// CleanupItem is what one step of the next Cleanup would touch.
+type CleanupItem struct {
+	Name   string
+	Table  string
+	Action string // "delete", "update" or "cancel"
+	Rows   int
+}
+
+// CleanupPlan counts what Cleanup would do now, writing nothing: first the
+// unfinished runs it would cancel (ExpireRuns), then each statement in
+// order. Each count is taken on the database as it is, so rows a step
+// would only make eligible (a passive requester whose last run an earlier
+// step deletes) are not in it. The counts read with the same conditions
+// as Cleanup's statements, which scan the tables they clean the same way.
+func (s *Store) CleanupPlan(ctx context.Context, keep Retention) ([]CleanupItem, error) {
+	return s.CleanupPlanAt(ctx, keep, Now())
+}
+
+// CleanupPlanAt is CleanupPlan as of now (Unix ms).
+func (s *Store) CleanupPlanAt(ctx context.Context, keep Retention, now int64) ([]CleanupItem, error) {
+	keep = keep.withDefaults()
+	var out []CleanupItem
+	var n int
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE state NOT IN ('done','failed','delivering') AND created_ms < ?`, now-keep.MaxRun.Milliseconds()).Scan(&n); err != nil {
+		return nil, err
+	}
+	out = append(out, CleanupItem{Name: "unfinished runs older than max_run_hours (cancelled as failed)", Table: "runs", Action: "cancel", Rows: n})
+	for _, x := range cleanupRules(now, keep) {
+		if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+x.table+` WHERE `+x.where, x.args...).Scan(&n); err != nil {
+			return nil, err
 		}
+		act := "delete"
+		if x.set != "" {
+			act = "update"
+		}
+		out = append(out, CleanupItem{Name: x.name, Table: x.table, Action: act, Rows: n})
 	}
-	return st, nil
+	return out, nil
 }
 
 // ResultExpired reports whether a run's result was deleted by retention
