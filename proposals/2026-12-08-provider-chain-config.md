@@ -127,3 +127,13 @@ fedisum 側で実装する(おき承認済み、2026-12-08)。あわせて、設
 - 402 の長期停止は 401/403 と同じ扱い(1 日止めて警告)に寄せる。
   残高を補充したら翌日には自然に戻る。使い切った ng-ds / ch-gemma は
   毎日 1 回だけ 402 を踏んで静かに外れ続ける。
+
+### 改修の進捗(2026-12-08、てんぷろん)
+
+必要な改修 1(`extra_body`)と 2(402 の長期停止)は実装済み。
+ブランチ `tenpu/extra-body-402`(`d04f8c6`、push 済み、main 合流待ち)。
+`extra_body` は fedisum 自身のキー(model / messages / temperature /
+max_tokens / response_format / reasoning_effort / stream)を検証で弾き、
+合成でも fedisum 側が勝つ。`fedisum check` の表に extra_body のキー一覧が
+出る(値は出さない)。設定案の syn-ds / or-ds / cf-gemma の3件で
+check が通ることを確認済み。402 は 401/403 と同じく1日停止+警告。
