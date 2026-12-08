@@ -78,13 +78,91 @@ type Engine struct {
 	// run that moves between processes (serve + cron work, a restart)
 	// is summarized per process, so the line can be partial; it is an
 	// operations record, not accounting.
+	//
+	// An entry is also dropped when its run ends without a summary made
+	// here: a failed step that ends the run, the run deleted (its owner
+	// gone), and, through PruneUsage on the cleanup tick, a run expired,
+	// finished in another process, or older than usageMaxAge.
 	usageMu sync.Mutex
 	usage   map[string]*runUsage
+	// now is the clock of the usage entries (nil: time.Now); tests set it.
+	now func() time.Time
 }
+
+// usageMaxAge: PruneUsage drops an entry not updated for this long
+// whatever its run's state (a run lives at most max_run_hours, 24 h by
+// default, before it is expired).
+const usageMaxAge = 24 * time.Hour
 
 // runUsage is one run's LLM requests in this process, by provider.
 type runUsage struct {
 	byProvider map[string]*providerUsage
+	at         time.Time // last request recorded
+}
+
+func (e *Engine) clock() time.Time {
+	if e.now != nil {
+		return e.now()
+	}
+	return time.Now()
+}
+
+// forgetUsage drops a run's usage entry.
+func (e *Engine) forgetUsage(runID string) {
+	e.usageMu.Lock()
+	delete(e.usage, runID)
+	e.usageMu.Unlock()
+}
+
+// forgetIfEnded drops the run's usage entry when the run is gone or has
+// ended (done or failed): called after a step that did not go on normally.
+func (e *Engine) forgetIfEnded(ctx context.Context, runID string) {
+	r, err := e.Store.GetRun(context.WithoutCancel(ctx), runID)
+	if errors.Is(err, store.ErrNotFound) || err == nil && (r.State == store.StateDone || r.State == store.StateFailed) {
+		e.forgetUsage(runID)
+	}
+}
+
+// PruneUsage drops the usage entries of runs that ended or are gone, and
+// any entry older than usageMaxAge; the work loop calls it after Cleanup.
+// A run already delivering has its summary: when it was made here,
+// logUsage ran in that same step, so an entry left is one whose reduce ran
+// in another process. Call it from the goroutine that runs Tick (the work
+// loop), so it never falls between a step's Finish and its logUsage. It
+// returns how many entries it dropped.
+func (e *Engine) PruneUsage(ctx context.Context) int {
+	now := e.clock()
+	e.usageMu.Lock()
+	var check []string
+	dropped := 0
+	for id, u := range e.usage {
+		if now.Sub(u.at) > usageMaxAge {
+			delete(e.usage, id)
+			dropped++
+		} else {
+			check = append(check, id)
+		}
+	}
+	e.usageMu.Unlock()
+	for _, id := range check {
+		r, err := e.Store.GetRun(ctx, id)
+		if errors.Is(err, store.ErrNotFound) || err == nil && (r.State == store.StateDone || r.State == store.StateFailed || r.State == store.StateDelivering) {
+			e.usageMu.Lock()
+			if _, ok := e.usage[id]; ok {
+				delete(e.usage, id)
+				dropped++
+			}
+			e.usageMu.Unlock()
+		}
+	}
+	return dropped
+}
+
+// usageLen is the number of usage entries (tests).
+func (e *Engine) usageLen() int {
+	e.usageMu.Lock()
+	defer e.usageMu.Unlock()
+	return len(e.usage)
 }
 
 type providerUsage struct {
@@ -108,6 +186,7 @@ func (e *Engine) recordUsage(runID, provider string, res *llm.Response) {
 		u = &runUsage{byProvider: map[string]*providerUsage{}}
 		e.usage[runID] = u
 	}
+	u.at = e.clock()
 	p := u.byProvider[provider]
 	if p == nil {
 		p = &providerUsage{}
@@ -235,9 +314,11 @@ func (e *Engine) Step(ctx context.Context, r *store.Run) error {
 	src, err := e.source(ctx, r)
 	if errors.Is(err, errOwnerGone) {
 		e.Log.Info("run owner deleted; run deleted", "run", r.ID)
+		e.forgetUsage(r.ID)
 		return e.Store.DeleteRun(ctx, r.ID)
 	}
 	if errors.Is(err, errSetup) {
+		defer e.forgetIfEnded(ctx, r.ID)
 		failed, ferr := e.Store.Fail(ctx, r.ID, err.Error(), store.Now(), 1)
 		if errors.Is(ferr, store.ErrRunGone) {
 			return nil
@@ -279,6 +360,9 @@ func (e *Engine) Step(ctx context.Context, r *store.Run) error {
 		e.tokenWorked(ctx, src)
 		return nil
 	}
+	// a failure can end the run (failed, deleted, cancelled): its usage
+	// entry would never be logged here
+	defer e.forgetIfEnded(ctx, r.ID)
 	if errors.Is(stepErr, store.ErrRunGone) {
 		// the owner unregistered (or the token was revoked), or the run was
 		// cancelled for taking too long (store.ExpireRuns), mid-step: its

@@ -443,6 +443,9 @@ func workLoop(ctx context.Context, eng *pipeline.Engine, st *store.Store, cfg *c
 			} else if cs != (store.CleanupStats{}) {
 				log.Info("cleanup", "runs_cancelled", cs.RunsExpired, "results_expired", cs.ResultsExpired, "runs_deleted", cs.RunsDeleted, "orphans", cs.Orphans)
 			}
+			if n := eng.PruneUsage(ctx); n > 0 {
+				log.Debug("usage entries dropped", "runs", n)
+			}
 			lastClean = time.Now()
 		}
 		if time.Since(lastBeat) > heartbeatEvery {
