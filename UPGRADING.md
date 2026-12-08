@@ -38,9 +38,9 @@ DB の表 `schema_meta` にスキーマの版が1行で記録されます。
 ```
 database: fedisum.db (sqlite)
 schema version: none recorded (empty, or from before schema versions)
-target version: 3
+target version: 4
 baseline: yes (create or upgrade the schema to version 1)
-steps: 2 per-device tokens and Mastodon OAuth, 3 remove passive mode
+steps: 2 per-device tokens and Mastodon OAuth, 3 remove passive mode, 4 api tokens
 dry run: nothing written
 ```
 
@@ -92,6 +92,16 @@ PHP 版も同じ `schema_meta` 表と版番号を共有する方針です(同じ
 - `fedisum export` の形式が版 2 になりました。**版 1 のエクスポート(この版より前で作ったもの)は読み込めません**(passive の表と列を含むため)。引っ越しの前に、更新後の版で書き出し直してください
 - 段階は冪等です(MySQL で途中で止まっても、再実行で続きから)。SQLite・MySQL・PostgreSQL の3方言に対応しています
 - **切り戻し**: 版 2 のバイナリは版 3 の DB を「新しすぎる」として起動しません。戻すときは更新前のバックアップを使ってください
+
+## スキーマ版 4: 利用者向け API(2026-12-08)
+
+**DB のスキーマが版 4 に上がります**(`fedisum migrate -dry-run` に `steps: 4 api tokens`)。自分のまとめをスクリプトから取得できる読み取り専用 API と、その個人用トークンの管理画面(`/tokens`、トップのアカウント欄から)が入ります。設定項目の追加はありません。設計は `docs/API_DESIGN.md`。
+
+- 追加される表: `api_tokens`(名前・トークンの SHA-256 ハッシュ・先頭数文字・スコープ・期限・最終使用時刻・失効時刻)。トークンの平文は発行直後の画面で1回だけ表示し、サーバーには保存しません
+- `fedisum export` の形式が版 3 になりました。**版 2 のエクスポート(この版より前で作ったもの)は読み込めません**。引っ越しの前に、更新後の版で書き出し直してください
+- export には `api_tokens` も含まれます(ハッシュとメタデータのみ)。引っ越し先でも同じトークンがそのまま使えます。その代わり、**export ファイルは認証情報のハッシュを含むファイルとして、秘密として保管してください**。漏れた export から復旧する場合は `fedisum import -skip-api-tokens` でトークンを取り込まない選択ができます
+- 段階は冪等です(MySQL で途中で止まっても、再実行で続きから)。SQLite・MySQL・PostgreSQL の3方言に対応しています
+- **切り戻し**: 版 3 のバイナリは版 4 の DB を「新しすぎる」として起動しません。戻すときは更新前のバックアップを使ってください
 
 ## LLM のサイズ決定と並行化(2026-12-06)
 

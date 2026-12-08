@@ -136,6 +136,16 @@ bot トークンの権限は `read:account`, `write:notes`。他サーバーの�
 - ダウンロード: `?dl=md`(Markdown)/ `?dl=json`。ページと同じ閲覧条件で、ページに出ない情報は含まない
 - ログインは署名クッキー + サーバー側のセッション(`session_days`、既定 30日)。ログアウトでサーバー側も無効になる。MiAuth も OAuth もログインを始めたブラウザでしか完了しない(state クッキー。OAuth の state は 10 分・1 回限り)
 
+## 利用者向け API
+
+自分のまとめをスクリプトなどから取得できる読み取り専用 API です。ログインしてトップのアカウント欄の「APIトークン」(`/tokens`)で個人用トークンを発行し、`Authorization: Bearer <トークン>` で送ります。平文は発行直後に1回だけ表示され、サーバーにはハッシュだけを保存します。有効なトークンはアカウントあたり10本まで、期限は発行時に 30日 / 90日 / 365日 / 無期限から選びます(既定365日)。失効は管理画面から即時に効きます。
+
+- `GET /api/v1/me`: アカウント、今日のまとめ回数の残り、進行中の run、今使っているトークン
+- `GET /api/v1/summaries`: 自分のまとめの一覧(新しい順、`?limit=` 既定20・上限50、`?cursor=` で続き)
+- `GET /api/v1/summaries/{id}`: まとめの本文(JSON ダウンロードと同じ形に `id` を追加。雑まとめは本人の設定が ON のときだけ含みます)
+
+他人のまとめと存在しない ID は同じ 404、期限切れは本人にだけ 410、未完成は 409 です。読み取りはトークン・アカウントごとに60回/分まで。ブラウザからは使えません(CORS は開けていません)。設計の詳細は `docs/API_DESIGN.md`。
+
 ## 主な設定(全体は spec/v1.md §9)
 
 | キー | 既定 | 意味 |
@@ -197,7 +207,7 @@ ssh old 'cd fedisum && docker compose exec -T fedisum /usr/local/bin/fedisum exp
   | ssh new 'cd fedisum && docker compose run --rm -T fedisum import -config /etc/fedisum/fedisum.json -i -'
 ```
 
-- **export のファイルには利用者のハンドル・まとめ・ノートの URL と抜粋・暗号化したトークンが入る。** `-o FILE` は 0600 で作る。運び終えたら消す
+- **export のファイルには利用者のハンドル・まとめ・ノートの URL と抜粋・暗号化したトークン・API トークンのハッシュが入る。** `-o FILE` は 0600 で作る。秘密として保管し、運び終えたら消す。API トークンは引っ越し先でもそのまま使える(漏れた export から復旧する場合は `import -skip-api-tokens` で取り込まない)
 - 運ばないもの: ログインセッション(移行先でログインし直し)、MiAuth・OAuth の途中、保持期限を過ぎた行、freeze の印とメッセージ。実行中の run は中間データごと運んで移行先で続きから(`import -drop-active` なら失敗扱い・回数外。配信待ちの run は除く)。bot のメンション位置・処理済みメンション・DM の送信状態も運ぶので、二重返信・二重 DM はしない
 - import は既定で空の DB だけ(`-replace` で全部消してから)。ファイルが途中で切れていたり壊れていたりしたら何も書かない。新しい版の export(知らない列・表)は拒否
 - 移行先の `FEDISUM_SECRET` / `FEDISUM_SECRET_PREVIOUS` に、ファイルの暗号の鍵がすべて無ければ拒否。鍵も変えるなら、旧い鍵を `FEDISUM_SECRET_PREVIOUS` に入れて import → `fedisum rekey`
