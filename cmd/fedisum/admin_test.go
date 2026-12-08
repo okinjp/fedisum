@@ -50,7 +50,8 @@ func newDB(t *testing.T) string {
 	return path
 }
 
-// status: exit 1 without a heartbeat, 0 with a fresh one, 2 without a
+// status: exit 0 without a heartbeat (not recorded yet is no data), 0 with
+// a fresh one, 2 with a stale one past the crit threshold, 2 without a
 // database (and no file is created); -json is one valid document.
 func TestAdminStatusExitCodes(t *testing.T) {
 	ctx := context.Background()
@@ -58,7 +59,7 @@ func TestAdminStatusExitCodes(t *testing.T) {
 	db := newDB(t)
 	cfg := adminConfig(t, db)
 	var out, errOut bytes.Buffer
-	if code := runAdmin(ctx, "status", []string{"-config", cfg}, &out, &errOut); code != 1 || !strings.Contains(out.String(), "no heartbeat recorded") {
+	if code := runAdmin(ctx, "status", []string{"-config", cfg}, &out, &errOut); code != 0 || !strings.Contains(out.String(), "not recorded yet") {
 		t.Fatalf("no heartbeat: %d\n%s\n%s", code, out.String(), errOut.String())
 	}
 	st, _ := store.Open(db)

@@ -275,8 +275,8 @@ Docker: `docker compose exec fedisum /usr/local/bin/fedisum status -config /etc/
 
 | 項目 | 既定 | フラグ |
 |---|---|---|
-| work ループの heartbeat の古さ | 3分で警告、15分で異常 | `-work-warn` `-work-crit` |
-| bot の最後の成功ポーリング(bot 設定時) | 5分で警告、30分で異常(freeze 中は判定しない) | `-bot-warn` `-bot-crit` |
+| work ループの heartbeat の古さ | 3分で警告、15分で異常(未記録は OK) | `-work-warn` `-work-crit` |
+| bot の最後の成功ポーリング(bot 設定時) | 5分で警告、30分で異常(未記録は OK、失敗だけの記録は警告、freeze 中は判定しない) | `-bot-warn` `-bot-crit` |
 | 期間内の失敗 run | 1件で警告 | `-failed-warn` `-failed-crit`、期間は `-since`(既定 24h) |
 | 最も古い未完了 run | 1時間で警告、6時間で異常 | `-stuck-warn` `-stuck-crit` |
 | 待っている未完了 run の数 | 判定しない | `-queue-warn` `-queue-crit` |
@@ -288,7 +288,7 @@ Docker: `docker compose exec fedisum /usr/local/bin/fedisum status -config /etc/
 
 ### heartbeat
 
-`serve` と `work` の work ループは 30秒ごとに bot_state の `hb_work`(時刻・`serve` か `work`・pid・版・最後の掃除の時刻)を書く。bot はメンションを読むたびに `hb_bot_ok`(成功)か `hb_bot_err`(失敗の時刻と分類。文面は書かない)を書く。どれもスキーマ版は変えず、export しない(freeze の印と同じくサーバーごと)。この版より前の `serve` が動いている間は heartbeat が無いので、status は work を「記録なし」の警告にする。
+`serve` と `work` の work ループは 30秒ごとに bot_state の `hb_work`(時刻・`serve` か `work`・pid・版・最後の掃除の時刻)を書く。bot はメンションを読むたびに `hb_bot_ok`(成功)か `hb_bot_err`(失敗の時刻と分類。文面は書かない)を書く。どれもスキーマ版は変えず、export しない(freeze の印と同じくサーバーごと)。まだ一度も書かれていない heartbeat(新しい DB や、この版より前の `serve` が動いている間)は、ほかの存在しないキーと同じくデータ 0 件として扱い、status は「not recorded yet(未記録)」と表示して OK にする(終了コード 0)。一度でも書かれたあとに古くなったものは、上の閾値で警告・異常にする。bot が失敗だけを記録している(`hb_bot_err` だけがある)ときは警告にする。
 
 ### 記録していないもの
 

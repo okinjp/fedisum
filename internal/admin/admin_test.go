@@ -217,6 +217,77 @@ func TestStatus(t *testing.T) {
 	}
 }
 
+// A heartbeat never written is no data, like any other missing key: not a
+// warning. Once written, a stale one is judged by the thresholds; a bot that
+// only ever failed still warns.
+func TestStatusHeartbeatNotRecorded(t *testing.T) {
+	e := testEnv(t)
+	ctx := context.Background()
+	o := DefaultStatusOptions()
+	o.FailedWarn, o.StuckWarn, o.StuckCrit = 0, 0, 0
+	// only the heartbeats are judged here
+	// the env's store is read-only, as status opens it: write beside it
+	rw, err := store.Open(e.DBPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { rw.DB.Close() })
+	level := func(s *Status, name string) Check {
+		for _, c := range s.Checks {
+			if c.Name == name {
+				return c
+			}
+		}
+		t.Fatalf("no %s check: %+v", name, s.Checks)
+		return Check{}
+	}
+	if _, err := rw.DB.ExecContext(ctx, `DELETE FROM bot_state WHERE k IN (?,?,?)`, store.HeartbeatWorkKey, store.HeartbeatBotOKKey, store.HeartbeatBotErrKey); err != nil {
+		t.Fatal(err)
+	}
+	s, err := BuildStatus(ctx, e, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tb, _ := render(t, s)
+	for _, n := range []string{"work", "bot"} {
+		if c := level(s, n); c.Level != OK || !strings.Contains(c.Detail, "not recorded yet") {
+			t.Errorf("%s not recorded: %+v", n, c)
+		}
+	}
+	if s.Work.Last != nil || s.Bot.LastOK != nil || !strings.Contains(tb, "work loop: not recorded yet") {
+		t.Errorf("work %+v bot %+v\n%s", s.Work, s.Bot, tb)
+	}
+
+	// recorded once, then stale: the thresholds judge it as before
+	old := e.Now.Add(-20 * time.Minute).UnixMilli()
+	if err := rw.SetHeartbeat(ctx, store.HeartbeatWorkKey, store.Heartbeat{Ms: old, Cmd: "serve"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rw.SetHeartbeat(ctx, store.HeartbeatBotOKKey, store.Heartbeat{Ms: e.Now.Add(-10 * time.Minute).UnixMilli()}); err != nil {
+		t.Fatal(err)
+	}
+	if s, err = BuildStatus(ctx, e, o); err != nil {
+		t.Fatal(err)
+	}
+	if level(s, "work").Level != Crit || level(s, "bot").Level != Warn {
+		t.Errorf("stale: %+v", s.Checks)
+	}
+
+	// a bot that only ever failed is recorded: warn
+	if _, err := rw.DB.ExecContext(ctx, `DELETE FROM bot_state WHERE k = ?`, store.HeartbeatBotOKKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := rw.SetHeartbeat(ctx, store.HeartbeatBotErrKey, store.Heartbeat{Ms: e.Now.Add(-time.Minute).UnixMilli(), Kind: "server_5xx"}); err != nil {
+		t.Fatal(err)
+	}
+	if s, err = BuildStatus(ctx, e, o); err != nil {
+		t.Fatal(err)
+	}
+	if c := level(s, "bot"); c.Level != Warn || !strings.Contains(c.Detail, "no successful poll") {
+		t.Errorf("bot only failed: %+v", c)
+	}
+}
+
 func TestRedact(t *testing.T) {
 	e := testEnv(t)
 	if got := e.Acct("mi.example", "alice"); got != "@alice@mi.example" {

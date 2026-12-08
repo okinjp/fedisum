@@ -258,7 +258,10 @@ func BuildStatus(ctx context.Context, e *Env, o StatusOptions) (*Status, error) 
 		}
 		add("work", lvl, "last heartbeat %s (%s, pid %d, %s)", e.Ago(hb.Ms), dash(hb.Cmd), hb.PID, dash(hb.Version))
 	} else {
-		add("work", Warn, "no heartbeat recorded: serve / work not started, or older than this fedisum")
+		// Not recorded yet is no data, like any other missing key: a fresh
+		// database, or a serve older than this fedisum (restarted together
+		// in production). Only a heartbeat that went stale is judged.
+		add("work", OK, "not recorded yet (serve / work not started since this fedisum)")
 	}
 
 	// runs
@@ -353,6 +356,9 @@ func BuildStatus(ctx context.Context, e *Env, o StatusOptions) (*Status, error) 
 		s.Bot = b
 		lvl, d := OK, ""
 		switch {
+		case !hasOK && !hasErr:
+			// no data yet, like the work heartbeat: not judged
+			d = "not recorded yet (no poll since this fedisum)"
 		case !hasOK:
 			lvl, d = Warn, "no successful poll recorded"
 		default:
@@ -497,7 +503,7 @@ func (s *Status) Text(w io.Writer) error {
 	}
 	fmt.Fprintf(w, "\nwork loop: ")
 	if s.Work.Last == nil {
-		fmt.Fprintln(w, "no heartbeat")
+		fmt.Fprintln(w, "not recorded yet")
 	} else {
 		fmt.Fprintf(w, "%s at %s (pid %d, %s); last cleanup %s\n", dash(s.Work.Cmd), s.Work.Last.Format("15:04:05"), s.Work.PID, dash(s.Work.Version), fmtT(s.Work.LastCleanup))
 	}
