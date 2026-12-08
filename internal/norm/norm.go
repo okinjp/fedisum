@@ -41,7 +41,19 @@ type NormNote struct {
 	// Sources lists the fetch sources this note was seen through
 	// (run_sources.source_key: "htl" / "ltl" / "acc:<account_id>").
 	// More than one after DedupByURI merges sightings.
-	Sources   []string `json:"sources,omitempty"`
+	Sources []string `json:"sources,omitempty"`
+	// Key is the note's identity inside a run: source_key + "\x1f" +
+	// note_id (see Ref). Note ids alone collide across servers, so
+	// every pipeline-internal reference (screening decisions, chunk
+	// note_ids, map/reduce citations) uses the pair. It is not
+	// stored in norm_json: run_notes.source_key carries the source
+	// half, and the loader rebuilds Key from the row.
+	Key string `json:"-"`
+	// Aliases are the Keys of this post's other sightings, merged
+	// away by DedupByURI: a reply fetched through another source
+	// names its parent by that source's id, so MergeThreads looks
+	// parents up by alias as well. In-memory only, like Key.
+	Aliases   []string `json:"-"`
 	LowSignal bool     `json:"low_signal"`
 	// ThreadText is set on the first note of a self-reply thread (the same
 	// author replying to themselves within the run): its text followed by
@@ -59,6 +71,41 @@ type NormNote struct {
 	// and time-bucket thinning place a conversation by this time,
 	// so a still-going conversation is not thinned away as old.
 	ThreadLastMs int64 `json:"thread_last_ms,omitempty"`
+}
+
+// Ref is the note's run-internal identity: source_key + "\x1f" +
+// note_id. Key carries it when the loader set it; otherwise the
+// first source (or "" for a note stored before sources were
+// recorded) stands in, which is the same pair the row would give.
+func (n NormNote) Ref() string {
+	if n.Key != "" {
+		return n.Key
+	}
+	src := ""
+	if len(n.Sources) > 0 {
+		src = n.Sources[0]
+	}
+	return src + "\x1f" + n.ID
+}
+
+// AuthorKey is an author's identity for cross-server matching
+// (the group mute union): "user@host", lower-cased. author is an
+// acct as one server shows it ("@user" for its own users,
+// "@user@host" for remote ones); a missing host is filled with
+// sourceHost, the host of the account whose timeline (or mute
+// list) the acct came from. "" when author is empty.
+func AuthorKey(author, sourceHost string) string {
+	a := strings.TrimPrefix(strings.TrimSpace(author), "@")
+	if a == "" {
+		return ""
+	}
+	if !strings.Contains(a, "@") {
+		if sourceHost == "" {
+			return strings.ToLower(a)
+		}
+		a += "@" + sourceHost
+	}
+	return strings.ToLower(a)
 }
 
 // MaxThreadRunes caps a merged self-reply thread's text (3 notes' worth).
@@ -90,6 +137,9 @@ const (
 	ExcludedBot     = "bot"
 	ExcludedNoBot   = "nobot"
 	ExcludedLow     = "low_signal"
+	// ExcludedMuted: the author (or a renoter) is muted on one of
+	// the group's accounts (the mute union; group runs only).
+	ExcludedMuted = "muted"
 	// ExcludedThread: a reply merged into its conversation's first note.
 	ExcludedThread = "thread"
 	// ExcludedAllocated: included, but dropped by allocation /
@@ -175,6 +225,10 @@ func Merge(old, cur NormNote) NormNote {
 		}
 	}
 	out.Sources = unionStrings(old.Sources, cur.Sources)
+	out.Aliases = unionStrings(old.Aliases, cur.Aliases)
+	if out.Key == "" {
+		out.Key = old.Key
+	}
 	out.ThreadLastMs = max(old.ThreadLastMs, cur.ThreadLastMs)
 	if out.URI == "" {
 		out.URI = old.URI
@@ -223,10 +277,15 @@ func DedupByURI(notes []NormNote, sameServer bool) (kept []NormNote, keptIdx []i
 			}
 		}
 		if j, ok := seen[key]; ok {
-			// keep the first sighting; take the union of attribution
+			// keep the first sighting; take the union of attribution,
+			// and remember the merged sighting's Key as an alias so
+			// replies naming the parent by that source's id still
+			// find it (MergeThreads)
 			srcs := unionStrings(kept[j].Sources, n.Sources)
+			aliases := unionStrings(kept[j].Aliases, append([]string{n.Ref()}, n.Aliases...))
 			kept[j] = Merge(n, kept[j])
 			kept[j].Sources = srcs
+			kept[j].Aliases = aliases
 			merged++
 			continue
 		}
@@ -363,6 +422,12 @@ func truncRunes(s string, n int) string {
 // notes with ThreadText / ThreadPrivate / ThreadCount set on conversation
 // heads (cleared on all others), in the input order.
 //
+// decisions is keyed by Ref (source_key + note_id), and a reply's
+// parent is looked up under every source the reply was seen
+// through (its ReplyID is that server's id for the parent), plus
+// the aliases DedupByURI recorded: a conversation fetched through
+// several accounts still folds into one head.
+//
 // Rules (privacy first):
 //   - only notes that are summarized on their own (Included) or only short
 //     (ExcludedLow) take part; a note excluded for any other reason (bot,
@@ -380,21 +445,65 @@ func truncRunes(s string, n int) string {
 //     "(N件省略)" marker; the text is capped at MaxThreadRunes (one author)
 //     or MaxConvRunes; counts (reactions, renotes) stay the head's own.
 func MergeThreads(notes []NormNote, decisions map[string]string) []NormNote {
-	byID := map[string]int{}
+	byRef := map[string]int{}
+	byID := map[string]int{} // bare id, only while it is unique
 	for i := range notes {
 		notes[i].ThreadText, notes[i].ThreadPrivate, notes[i].ThreadCount = "", false, 0
 		notes[i].ThreadLastMs = notes[i].CreatedMs
-		byID[notes[i].ID] = i
+		byRef[notes[i].Ref()] = i
+		for _, a := range notes[i].Aliases {
+			byRef[a] = i
+		}
+		if _, dup := byID[notes[i].ID]; dup {
+			byID[notes[i].ID] = -1
+		} else {
+			byID[notes[i].ID] = i
+		}
+	}
+	// parent finds the note a reply answers: the ReplyID under
+	// each of the reply's sources first, then the bare id when it
+	// is unique in the run (notes stored before sources).
+	parent := func(n NormNote) (int, bool) {
+		if n.ReplyID == "" {
+			return 0, false
+		}
+		for _, src := range n.Sources {
+			if p, ok := byRef[src+"\x1f"+n.ReplyID]; ok {
+				return p, true
+			}
+		}
+		if p, ok := byRef["\x1f"+n.ReplyID]; ok {
+			return p, true
+		}
+		if p, ok := byID[n.ReplyID]; ok && p >= 0 {
+			return p, true
+		}
+		return 0, false
+	}
+	// decisionOf reads a note's verdict by Ref, falling back to
+	// the bare id for callers that keyed the map that way (only
+	// unambiguous when the caller did; the pipeline keys by Ref).
+	decisionOf := func(n NormNote) string {
+		if d, ok := decisions[n.Ref()]; ok {
+			return d
+		}
+		return decisions[n.ID]
+	}
+	setDecision := func(n NormNote, d string) {
+		decisions[n.Ref()] = d
+		if _, ok := decisions[n.ID]; ok {
+			decisions[n.ID] = d
+		}
 	}
 	usable := func(n NormNote) bool {
-		d := decisions[n.ID]
+		d := decisionOf(n)
 		return !n.HasCW && (d == Included || d == ExcludedLow)
 	}
 	head := func(i int) int {
 		cur := i
 		for steps := 0; steps < 1000; steps++ {
-			p, ok := byID[notes[cur].ReplyID]
-			if !ok || notes[cur].ReplyID == "" || p == cur || !usable(notes[p]) {
+			p, ok := parent(notes[cur])
+			if !ok || p == cur || !usable(notes[p]) {
 				return cur
 			}
 			cur = p
@@ -435,7 +544,7 @@ func MergeThreads(notes []NormNote, decisions map[string]string) []NormNote {
 			if notes[c].Vis == "followers" {
 				notes[h].ThreadPrivate = true
 			}
-			decisions[notes[c].ID] = ExcludedThread
+			setDecision(notes[c], ExcludedThread)
 		}
 		parts := []string{notes[h].Text}
 		prev := notes[h].ID
@@ -451,7 +560,7 @@ func MergeThreads(notes []NormNote, decisions map[string]string) []NormNote {
 			if multi {
 				who := notes[c].Author
 				if notes[c].ReplyID != prev {
-					if p, ok := byID[notes[c].ReplyID]; ok {
+					if p, ok := parent(notes[c]); ok {
 						who += "→" + notes[p].Author
 					}
 				}
@@ -468,8 +577,8 @@ func MergeThreads(notes []NormNote, decisions map[string]string) []NormNote {
 		}
 		notes[h].ThreadText = truncRunes(strings.Join(parts, " / "), limit)
 		notes[h].ThreadCount = len(cs)
-		if decisions[notes[h].ID] == ExcludedLow {
-			decisions[notes[h].ID] = Included
+		if decisionOf(notes[h]) == ExcludedLow {
+			setDecision(notes[h], Included)
 		}
 	}
 	return notes

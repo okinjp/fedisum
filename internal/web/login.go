@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -18,6 +19,7 @@ import (
 	"gitlab.com/okin-jp-group/fedisum/internal/mastodon"
 	"gitlab.com/okin-jp-group/fedisum/internal/misskey"
 	"gitlab.com/okin-jp-group/fedisum/internal/netguard"
+	"gitlab.com/okin-jp-group/fedisum/internal/pipeline"
 	"gitlab.com/okin-jp-group/fedisum/internal/secret"
 	"gitlab.com/okin-jp-group/fedisum/internal/signin"
 	"gitlab.com/okin-jp-group/fedisum/internal/store"
@@ -34,6 +36,17 @@ const (
 	hostCookie       = "fedisum_host"   // the host of the last login, the form's initial value
 	deviceDays       = 400              // browsers cap cookie lifetimes at 400 days
 )
+
+// oauthPending is the sealed blob in an OAuth state: the PKCE
+// verifier, and the client credentials of the registration in
+// use (the group one is not stored in oauth_apps).
+type oauthPending struct {
+	Verifier        string `json:"v"`
+	ClientID        string `json:"cid"`
+	ClientSecretEnc string `json:"cse"`
+	TokenEndpoint   string `json:"te"`
+	Group           bool   `json:"g,omitempty"` // the unstored group registration
+}
 
 // logServerErr logs a failed call to a user's server at Warn; the error
 // string carries at most 200 runes of the server's own text, the full
@@ -80,11 +93,20 @@ var loginErrors = map[string]string{
 // only (no write scope: the bot sends the DMs).
 var mastodonScopes = []string{"read:accounts", "read:statuses", "read:notifications", "read:filters"}
 
+// groupMastodonScopes adds the mute list, asked only on the
+// group linking / re-authorization path.
+var groupMastodonScopes = append(slices.Clone(mastodonScopes), "read:mutes")
+
 // scopesFor picks the scope string for a server: the granular read scopes,
 // or plain "read" when the server lists its scopes and lacks one of them.
-func scopesFor(o *signin.OAuth) string {
+// The group variant adds read:mutes (plain "read" already covers it).
+func scopesFor(o *signin.OAuth, group bool) string {
+	want := mastodonScopes
+	if group {
+		want = groupMastodonScopes
+	}
 	if len(o.Scopes) > 0 {
-		for _, sc := range mastodonScopes {
+		for _, sc := range want {
 			if !slices.Contains(o.Scopes, sc) {
 				if slices.Contains(o.Scopes, "read") {
 					return "read"
@@ -93,7 +115,7 @@ func scopesFor(o *signin.OAuth) string {
 			}
 		}
 	}
-	return strings.Join(mastodonScopes, " ")
+	return strings.Join(want, " ")
 }
 
 func (s *Server) detect(ctx context.Context, host string) (*signin.Result, error) {
@@ -114,6 +136,11 @@ func (s *Server) newMastodon(host, token string) *mastodon.Client {
 // loginFormError shows the login form again with one of its two messages,
 // the input kept as typed.
 func (s *Server) loginFormError(w http.ResponseWriter, r *http.Request, status int, input, msg string) {
+	if groupLogin(r) {
+		s.Log.Info("group link login failed", "err", msg)
+		http.Redirect(w, r, "/group?error=failed", http.StatusSeeOther)
+		return
+	}
 	if r.FormValue("from") == "switch" {
 		if a := s.account(r); a != nil {
 			// a failed switch lands back on the switching page; the
@@ -193,6 +220,19 @@ func (s *Server) startMiAuth(w http.ResponseWriter, r *http.Request, host string
 	// this MiAuth session (SameSite=Lax cookies ride on the top-level GET
 	// redirect from the Misskey server).
 	http.SetCookie(w, &http.Cookie{Name: stateCookie, Value: s.Box.Sign(session), Path: "/callback", HttpOnly: true, Secure: s.secureCookies(), SameSite: http.SameSiteLaxMode, MaxAge: 15 * 60})
+	if groupLogin(r) {
+		// the linking login also asks for the mute list
+		if s.MiAuthURLPerms != nil {
+			http.Redirect(w, r, s.MiAuthURLPerms(host, session, GroupPermissions()), http.StatusSeeOther)
+			return
+		}
+		icon := s.Cfg.IconURL
+		if icon == "" {
+			icon = strings.TrimSuffix(s.Cfg.BaseURL, "/") + "/icon.png"
+		}
+		http.Redirect(w, r, misskey.MiAuthURL(host, session, s.Cfg.AppName, icon, strings.TrimSuffix(s.Cfg.BaseURL, "/")+"/callback", GroupPermissions()), http.StatusSeeOther)
+		return
+	}
 	http.Redirect(w, r, s.MiAuthURL(host, session), http.StatusSeeOther)
 }
 
@@ -215,8 +255,24 @@ func (s *Server) redirectURI() string {
 // oauthApp returns fedisum's client registration on host, registering it
 // when there is none or it no longer fits (another base_url, other scopes,
 // moved endpoints).
-func (s *Server) oauthApp(ctx context.Context, host string, o *signin.OAuth) (*store.OAuthApp, error) {
-	scopes := scopesFor(o)
+func (s *Server) oauthApp(ctx context.Context, host string, o *signin.OAuth, group bool) (*store.OAuthApp, error) {
+	scopes := scopesFor(o, group)
+	if group {
+		// a separate registration with the mute scope, not
+		// stored: the stored registration stays the plain
+		// login's, so a plain login never asks for mutes.
+		// The credentials ride in the pending state instead.
+		reg, err := s.newMastodon(host, "").RegisterApp(ctx, o.RegistrationEndpoint, s.Cfg.AppName, s.redirectURI(), scopes, strings.TrimSuffix(s.Cfg.BaseURL, "/"))
+		if err != nil {
+			return nil, err
+		}
+		enc, err := s.Box.Seal(reg.ClientSecret)
+		if err != nil {
+			return nil, err
+		}
+		return &store.OAuthApp{Host: host, ClientID: reg.ClientID, ClientSecretEnc: enc, RedirectURI: s.redirectURI(), Scopes: scopes,
+			AuthEndpoint: o.AuthorizationEndpoint, TokenEndpoint: o.TokenEndpoint, RevokeEndpoint: o.RevocationEndpoint}, nil
+	}
 	app, err := s.Store.OAuthAppOf(ctx, host)
 	if err == nil && app.RedirectURI == s.redirectURI() && app.Scopes == scopes &&
 		app.AuthEndpoint == o.AuthorizationEndpoint && app.TokenEndpoint == o.TokenEndpoint {
@@ -247,7 +303,7 @@ func (s *Server) oauthApp(ctx context.Context, host string, o *signin.OAuth) (*s
 
 // startOAuth sends the browser to the server's authorization page.
 func (s *Server) startOAuth(w http.ResponseWriter, r *http.Request, ctx context.Context, host, input string, o *signin.OAuth) {
-	app, err := s.oauthApp(ctx, host, o)
+	app, err := s.oauthApp(ctx, host, o, groupLogin(r))
 	if err != nil {
 		s.logServerErr("login: oauth app registration", host, err)
 		var rl *mastodon.RateLimitError
@@ -263,7 +319,11 @@ func (s *Server) startOAuth(w http.ResponseWriter, r *http.Request, ctx context.
 	if o.PKCES256 {
 		verifier = secret.RandomID(48) // 64 characters of [A-Za-z0-9_-] (RFC 7636: 43-128)
 	}
-	venc, err := s.Box.Seal(verifier)
+	// the pending state carries the PKCE verifier and, for the
+	// group registration that is not stored, its credentials
+	blob, _ := json.Marshal(oauthPending{Verifier: verifier, ClientID: app.ClientID,
+		ClientSecretEnc: app.ClientSecretEnc, TokenEndpoint: app.TokenEndpoint, Group: groupLogin(r)})
+	venc, err := s.Box.Seal(string(blob))
 	if err != nil {
 		http.Error(w, "internal error", 500)
 		return
@@ -318,8 +378,19 @@ func (s *Server) oauthCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	code := r.URL.Query().Get("code")
+	plain, verr := s.Box.Open(venc)
+	var pend oauthPending
+	verifier := plain // states from before the blob form
+	if json.Unmarshal([]byte(plain), &pend) == nil && pend.ClientID != "" {
+		verifier = pend.Verifier
+	}
 	app, aerr := s.Store.OAuthAppOf(r.Context(), host)
-	verifier, verr := s.Box.Open(venc)
+	if pend.Group && pend.ClientID != "" {
+		// the group registration: not stored, from the state
+		app = &store.OAuthApp{Host: host, ClientID: pend.ClientID, ClientSecretEnc: pend.ClientSecretEnc,
+			RedirectURI: s.redirectURI(), TokenEndpoint: pend.TokenEndpoint}
+		aerr = nil
+	}
 	secretV, serr := "", error(nil)
 	if aerr == nil {
 		secretV, serr = s.Box.Open(app.ClientSecretEnc)
@@ -332,7 +403,7 @@ func (s *Server) oauthCallback(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	mc := s.newMastodon(host, "")
 	token, err := mc.ExchangeCode(ctx, app.TokenEndpoint, app.ClientID, secretV, app.RedirectURI, code, verifier)
-	if mastodon.IsInvalidClient(err) {
+	if mastodon.IsInvalidClient(err) && !pend.Group {
 		// the server forgot fedisum's registration: register again at the
 		// next login (once: a new registration starts clean)
 		s.Log.Warn("oauth: invalid_client, registration dropped", "host", host)
@@ -409,6 +480,17 @@ func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, host, api, 
 		return
 	}
 	acc.TokenEnc = enc
+	if initiator := s.groupIntent(w, r); initiator != "" {
+		if s.finishGroupLogin(w, r, initiator, acc) {
+			return
+		}
+	}
+	// a plain login's token may not carry the mute permission
+	if pipeline.MutesOK(acc) {
+		if err := pipeline.SetMutesOK(ctx, s.Store, acc, false); err != nil {
+			s.Log.Warn("clear mutes_ok", "account", acc.ID, "err", err)
+		}
+	}
 	if old := s.sessionID(r); old != "" {
 		_ = s.Store.DeleteWebSession(ctx, old)
 	}

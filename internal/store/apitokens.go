@@ -187,8 +187,8 @@ func stepAPITokens(ctx context.Context, s *Store, q Querier) error {
 // page exists. Unfinished, failed and result-less runs are excluded
 // (RecentResults' condition, with a cursor).
 func (s *Store) SummariesPage(ctx context.Context, accountID string, cursorMs int64, cursorID string, limit int) ([]*Run, error) {
-	where := `state='done' AND public_id IS NOT NULL AND result_json IS NOT NULL AND account_id=?`
-	args := []any{accountID}
+	where := `state='done' AND public_id IS NOT NULL AND result_json IS NOT NULL AND (account_id=? OR group_id IN (SELECT group_id FROM group_members WHERE account_id=?))`
+	args := []any{accountID, accountID}
 	if cursorMs > 0 {
 		where += ` AND (created_ms<? OR (created_ms=? AND id<?))`
 		args = append(args, cursorMs, cursorMs, cursorID)

@@ -80,8 +80,9 @@ func (e *Engine) stepMap(ctx context.Context, r *store.Run) error {
 	}
 	m := &mapper{e: e, run: r, byID: make(map[string]norm.NormNote, len(all)), system: promptsFor(r.Lang).mapSystem}
 	for _, n := range all {
-		m.byID[n.ID] = n
+		m.byID[n.Ref()] = n
 	}
+	bare := bareRefs(all)
 	if e.LLM.HasConditional() {
 		if m.backlog, err = e.Store.LLMBacklog(ctx); err != nil {
 			return err
@@ -93,6 +94,11 @@ func (e *Engine) stepMap(ctx context.Context, r *store.Run) error {
 		_ = json.Unmarshal([]byte(c.NoteIDs), &ids)
 		j := &mapJob{idx: c.Idx, failed: map[string]bool{}}
 		for _, id := range ids {
+			// a chunk stored before references carried the
+			// source holds bare ids; resolve while unique
+			if ref, ok := bare[id]; ok {
+				id = ref
+			}
 			if _, ok := m.byID[id]; ok {
 				j.ids = append(j.ids, id)
 			}

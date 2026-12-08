@@ -6,11 +6,13 @@
 <div class="cols sum"><aside class="side card">
 <dl class="meta">
 <dt>アカウント</dt><dd class="left">{{.Account}}</dd>
-<dt>対象</dt><dd class="left">{{.TargetLabel}}</dd>
+<dt>対象</dt><dd class="left">{{.TargetLabel}}{{with .GroupMembers}}<br><span class="muted">{{.}}</span>{{end}}</dd>
 <dt>期間</dt><dd class="left">{{ms .Period.SinceMs}} 〜 {{ms .Period.UntilMs}}</dd>
 <div class="sep"></div>
 <dt>要約</dt><dd>{{.Stats.Summarized}} / {{.Stats.Fetched}}件{{if .Stats.Truncated}} (上限に達したため一部を省略){{end}}{{with .SourceNote}}<br><span class="muted">({{.}})</span>{{end}}</dd>
 {{with .PartialNote}}<dt class="muted">取得</dt><dd class="muted left">{{.}}</dd>{{end}}
+{{range .Warnings}}<dt class="muted">注意</dt><dd class="muted left">{{.}}</dd>{{end}}
+{{with .GuaranteeNote}}<dt class="muted">配分</dt><dd class="muted left">{{.}}</dd>{{end}}
 {{with .ThinnedNote}}<dt class="muted">抽出</dt><dd class="muted left">{{.}}</dd>{{end}}
 <dt class="muted">対象外</dt><dd class="muted">{{.Stats.Excluded}}件 (非公開/短文等)</dd>
 {{if .Stats.FeedFromMs}}<dt class="muted">取得範囲</dt><dd class="muted left">{{ms .Stats.FeedFromMs}} より前のノートは、サーバーの{{.FeedNote}}</dd>{{end}}
@@ -29,7 +31,9 @@
 </div>{{end}}
 {{if .Notable}}<h2 id="notable">見逃すと惜しいノート</h2>{{range .Notable}}<div class="card"><a href="{{.Note.URL}}" rel="noopener noreferrer" target="_blank">{{.Note.Author}}</a>{{template "excerpt" .Note}} — {{md .Reason}}</div>{{end}}{{end}}
 <h2 id="mentions">あなた宛てのメンション{{if .MentionsOutside}}(対象外){{end}}({{.Stats.Mentions}}件{{if .Stats.MentionsHidden}}、うち非公開 {{.Stats.MentionsHidden}}件は非表示{{end}})</h2>
-{{range .Mentions}}<div class="card"><a href="{{.URL}}" rel="noopener noreferrer" target="_blank">{{.Author}}</a>{{template "excerpt" .}}</div>{{else}}<p class="muted">ありません</p>{{end}}
+{{if .MentionGroups}}{{range .MentionGroups}}<h3>{{.Account}} 宛て</h3>
+{{range .Notes}}<div class="card"><a href="{{.URL}}" rel="noopener noreferrer" target="_blank">{{.Author}}</a>{{template "excerpt" .}}</div>{{end}}{{end}}
+{{else}}{{range .Mentions}}<div class="card"><a href="{{.URL}}" rel="noopener noreferrer" target="_blank">{{.Author}}</a>{{template "excerpt" .}}</div>{{else}}<p class="muted">ありません</p>{{end}}{{end}}
 </div>
 {{if .DeleteURL}}<aside class="side2"><details class="card delete"><summary>このまとめを削除</summary>
 <form method="post" action="{{.DeleteURL}}"><input type="hidden" name="csrf" value="{{.CSRF}}">

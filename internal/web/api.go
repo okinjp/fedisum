@@ -393,7 +393,7 @@ func (s *Server) apiSummary(w http.ResponseWriter, r *http.Request) {
 	}
 	pid := r.PathValue("pid")
 	run, err := s.Store.GetRunByPublicID(r.Context(), pid)
-	if err != nil || !s.owns(auth.account, run) {
+	if err != nil || !s.canView(r.Context(), auth.account, run) {
 		// another account's id and a nonexistent id answer the same
 		writeAPIError(w, http.StatusNotFound, "not_found", "まとめが見つかりません")
 		return

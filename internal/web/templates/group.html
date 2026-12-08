@@ -1,0 +1,52 @@
+{{template "head"}}<title>グループ</title></head><body>
+<h1>グループ</h1>
+{{with .Notice}}<div class="card notice" role="status"><p>{{.}}</p></div>{{end}}
+{{with .Error}}<div class="card"><p class="err" role="alert">{{.}}</p></div>{{end}}
+<div class="card">
+<p class="muted">自分の複数アカウントを紐付けると、それぞれのホームタイムラインを合わせた「グループ」のまとめを作れます。まとめはメンバー全員が見られます。お知らせのダイレクト投稿は主アカウントへ送ります。</p>
+{{if .InGroup}}
+<p>メンバー:</p>
+<ul class="devs">{{range .Members}}
+<li><div class="dv"><span class="name">{{.Acct}}</span>{{if .Owner}} <span class="tag">主アカウント</span>{{end}}{{if .Self}} <span class="tag">ログイン中</span>{{end}}
+{{if not .MutesOK}}<br><span class="err">ミュート一覧の権限が未再認可です。</span> <span class="muted">このアカウントのミュートは、他のアカウント分のまとめへの適用に入りません。下の欄からこのアカウントで再認可してください。</span>{{end}}</div></li>{{end}}
+</ul>
+{{with .Estimate}}<p class="muted">{{.}}</p>{{end}}
+{{else}}
+<p>まだグループに入っていません。下の欄から別の自分のアカウントを認可すると、2つのアカウントでグループができ、今のアカウントが主アカウントになります。</p>
+{{end}}
+{{with .CapNote}}<p class="muted">{{.}}</p>{{end}}
+</div>
+<div class="card">
+<h2>{{if .InGroup}}アカウントを追加・再認可{{else}}アカウントを紐付ける{{end}}</h2>
+{{if .Full}}<p class="muted">人数の上限に達しているため、これ以上追加できません。再認可はできます。</p>{{end}}
+<form method="post" action="/group/link">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label class="host"><span>追加する自分のアカウント(再認可はそのアカウント)</span> <input name="host" placeholder="@user@host" required autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="email"></label>
+<button class="pri"{{if frozen}} disabled{{end}}>認可へ進む</button>
+</form>
+<p class="muted">認可画面では、通常のログインの読み取り権限に加えて「ミュート一覧の読み取り」を求めます。グループのまとめでは、どのアカウントでミュートした人も全アカウント分から除くためです。ミュート一覧はまとめのたびに読み、保存しません。ワードミュートは対象外です。認可が終わると、今のアカウントでログインしたままこの画面に戻ります。</p>
+</div>
+{{if .InGroup}}
+{{if .Owner}}<div class="card">
+<h2>グループの雑まとめ</h2>
+<form method="post" action="/group/zatsu-settings">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<p><label><input type="checkbox" name="zatsu" value="on"{{if .ZatsuOn}} checked{{end}}> グループのまとめの横に雑まとめを出す</label></p>
+<p><label><input type="radio" name="mode" value="long"{{if eq .ZatsuMode "long"}} checked{{end}}> 大盛り一杯</label>
+<label><input type="radio" name="mode" value="short"{{if eq .ZatsuMode "short"}} checked{{end}}> 小鉢三つ</label></p>
+<button{{if frozen}} disabled{{end}}>保存</button>
+{{if .ZatsuSet}}<button name="unset" value="1" class="linklike"{{if frozen}} disabled{{end}}>未設定に戻す(主アカウントの設定を使う)</button>{{end}}
+</form>
+<p class="muted">{{if .ZatsuSet}}グループの設定が使われています。{{else}}未設定のため、主アカウントの雑まとめ設定が使われます。{{end}}</p>
+</div>{{end}}
+<div class="card">
+<h2>グループから離脱</h2>
+<p class="muted">アカウントと個別のまとめは残ります。グループのまとめはグループに残り、離脱後は見られなくなります。{{if .Owner}}主アカウントが離脱すると、最も長くいるメンバーが主アカウントを引き継ぎます。最後の1人が離脱するとグループは解散し、グループのまとめも削除されます。{{end}}</p>
+<form method="post" action="/group/leave">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<button class="danger"{{if frozen}} disabled{{end}}>離脱する</button>
+</form>
+</div>
+{{end}}
+<p><a href="/">トップへ戻る</a></p>
+{{template "foot"}}

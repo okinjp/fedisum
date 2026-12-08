@@ -41,12 +41,18 @@ type Config struct {
 	// (default), "warn" or "error". Debug adds the per-request detail
 	// (which provider answered, how long it took, pacing waits) that
 	// the default log summarises; it never adds note texts or tokens.
-	LogLevel         string `json:"log_level,omitempty"`
-	MaxPeriodDays    int    `json:"max_period_days"`   // default 7
-	RunsPerDay       int    `json:"runs_per_day"`      // per account, default 3
-	IncludeHome      *bool  `json:"include_home"`      // default true (Misskey "home" is public on profiles)
-	IncludeFollowers bool   `json:"include_followers"` // honored only with a local provider
-	SessionDays      int    `json:"session_days"`      // web login lifetime, default 30
+	LogLevel      string `json:"log_level,omitempty"`
+	MaxPeriodDays int    `json:"max_period_days"` // default 7
+	// GroupMaxMembers caps a group's accounts (one person's
+	// accounts linked for a combined summary). 0 (default) = 20,
+	// negative = no cap. A group already over the cap keeps
+	// working; only new joins stop. Fetch and summary time grow
+	// with the member count, so the cap is a brake, not a shape.
+	GroupMaxMembers  int   `json:"group_max_members,omitempty"`
+	RunsPerDay       int   `json:"runs_per_day"`      // per account, default 3
+	IncludeHome      *bool `json:"include_home"`      // default true (Misskey "home" is public on profiles)
+	IncludeFollowers bool  `json:"include_followers"` // honored only with a local provider
+	SessionDays      int   `json:"session_days"`      // web login lifetime, default 30
 	// Retention: how long results and run records are kept (spec "保持").
 	// The 2026-11-27 key keep_raw_days is gone (intermediate data is deleted
 	// when a run ends); an old config that still has it is accepted and the
@@ -113,6 +119,9 @@ func load(path string, getenv func(string) string, requireEnv bool) (*Config, er
 	}
 	if c.RunsPerDay == 0 {
 		c.RunsPerDay = 3
+	}
+	if c.GroupMaxMembers == 0 {
+		c.GroupMaxMembers = 20
 	}
 	if c.IncludeHome == nil {
 		t := true

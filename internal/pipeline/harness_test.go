@@ -42,8 +42,10 @@ type srv struct {
 	// createFail decides the status of a notes/create (0 = ok).
 	createFail func(body map[string]any) (int, string)
 	calls      map[string]int
-	dms        []map[string]any
-	notified   []string
+	// mutes is /api/mute/list's answer: mutee users (id/username/host)
+	mutes    []map[string]any
+	dms      []map[string]any
+	notified []string
 }
 
 func newSrv() *srv {
@@ -116,6 +118,12 @@ func (f *srv) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		enc.Encode(page(f.ltl))
 	case "/api/notes/mentions":
 		enc.Encode(page(f.mentions))
+	case "/api/mute/list":
+		out := []map[string]any{}
+		for i, u := range f.mutes {
+			out = append(out, map[string]any{"id": fmt.Sprintf("mu%d", i), "muteeId": u["id"], "mutee": u})
+		}
+		enc.Encode(out)
 	case "/api/users/show":
 		if name, ok := body["username"].(string); ok {
 			if !f.users[name] {

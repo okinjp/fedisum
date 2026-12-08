@@ -1,0 +1,188 @@
+package pipeline_test
+
+import (
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"gitlab.com/okin-jp-group/fedisum/internal/pipeline"
+	"gitlab.com/okin-jp-group/fedisum/internal/store"
+)
+
+// groupEnv links a second account (bob, on a second fake server)
+// to alice's, with the mute permission recorded for both.
+func groupEnv(t *testing.T, o envOpt) (*env, *srv, string) {
+	t.Helper()
+	e := newEnv(t, o)
+	f2 := newSrv()
+	ms := httptest.NewServer(f2)
+	t.Cleanup(ms.Close)
+	host2 := strings.TrimPrefix(ms.URL, "http://")
+	tok, _ := e.box.Seal("tok")
+	if _, err := e.st.UpsertAccount(e.ctx, store.Account{ID: "acc2", Host: host2, RemoteUserID: "me2", Username: "bob", TokenEnc: tok}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.LinkAccount(e.ctx, "grp1", e.accID, "acc2", 20); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{e.accID, "acc2"} {
+		acc, _ := e.st.GetAccount(e.ctx, id)
+		if err := pipeline.SetMutesOK(e.ctx, e.st, acc, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return e, f2, host2
+}
+
+func startGroup(t *testing.T, e *env, d time.Duration) *store.Run {
+	t.Helper()
+	acc, _ := e.st.GetAccount(e.ctx, e.accID)
+	run, _, created, err := pipeline.StartActive(e.ctx, e.st, acc,
+		pipeline.Limits{MaxPeriodDays: 7, RunsPerDay: 10}, nil, d, base.UnixMilli(), store.TargetGroup)
+	if err != nil || !created {
+		t.Fatalf("start group: %v created=%v", err, created)
+	}
+	return run
+}
+
+// Two accounts' home timelines merge: the same post by canonical
+// URI is one note with both attributions, the same note id on two
+// servers stays two notes, a mute on either account removes the
+// author everywhere, mentions split by account, the group's own
+// mark moves (the members' do not), and the run takes two slots.
+func TestGroupRun(t *testing.T) {
+	e, f2, host2 := groupEnv(t, envOpt{})
+	shared1 := note("s0001", time.Minute, "carol", "両アカウントのホームに出る話題です", "public")
+	shared1["uri"] = "https://origin.example/notes/x1"
+	shared1["user"] = map[string]any{"id": "carol", "username": "carol", "host": "origin.example"}
+	shared2 := note("s0002", time.Minute, "carol", "両アカウントのホームに出る話題です", "public")
+	shared2["uri"] = "https://origin.example/notes/x1"
+	shared2["user"] = map[string]any{"id": "carol", "username": "carol", "host": "origin.example"}
+	muted := note("x0001", 2*time.Minute, "mallory", "ミュートした人の話題は除かれます", "public")
+	muted["user"] = map[string]any{"id": "mallory", "username": "mallory", "host": "origin.example"}
+	e.f.tl = []map[string]any{shared1, muted,
+		note("a0001", 3*time.Minute, "dave", "アリス側だけの話題です", "public")}
+	f2.tl = []map[string]any{shared2,
+		note("a0001", 2*time.Minute, "erin", "ボブ側で同じIDの別の話題です", "public"),
+		note("b0001", 4*time.Minute, "frank", "ボブ側だけの話題です", "public")}
+	// alice muted mallory; the union removes her from bob's side too
+	e.f.mutes = []map[string]any{{"id": "mallory", "username": "mallory", "host": "origin.example"}}
+	e.f.mentions = []map[string]any{note("m0001", time.Minute, "carol", "@alice 聞きたいことがあります", "public")}
+	f2.mentions = []map[string]any{note("m0002", time.Minute, "dave", "@bob 聞きたいことがあります", "public")}
+	mark := base.Add(-48 * time.Hour).UnixMilli()
+	_ = e.st.SetLastUntil(e.ctx, e.accID, mark)
+
+	run := startGroup(t, e, 0)
+	acc, _ := e.st.GetAccount(e.ctx, e.accID)
+	if u, _, _ := e.st.QuotaUsage(e.ctx, store.OwnerKey(e.host, acc.RemoteUserID), 10); u != 2 {
+		t.Errorf("used %d, want 2 (one slot per member)", u)
+	}
+	r := e.drive(run.ID, true)
+	if r.State != store.StateDone {
+		t.Fatalf("state %s err %s", r.State, r.Error.String)
+	}
+	res := result(t, r)
+	if res.Target != store.TargetGroup || len(res.Sources) != 2 {
+		t.Fatalf("target %q sources %+v", res.Target, res.Sources)
+	}
+	// 6 sightings: 1 URI overlap merged, 1 muted, 4 summarized
+	// (the shared post, a0001 twice as different notes, b0001)
+	if res.Stats.Fetched != 6 || res.Stats.Deduped != 1 || res.Stats.ExcludedMuted != 1 || res.Stats.Summarized != 4 {
+		t.Errorf("stats %+v", res.Stats)
+	}
+	for _, ss := range res.Sources {
+		if ss.Account == "" || ss.Failed {
+			t.Errorf("source %+v", ss)
+		}
+	}
+	if len(res.MentionGroups) != 2 || len(res.Mentions) != 2 {
+		t.Errorf("mention groups %+v flat %d", res.MentionGroups, len(res.Mentions))
+	} else if !strings.Contains(res.MentionGroups[0].Account, "alice") || !strings.Contains(res.MentionGroups[1].Account, "bob") {
+		t.Errorf("mention group order %+v", res.MentionGroups)
+	}
+	if len(res.Warnings) != 0 {
+		t.Errorf("warnings %v", res.Warnings)
+	}
+	// the group's mark moved; alice's own did not
+	g, _, err := e.st.GroupOf(e.ctx, e.accID)
+	if err != nil || g.LastUntilMs.Int64 != base.UnixMilli() {
+		t.Errorf("group last_until %v err %v", g, err)
+	}
+	acc, _ = e.st.GetAccount(e.ctx, e.accID)
+	if acc.LastUntilMs.Int64 != mark {
+		t.Errorf("member last_until moved: %v", acc.LastUntilMs)
+	}
+	_ = host2
+	// the bot DM went to the owner account's server
+	if e.f.dmCount() != 1 || f2.dmCount() != 0 {
+		t.Errorf("dms owner %d other %d", e.f.dmCount(), f2.dmCount())
+	}
+}
+
+// A member without the mute re-authorization is warned about by
+// name and left out of the union; the run still succeeds.
+func TestGroupMuteNotReauthorized(t *testing.T) {
+	e, f2, _ := groupEnv(t, envOpt{})
+	acc2, _ := e.st.GetAccount(e.ctx, "acc2")
+	if err := pipeline.SetMutesOK(e.ctx, e.st, acc2, false); err != nil {
+		t.Fatal(err)
+	}
+	e.f.tl = []map[string]any{note("a0001", time.Minute, "dave", "アリス側の話題です", "public")}
+	f2.tl = []map[string]any{note("b0001", time.Minute, "erin", "ボブ側の話題です", "public")}
+	r := e.drive(startGroup(t, e, 0).ID, true)
+	if r.State != store.StateDone {
+		t.Fatalf("state %s err %s", r.State, r.Error.String)
+	}
+	res := result(t, r)
+	found := false
+	for _, w := range res.Warnings {
+		if strings.Contains(w, "bob") && strings.Contains(w, "再認可") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("warnings %v, want bob's mute re-authorization named", res.Warnings)
+	}
+}
+
+// One member's server failing is partial success with no refund;
+// every member failing fails the run and refunds the slots.
+func TestGroupPartialAndTotalFailure(t *testing.T) {
+	e, f2, _ := groupEnv(t, envOpt{})
+	e.f.tl = []map[string]any{note("a0001", time.Minute, "dave", "アリス側の話題です", "public")}
+	f2.fail("/api/notes/timeline", -1, 500, "INTERNAL")
+	run := startGroup(t, e, 0)
+	r := e.drive(run.ID, true)
+	if r.State != store.StateDone {
+		t.Fatalf("partial: state %s err %s", r.State, r.Error.String)
+	}
+	res := result(t, r)
+	failed := 0
+	for _, ss := range res.Sources {
+		if ss.Failed {
+			failed++
+		}
+	}
+	if failed != 1 {
+		t.Errorf("sources %+v, want one failed", res.Sources)
+	}
+	acc, _ := e.st.GetAccount(e.ctx, e.accID)
+	owner := store.OwnerKey(e.host, acc.RemoteUserID)
+	if u, _, _ := e.st.QuotaUsage(e.ctx, owner, 10); u != 2 {
+		t.Errorf("partial used %d, want 2 (no refund)", u)
+	}
+
+	e2, f2b, _ := groupEnv(t, envOpt{})
+	e2.f.fail("/api/notes/timeline", -1, 500, "INTERNAL")
+	f2b.fail("/api/notes/timeline", -1, 500, "INTERNAL")
+	run2 := startGroup(t, e2, 0)
+	r2 := e2.drive(run2.ID, true)
+	if r2.State != store.StateFailed {
+		t.Fatalf("total failure: state %s", r2.State)
+	}
+	acc2, _ := e2.st.GetAccount(e2.ctx, e2.accID)
+	if u, _, _ := e2.st.QuotaUsage(e2.ctx, store.OwnerKey(e2.host, acc2.RemoteUserID), 10); u != 0 {
+		t.Errorf("total failure used %d, want 0 (refunded)", u)
+	}
+}

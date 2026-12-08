@@ -1,0 +1,338 @@
+package pipeline
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"time"
+
+	"gitlab.com/okin-jp-group/fedisum/internal/fedi"
+	"gitlab.com/okin-jp-group/fedisum/internal/norm"
+	"gitlab.com/okin-jp-group/fedisum/internal/secret"
+	"gitlab.com/okin-jp-group/fedisum/internal/store"
+)
+
+// Group runs (docs/GROUP_DESIGN.md, docs/COMMON_COMPONENTS_DESIGN.md
+// §4-5 stage 4): one person's several accounts, each home timeline
+// a source of one run. The run's account is the group's owner
+// (quota, bot DM); every member may view the summary. The total
+// cap is max_notes × members (conversation units), each member
+// guaranteed min(1000, max_notes), the weight is the member
+// count, and one member failing is a partial success. There is
+// no cap on the member count; what grows with it is serial
+// fetching time and LLM volume, both proportional to the weight.
+//
+// The mute union: every member's mute list applies to every
+// source. The lists are fetched at screening and thrown away,
+// never stored. Reading them needs the mute-list permission,
+// which only the group-linking login asks for (settings_json
+// "mutes_ok" records that an account's last login asked); a
+// member without it is named in the summary's warnings instead
+// of being silently skipped, and the group page shows the same
+// with a re-authorization path. Word mutes are not part of the
+// union (Mastodon filters already arrive as `filtered`).
+
+// warn records a user-facing warning on the run (a partial
+// failure the summary page must say out loud: a mute list that
+// could not be read, an account's mentions that failed). Stored
+// as a run_notes row of kind "warn", keyed by the text's hash so
+// re-running a step does not duplicate it; finish reads them
+// into Result.Warnings and retention deletes the rows with the
+// other intermediate data.
+func (e *Engine) warn(ctx context.Context, runID, text string) {
+	sum := sha256.Sum256([]byte(text))
+	id := hex.EncodeToString(sum[:8])
+	j, _ := json.Marshal(map[string]string{"text": text})
+	err := e.Store.PutNotes(ctx, runID, []store.RunNote{
+		{NoteID: id, Kind: "warn", CreatedMs: store.Now(), NormJSON: string(j)},
+	})
+	if err != nil {
+		e.Log.Warn("record run warning", "run", runID, "err", err)
+	}
+}
+
+// warnings reads the run's recorded warnings, oldest first.
+func (e *Engine) warnings(ctx context.Context, runID string) []string {
+	rows, err := e.Store.Notes(ctx, runID, "warn")
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, rn := range rows {
+		var w struct {
+			Text string `json:"text"`
+		}
+		if json.Unmarshal([]byte(rn.NormJSON), &w) == nil && w.Text != "" {
+			out = append(out, w.Text)
+		}
+	}
+	return out
+}
+
+// MutesOK reports whether the account's last login asked for the
+// mute-list permission (settings_json "mutes_ok", set by the
+// web layer's linking / re-authorization login, cleared by a
+// plain login whose token may not carry it).
+func MutesOK(a *store.Account) bool {
+	if a == nil {
+		return false
+	}
+	var st struct {
+		MutesOK bool `json:"mutes_ok"`
+	}
+	_ = json.Unmarshal([]byte(a.SettingsJSON), &st)
+	return st.MutesOK
+}
+
+// SetMutesOK records the mute-permission state on the account,
+// keeping the rest of its settings.
+func SetMutesOK(ctx context.Context, st *store.Store, acc *store.Account, ok bool) error {
+	blob := map[string]json.RawMessage{}
+	_ = json.Unmarshal([]byte(acc.SettingsJSON), &blob)
+	blob["mutes_ok"], _ = json.Marshal(ok)
+	out, _ := json.Marshal(blob)
+	if err := st.SetSettingsJSON(ctx, acc.ID, string(out)); err != nil {
+		return err
+	}
+	acc.SettingsJSON = string(out)
+	return nil
+}
+
+func (e *Engine) setMutesOK(ctx context.Context, acc *store.Account, ok bool) {
+	if err := SetMutesOK(ctx, e.Store, acc, ok); err != nil {
+		e.Log.Warn("record mutes_ok", "account", acc.ID, "err", err)
+	}
+}
+
+// muteUnion fetches every member's mute list and returns the
+// union of AuthorKeys. A member whose token never asked for the
+// permission, or whose list cannot be read, is warned about by
+// name and left out of the union (their own timeline already
+// had their mutes applied by their server; what is missing is
+// only the cross-account part). Nothing is stored.
+func (e *Engine) muteUnion(ctx context.Context, src *runSource, r *store.Run) map[string]bool {
+	union := map[string]bool{}
+	for i := range src.specs {
+		sp := &src.specs[i]
+		if sp.Reader == nil || sp.acc == nil {
+			continue // the failed source is already reported
+		}
+		if !MutesOK(sp.acc) {
+			e.warn(ctx, r.ID, sp.Label+" のミュートは、権限の再認可がまだのため、他のアカウント分への適用に入っていません(グループ画面から再認可できます)")
+			continue
+		}
+		keys, err := sp.Reader.Mutes(ctx)
+		if err != nil {
+			e.Log.Warn("mute list", "run", r.ID, "account", sp.Label, "err", err)
+			if fedi.IsAuthError(err) {
+				e.setMutesOK(ctx, sp.acc, false)
+				e.warn(ctx, r.ID, sp.Label+" のミュート一覧を読めなかったため、他のアカウント分への適用に入っていません(グループ画面から再認可してください)")
+			} else {
+				e.warn(ctx, r.ID, sp.Label+" のミュート一覧の取得に失敗したため、他のアカウント分への適用に入っていません")
+			}
+			continue
+		}
+		for _, k := range keys {
+			union[k] = true
+		}
+	}
+	return union
+}
+
+// mutedByUnion reports whether the note's author or a renoter
+// is in the mute union. Accts are read as the representative
+// source's server shows them, so a missing host is that host.
+func mutedByUnion(n norm.NormNote, sourceHost string, union map[string]bool) bool {
+	if len(union) == 0 {
+		return false
+	}
+	if union[norm.AuthorKey(n.Author, sourceHost)] {
+		return true
+	}
+	for _, by := range n.RenotedBy {
+		if union[norm.AuthorKey(by, sourceHost)] {
+			return true
+		}
+	}
+	return false
+}
+
+// mentionCursor is a group run's mentions progress, kept in the
+// run's cursor column as JSON: which member account is being
+// read, and that account's page cursor.
+type mentionCursor struct {
+	I int    `json:"i"`
+	C string `json:"c,omitempty"`
+}
+
+// stepGroupMentions reads the members' mentions account by
+// account (owner first), one page per step, for the separate
+// mentions frame. The total cap is max_mentions + half of it
+// per extra member (100 + 50×(N−1) at the default), shared
+// evenly so a busy account cannot starve the others. One
+// account failing is a warning, not the run's failure.
+func (e *Engine) stepGroupMentions(ctx context.Context, src *runSource, r *store.Run) error {
+	var cur mentionCursor
+	if r.Cursor.Valid && r.Cursor.String != "" {
+		_ = json.Unmarshal([]byte(r.Cursor.String), &cur)
+	}
+	n := len(src.specs)
+	if cur.I >= n {
+		return e.Store.Advance(ctx, r.ID, store.StateScreening, nil, 0)
+	}
+	sp := &src.specs[cur.I]
+	totalCap := e.Opt.MaxMentions + e.Opt.MaxMentions/2*(n-1)
+	perCap := (totalCap + n - 1) / n
+	advance := func(next mentionCursor, delay bool) error {
+		if next.I >= n {
+			return e.Store.Advance(ctx, r.ID, store.StateScreening, nil, 0)
+		}
+		j, _ := json.Marshal(next)
+		s := string(j)
+		nextMs := int64(0)
+		if delay {
+			nextMs = time.Now().Add(e.Opt.PageDelay).UnixMilli()
+		}
+		return e.Store.Advance(ctx, r.ID, store.StateMentions, &s, nextMs)
+	}
+	if sp.Reader == nil {
+		return advance(mentionCursor{I: cur.I + 1}, false)
+	}
+	page, err := sp.Reader.Mentions(ctx, cur.C)
+	if err != nil {
+		if _, limited := fedi.RetryAfter(err); limited {
+			return err // wait, as a single-account run does
+		}
+		e.Log.Warn("group mentions", "run", r.ID, "account", sp.Label, "err", err)
+		if fedi.IsTokenRevoked(err) && sp.tok != nil {
+			_, _ = e.Store.DropToken(ctx, sp.tok)
+		}
+		e.warn(ctx, r.ID, sp.Label+" 宛てのメンションの取得に失敗したため、その分は含まれていません")
+		return advance(mentionCursor{I: cur.I + 1}, false)
+	}
+	have, err := e.Store.CountSourceKindNotes(ctx, r.ID, sp.Key, "mention")
+	if err != nil {
+		return err
+	}
+	var batch []store.RunNote
+	done := page.Last
+	for _, it := range page.Items {
+		ms := it.CreatedMs
+		if ms < r.SinceMs || have+len(batch) >= perCap {
+			done = true
+			break
+		}
+		if ms >= r.UntilMs || it.Note == nil {
+			continue
+		}
+		nn := *it.Note
+		j, _ := json.Marshal(nn)
+		batch = append(batch, store.RunNote{NoteID: nn.ID, SourceKey: sp.Key, Kind: "mention",
+			CreatedMs: nn.CreatedMs, AuthorID: nn.AuthorID, NormJSON: string(j)})
+	}
+	if err := e.Store.PutNotes(ctx, r.ID, batch); err != nil {
+		return err
+	}
+	if done {
+		return advance(mentionCursor{I: cur.I + 1}, false)
+	}
+	return advance(mentionCursor{I: cur.I, C: page.Next}, true)
+}
+
+// ErrNoGroup: a group run was asked for by an account in no group.
+var ErrNoGroup = errors.New("account is not in a group")
+
+// GroupPeriod picks a group run's window: the last d when d > 0
+// (explicit), else since the group's previous summary (its own
+// last_until; the members' marks do not move), capped at
+// MaxPeriodDays like ActivePeriod.
+func GroupPeriod(g *store.Group, lim Limits, d time.Duration, until int64) Period {
+	maxMs := int64(lim.MaxPeriodDays) * 86400 * 1000
+	floor := until - maxMs
+	p := Period{Until: until}
+	switch {
+	case d > 0:
+		p.Kind, p.Since = store.PeriodExplicit, until-d.Milliseconds()
+	case g.LastUntilMs.Valid:
+		p.Kind, p.Since = store.PeriodSinceLast, g.LastUntilMs.Int64
+	default:
+		p.Kind, p.Since = store.PeriodFirst, floor
+	}
+	if maxMs > 0 && p.Since < floor {
+		p.Since, p.Capped = floor, p.Kind != store.PeriodFirst
+	}
+	if p.Since >= p.Until {
+		p.Since = p.Until - 60*1000
+	}
+	return p
+}
+
+// startGroupRun queues a group run for a's group. The run's
+// account and quota owner are the group's owner; the weight is
+// the member count, secured at start (a daily group run counts
+// the weight minus the free daily slot, reserved at setting
+// time: store/reserve.go). Sources are the members as they are
+// now, recorded on the run.
+func startGroupRun(ctx context.Context, st *store.Store, a *store.Account, lim Limits, p Period) (*store.Run, bool, error) {
+	g, members, err := st.GroupOf(ctx, a.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, false, ErrNoGroup
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return startGroupRunOf(ctx, st, g, members, lim, p)
+}
+
+// startGroupRunOf is startGroupRun with the group already loaded
+// (the daily scheduler's path).
+func startGroupRunOf(ctx context.Context, st *store.Store, g *store.Group, members []store.GroupMember, lim Limits, p Period) (*store.Run, bool, error) {
+	if len(members) == 0 {
+		return nil, false, ErrNoGroup
+	}
+	owner := members[0].Account
+	for _, m := range members {
+		if m.Account.ID == g.OwnerAccountID {
+			owner = m.Account
+		}
+	}
+	run := store.Run{ID: secret.RandomID(12), AccountID: owner.ID, SinceMs: p.Since, UntilMs: p.Until,
+		TriggerKind: "web", OwnerKey: store.OwnerKey(owner.Host, owner.RemoteUserID),
+		PeriodKind: p.Kind, NoQuota: p.Kind == store.PeriodDaily,
+		Target: store.TargetGroup, GroupID: g.ID, Weight: len(members)}
+	if p.Kind == store.PeriodDaily {
+		run.TriggerKind = "daily"
+		run.Weight = len(members) - 1 // the free daily slot covers one member
+	}
+	for _, m := range members {
+		run.Sources = append(run.Sources, store.RunSource{
+			RunID: run.ID, SourceKey: "acc:" + m.Account.ID, AccountID: m.Account.ID,
+			Kind: store.SourceHTL, State: store.SourcePending})
+	}
+	// owner first, as the specs are built
+	sort.SliceStable(run.Sources, func(i, j int) bool {
+		return run.Sources[i].AccountID == owner.ID && run.Sources[j].AccountID != owner.ID
+	})
+	return st.CreateRunOnce(ctx, run, lim.RunsPerDay)
+}
+
+// GroupLabel is a group's member list for display
+// ("@a@x・@b@y"), owner first.
+func GroupLabel(members []store.GroupMember) string {
+	var parts []string
+	for _, m := range members {
+		parts = append(parts, fmt.Sprintf("@%s@%s", m.Account.Username, m.Account.Host))
+	}
+	out := ""
+	for i, p := range parts {
+		if i > 0 {
+			out += "・"
+		}
+		out += p
+	}
+	return out
+}

@@ -626,6 +626,14 @@ func (s *Store) KeepNewest(ctx context.Context, runID, kind string, keep int) (i
 	return int(n), nil
 }
 
+// CountSourceKindNotes counts the run's notes of one kind from
+// one source (a group run's mentions, per member account).
+func (s *Store) CountSourceKindNotes(ctx context.Context, runID, sourceKey, kind string) (int, error) {
+	var n int
+	err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM run_notes WHERE run_id=? AND source_key=? AND kind=?`, runID, sourceKey, kind).Scan(&n)
+	return n, err
+}
+
 func (s *Store) CountNotes(ctx context.Context, runID, kind string) (int, error) {
 	var n int
 	err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM run_notes WHERE run_id=? AND kind=?`, runID, kind).Scan(&n)
@@ -865,6 +873,12 @@ func (s *Store) DeleteAccount(ctx context.Context, id string) error {
 		return err
 	}
 	defer tx.Rollback()
+	// the group first: ownership (and the group's runs) pass to
+	// the longest-standing remaining member, or the group
+	// dissolves with its last member (groups.go)
+	if err := leaveGroupTx(ctx, tx, id, true); err != nil && !errors.Is(err, ErrNotFound) {
+		return err
+	}
 	if err := deleteRunsOf(ctx, tx, id); err != nil {
 		return err
 	}
@@ -884,8 +898,6 @@ func (s *Store) DeleteAccount(ctx context.Context, id string) error {
 		`DELETE FROM web_sessions WHERE account_id=?`,
 		`DELETE FROM account_tokens WHERE account_id=?`,
 		`DELETE FROM api_tokens WHERE account_id=?`,
-		`DELETE FROM group_members WHERE account_id=?`,
-		"DELETE FROM `groups` WHERE owner_account_id=?",
 		`DELETE FROM accounts WHERE id=?`,
 	} {
 		if _, err := tx.ExecContext(ctx, q, id); err != nil {

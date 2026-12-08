@@ -445,6 +445,19 @@ func (e *Engine) handleErr(ctx context.Context, r *store.Run, src *runSource, er
 		e.Log.Error("bot token rejected by its server (revoked?); run failed", "run", r.ID)
 		_, ferr := e.Store.Fail(ctx, r.ID, "bot token rejected by server", store.Now(), 1)
 		return ferr
+	case r.Target == store.TargetGroup && fedi.IsAuthError(err):
+		// Outside fetching (language, screening), a group run's
+		// auth error means no member token could be read with:
+		// the run fails and refunds, and no member account is
+		// deleted for it (re-logging in restores the member).
+		failed, ferr := e.Store.Fail(ctx, r.ID, "group tokens rejected by their servers", store.Now(), 1)
+		if ferr != nil {
+			return ferr
+		}
+		if failed {
+			e.notifyFailed(ctx, r.ID, msgReauth+RegisterURL(e.Opt.BaseURL, src.acc.Host, ""))
+		}
+		return nil
 	case fedi.IsTokenRevoked(err):
 		// a 401: this token is gone, another device's may still work
 		return e.tokenRejected(ctx, r, src)
@@ -575,6 +588,11 @@ func (e *Engine) stepFetch(ctx context.Context, src *runSource, r *store.Run) er
 	if sp == nil {
 		return setupErr("unknown source " + cur.SourceKey)
 	}
+	if sp.Reader == nil {
+		// no usable token for this account: the source fails,
+		// the other accounts go on (partial success)
+		return &sourceFetchError{key: sp.Key, err: errors.New(sp.setupErr), fatal: true}
+	}
 	cursor := ""
 	if cur.Cursor.Valid {
 		cursor = cur.Cursor.String
@@ -583,11 +601,14 @@ func (e *Engine) stepFetch(ctx context.Context, src *runSource, r *store.Run) er
 	if err != nil {
 		// A multi-source run does not fail whole for one source:
 		// handleErr retries it a few times, then marks the source
-		// failed and moves on (partial success). A rate limit waits
-		// as usual, and a 401 goes through the token handling (the
-		// same token reads every source of both).
-		if len(src.specs) > 1 {
-			if _, limited := fedi.RetryAfter(err); !limited && !fedi.IsTokenRevoked(err) {
+		// failed and moves on (partial success). A rate limit
+		// waits as usual. A 401 is the source's too (its token
+		// is dropped there), except in both, where the same
+		// token reads every source and the run-level token
+		// handling applies.
+		if len(src.specs) > 1 || r.Target == store.TargetGroup {
+			if _, limited := fedi.RetryAfter(err); !limited &&
+				!(r.Target == store.TargetBoth && fedi.IsTokenRevoked(err)) {
 				return &sourceFetchError{key: sp.Key, err: err}
 			}
 		}
@@ -678,7 +699,11 @@ func (e *Engine) stepFetch(ctx context.Context, src *runSource, r *store.Run) er
 	return e.Store.Advance(ctx, r.ID, store.StateFetching, &last, next)
 }
 
-func (e *Engine) stepMentions(ctx context.Context, c fedi.Reader, r *store.Run) error {
+func (e *Engine) stepMentions(ctx context.Context, src *runSource, r *store.Run) error {
+	if r.Target == store.TargetGroup {
+		return e.stepGroupMentions(ctx, src, r)
+	}
+	c := src.c
 	cursor := ""
 	if r.Cursor.Valid {
 		cursor = r.Cursor.String
@@ -775,13 +800,15 @@ func (e *Engine) loadNorm(ctx context.Context, runID, kind string) ([]norm.NormN
 		if err := json.Unmarshal([]byte(rn.NormJSON), &nn); err != nil {
 			return nil, nil, err
 		}
+		// the run-internal identity: source_key + note_id (ids
+		// collide across servers)
+		nn.Key = rn.SourceKey + "\x1f" + rn.NoteID
 		out = append(out, nn)
 	}
 	return out, rows, nil
 }
 
 func (e *Engine) stepScreen(ctx context.Context, src *runSource, r *store.Run) error {
-	c := src.Reader()
 	pol := e.Opt.Policy
 	all, rows, err := e.loadNorm(ctx, r.ID, "tl")
 	if err != nil {
@@ -808,56 +835,141 @@ func (e *Engine) stepScreen(ctx context.Context, src *runSource, r *store.Run) e
 		keptRows[i] = rows[j]
 		isKept[j] = true
 	}
-	// Only authors whose notes could be summarized need a lookup.
-	// (One account's sources share a cache host; a group run groups
-	// the lookups by host in its own stage.)
-	idSet := map[string]bool{}
-	for _, n := range notes {
-		if norm.Decide(n, pol, false) == norm.Included {
-			idSet[n.AuthorID] = true
+	// The representative source of each kept note: its author id
+	// is that server's, its author acct is read against that
+	// host, and #nobot lookups go through that source's reader
+	// and cache host.
+	repSpec := make([]*sourceSpec, len(notes))
+	for i := range notes {
+		repSpec[i] = src.spec(keptRows[i].SourceKey)
+	}
+	// The group mute union (group runs only; both is one
+	// account, whose server already applied its mutes). Fetched
+	// on the screening pass that decides; a pass that stops for
+	// author lookups fetches it again next time and the warning
+	// rows dedupe by text.
+	var union map[string]bool
+	if r.Target == store.TargetGroup {
+		union = e.muteUnion(ctx, src, r)
+	}
+	muted := make([]bool, len(notes))
+	for i, n := range notes {
+		host := src.acc.Host
+		if repSpec[i] != nil {
+			host = repSpec[i].CacheHost
 		}
+		muted[i] = mutedByUnion(n, host, union)
 	}
-	ids := make([]string, 0, len(idSet))
-	for id := range idSet {
-		ids = append(ids, id)
+	// Only authors whose notes could be summarized need a lookup,
+	// grouped by the host their ids belong to: one account's
+	// sources share a host, a group's members may each bring
+	// their own. At most 100 lookups a step, one host at a time.
+	type hostAuthors struct {
+		host   string
+		reader fedi.Reader
+		label  string
+		ids    map[string]bool
 	}
-	sort.Strings(ids)
-	known, err := e.Store.AuthorNoBot(ctx, src.CacheHost(), ids, e.Opt.AuthorTTL.Milliseconds())
-	if err != nil {
-		return err
-	}
-	var missing []string
-	for _, id := range ids {
-		if _, ok := known[id]; !ok {
-			missing = append(missing, id)
+	byHost := map[string]*hostAuthors{}
+	var hosts []string
+	for i, n := range notes {
+		if muted[i] || norm.Decide(n, pol, false) != norm.Included {
+			continue
 		}
+		host, reader, label := src.acc.Host, src.c, src.Owner()
+		if repSpec[i] != nil {
+			host, reader, label = repSpec[i].CacheHost, repSpec[i].Reader, repSpec[i].Label
+		}
+		ha := byHost[host]
+		if ha == nil {
+			ha = &hostAuthors{host: host, reader: reader, label: label, ids: map[string]bool{}}
+			byHost[host] = ha
+			hosts = append(hosts, host)
+		}
+		ha.ids[n.AuthorID] = true
 	}
-	if len(missing) > 0 {
+	sort.Strings(hosts)
+	known := map[string]bool{} // host + "\x1f" + author id -> #nobot
+	// unknown: authors whose lookup could not be made (their
+	// source's token is dead): excluded, fail-closed, with a
+	// warning, rather than summarized unchecked.
+	unknown := map[string]bool{}
+	for _, host := range hosts {
+		ha := byHost[host]
+		ids := make([]string, 0, len(ha.ids))
+		for id := range ha.ids {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		cached, err := e.Store.AuthorNoBot(ctx, host, ids, e.Opt.AuthorTTL.Milliseconds())
+		if err != nil {
+			return err
+		}
+		var missing []string
+		for _, id := range ids {
+			if v, ok := cached[id]; ok {
+				known[host+"\x1f"+id] = v
+			} else {
+				missing = append(missing, id)
+			}
+		}
+		if len(missing) == 0 {
+			continue
+		}
+		if ha.reader == nil {
+			for _, id := range missing {
+				unknown[host+"\x1f"+id] = true
+			}
+			e.warn(ctx, r.ID, ha.label+" の著者確認ができなかったため、確認できなかった著者のノートは対象外にしています")
+			continue
+		}
 		if len(missing) > 100 {
 			missing = missing[:100]
 		}
-		users, err := c.Authors(ctx, missing)
+		users, err := ha.reader.Authors(ctx, missing)
 		if err != nil {
+			if r.Target == store.TargetGroup && fedi.IsAuthError(err) {
+				// that member's token is dead: fail closed for
+				// the authors only it could check
+				for id := range ha.ids {
+					if _, ok := known[host+"\x1f"+id]; !ok {
+						unknown[host+"\x1f"+id] = true
+					}
+				}
+				e.warn(ctx, r.ID, ha.label+" の著者確認ができなかったため、確認できなかった著者のノートは対象外にしています")
+				continue
+			}
 			return err
 		}
 		seen := map[string]bool{}
 		for _, u := range users {
 			seen[u.ID] = true
-			if err := e.Store.PutAuthor(ctx, src.CacheHost(), u.ID, u.NoBot); err != nil {
+			if err := e.Store.PutAuthor(ctx, host, u.ID, u.NoBot); err != nil {
 				return err
 			}
 		}
 		for _, id := range missing { // deleted / suspended users
 			if !seen[id] {
-				_ = e.Store.PutAuthor(ctx, src.CacheHost(), id, false)
+				_ = e.Store.PutAuthor(ctx, host, id, false)
 			}
 		}
 		// stay in screening; next step continues with the rest
 		return e.Store.Advance(ctx, r.ID, store.StateScreening, nil, time.Now().Add(e.Opt.PageDelay).UnixMilli())
 	}
 	decisions := map[string]string{}
-	for _, n := range notes {
-		decisions[n.ID] = norm.Decide(n, pol, known[n.AuthorID])
+	for i, n := range notes {
+		host := src.acc.Host
+		if repSpec[i] != nil {
+			host = repSpec[i].CacheHost
+		}
+		switch {
+		case muted[i]:
+			decisions[n.Ref()] = norm.ExcludedMuted
+		case unknown[host+"\x1f"+n.AuthorID] && norm.Decide(n, pol, false) == norm.Included:
+			decisions[n.Ref()] = norm.ExcludedNoBot
+		default:
+			decisions[n.Ref()] = norm.Decide(n, pol, known[host+"\x1f"+n.AuthorID])
+		}
 	}
 	// Reply chains (conversations) count as one note (their first one).
 	before := make([]norm.NormNote, len(notes))
@@ -869,7 +981,7 @@ func (e *Engine) stepScreen(ctx context.Context, src *runSource, r *store.Run) e
 	// Normally the fetch caps keep this a no-op.
 	var included []norm.NormNote
 	for _, n := range notes {
-		if decisions[n.ID] == norm.Included {
+		if decisions[n.Ref()] == norm.Included {
 			included = append(included, n)
 		}
 	}
@@ -880,8 +992,8 @@ func (e *Engine) stepScreen(ctx context.Context, src *runSource, r *store.Run) e
 	}
 	if res := allocate(alloc); res.Dropped > 0 {
 		for _, n := range included {
-			if !res.Kept[n.ID] {
-				decisions[n.ID] = norm.ExcludedAllocated
+			if !res.Kept[n.Ref()] {
+				decisions[n.Ref()] = norm.ExcludedAllocated
 			}
 		}
 		e.Log.Info("allocation thinned an overflowing run", "run", r.ID,
@@ -907,7 +1019,7 @@ func (e *Engine) stepScreen(ctx context.Context, src *runSource, r *store.Run) e
 		}
 	}
 	for i, n := range notes {
-		ex[store.NoteKey{SourceKey: keptRows[i].SourceKey, NoteID: n.ID}] = decisions[n.ID]
+		ex[store.NoteKey{SourceKey: keptRows[i].SourceKey, NoteID: n.ID}] = decisions[n.Ref()]
 	}
 	if err := e.Store.SetExcluded(ctx, r.ID, ex); err != nil {
 		return err
@@ -965,7 +1077,7 @@ func (e *Engine) stepChunk(ctx context.Context, src *runSource, r *store.Run) er
 		if used+t > budget || len(cur) >= perChunk {
 			flush()
 		}
-		cur = append(cur, n.ID)
+		cur = append(cur, n.Ref())
 		used += t
 	}
 	flush()
@@ -1121,6 +1233,45 @@ func filterIDs(ids []string, valid map[string]bool, max int) []string {
 	return out
 }
 
+// canonicalIDs maps note references to Refs: a reference already
+// a Ref stays, a bare note id (a chunk or map result stored
+// before references carried the source) becomes its Ref when
+// the id is unique among the included notes. Anything else is
+// kept for filterIDs to drop.
+func canonicalIDs(ids []string, valid map[string]bool, bare map[string]string) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		k := strings.TrimPrefix(strings.TrimSpace(id), "n:")
+		if valid[k] {
+			out = append(out, k)
+		} else if ref, ok := bare[k]; ok {
+			out = append(out, ref)
+		} else {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// bareRefs maps each included note's bare id to its Ref, only
+// while the id is unique (ids collide across servers).
+func bareRefs(notes []norm.NormNote) map[string]string {
+	out := map[string]string{}
+	for _, n := range notes {
+		if _, dup := out[n.ID]; dup {
+			out[n.ID] = ""
+		} else {
+			out[n.ID] = n.Ref()
+		}
+	}
+	for id, ref := range out {
+		if ref == "" {
+			delete(out, id)
+		}
+	}
+	return out
+}
+
 // ---- reduce ----
 
 type reduceTopic struct {
@@ -1207,10 +1358,14 @@ func (e *Engine) Reduce(ctx context.Context, runID string) (ReduceOut, error) {
 	valid := map[string]bool{}
 	needLocal := false
 	for _, n := range all {
-		valid[n.ID] = true
+		valid[n.Ref()] = true
 		if n.NeedsLocal() {
 			needLocal = true
 		}
+	}
+	bare := bareRefs(all)
+	for i := range topics {
+		topics[i].NoteIDs = canonicalIDs(topics[i].NoteIDs, valid, bare)
 	}
 	if len(topics) == 0 {
 		return reduceOut{Headline: pr.noTopics}, nil
@@ -1413,10 +1568,11 @@ type Stats struct {
 	ExcludedPrivate int  `json:"excluded_private"`
 	ExcludedBot     int  `json:"excluded_bot"`
 	ExcludedLow     int  `json:"excluded_low"`
-	MergedReplies   int  `json:"merged_replies"`          // replies merged into their conversation's first note
-	Deduped         int  `json:"deduped,omitempty"`       // sightings merged into the same post from another source
-	AllocatedOut    int  `json:"allocated_out,omitempty"` // included units dropped by allocation
-	Thinned         int  `json:"thinned,omitempty"`       // of those, dropped by time-bucket thinning
+	ExcludedMuted   int  `json:"excluded_muted,omitempty"` // muted on a group member's account (the union)
+	MergedReplies   int  `json:"merged_replies"`           // replies merged into their conversation's first note
+	Deduped         int  `json:"deduped,omitempty"`        // sightings merged into the same post from another source
+	AllocatedOut    int  `json:"allocated_out,omitempty"`  // included units dropped by allocation
+	Thinned         int  `json:"thinned,omitempty"`        // of those, dropped by time-bucket thinning
 	Truncated       bool `json:"truncated"`
 	Mentions        int  `json:"mentions"`
 	MentionsHidden  int  `json:"mentions_hidden"`
@@ -1449,9 +1605,14 @@ type SourceStat struct {
 	FeedFromMs int64  `json:"feed_from_ms,omitempty"`
 	// OldestMs is the oldest note this source gave (timeline-entry
 	// time): with Truncated, the effective start of the summary.
-	OldestMs int64  `json:"oldest_ms,omitempty"`
-	Failed   bool   `json:"failed,omitempty"`
-	Error    string `json:"error,omitempty"`
+	OldestMs int64 `json:"oldest_ms,omitempty"`
+	// Guarantee is the source's allocation minimum (conversation
+	// units, min(1000, max_notes)). It is a floor within what was
+	// fetched and passed screening, not a promise to fetch
+	// deeper: a timeline of long reply chains folds below it.
+	Guarantee int    `json:"guarantee,omitempty"`
+	Failed    bool   `json:"failed,omitempty"`
+	Error     string `json:"error,omitempty"`
 }
 
 type Result struct {
@@ -1485,6 +1646,18 @@ type Result struct {
 	Topics      []Topic   `json:"topics"`
 	Notable     []Notable `json:"notable"`
 	Mentions    []NoteRef `json:"mentions"`
+	// MentionGroups is the mentions frame split by member
+	// account (group runs only; Mentions stays the flat union).
+	MentionGroups []MentionGroup `json:"mention_groups,omitempty"`
+	// Warnings are partial failures the page must say out loud
+	// (a mute list not read, an account's mentions missing).
+	Warnings []string `json:"warnings,omitempty"`
+}
+
+// MentionGroup is one member account's mentions in a group run.
+type MentionGroup struct {
+	Account string    `json:"account"` // "@user@host"
+	Notes   []NoteRef `json:"notes"`
 }
 
 func (e *Engine) finish(ctx context.Context, src *runSource, r *store.Run, out reduceOut) error {
@@ -1495,7 +1668,6 @@ func (e *Engine) finish(ctx context.Context, src *runSource, r *store.Run, out r
 	byID := map[string]norm.NormNote{}
 	var st Stats
 	st.Fetched = len(notes)
-	st.Truncated = len(notes) >= e.Opt.MaxNotes
 	if r.FeedShort {
 		st.FeedFromMs = r.UntilMs
 		for _, n := range notes {
@@ -1510,14 +1682,22 @@ func (e *Engine) finish(ctx context.Context, src *runSource, r *store.Run, out r
 		if rs.Truncated {
 			st.Truncated = true
 		}
+		// fetched exactly the cap: older notes may exist beyond
+		// it (the pre-run_sources rule, now per source)
+		if sp := src.spec(rs.SourceKey); sp != nil && sp.FetchCap > 0 && rs.Fetched >= sp.FetchCap {
+			st.Truncated = true
+		}
 		if rs.FeedShort && rs.FeedFromMs.Valid && (st.FeedFromMs == 0 || rs.FeedFromMs.Int64 < st.FeedFromMs) {
 			st.FeedFromMs = rs.FeedFromMs.Int64
 		}
 	}
+	if len(srcRows) == 0 && len(notes) >= e.Opt.MaxNotes {
+		st.Truncated = true // a run from before run_sources
+	}
 	private := false
 	var included []norm.NormNote
 	for i, rn := range rows {
-		byID[notes[i].ID] = notes[i]
+		byID[notes[i].Ref()] = notes[i]
 		switch rn.Excluded.String {
 		case "":
 			st.Summarized++
@@ -1537,9 +1717,17 @@ func (e *Engine) finish(ctx context.Context, src *runSource, r *store.Run, out r
 			st.ExcludedBot++
 		case norm.ExcludedLow:
 			st.ExcludedLow++
+		case norm.ExcludedMuted:
+			st.ExcludedMuted++
 		}
 	}
-	ref := func(id string) NoteRef { return e.noteRef(byID[id]) }
+	bare := bareRefs(included)
+	ref := func(id string) NoteRef {
+		if n, ok := byID[id]; ok {
+			return e.noteRef(n)
+		}
+		return e.noteRef(byID[bare[id]])
+	}
 	var res Result
 	res.Version = ResultVersion
 	res.RunID = r.ID
@@ -1557,9 +1745,16 @@ func (e *Engine) finish(ctx context.Context, src *runSource, r *store.Run, out r
 		}
 		if sp := src.spec(rs.SourceKey); sp != nil {
 			ss.Label = sp.Label
+			ss.Guarantee = sp.Guarantee
+			if sp.acc != nil {
+				ss.Account = "@" + sp.acc.Username + "@" + sp.acc.Host
+			}
 		}
-		if rs.AccountID == src.acc.ID {
+		if ss.Account == "" && rs.AccountID == src.acc.ID {
 			ss.Account = src.Owner()
+		}
+		if ss.Label == "" {
+			ss.Label = ss.Account
 		}
 		for i, rn := range rows {
 			if rn.SourceKey == rs.SourceKey && (ss.OldestMs == 0 || rn.CreatedMs < ss.OldestMs) {
@@ -1594,19 +1789,54 @@ func (e *Engine) finish(ctx context.Context, src *runSource, r *store.Run, out r
 	for _, n := range out.Notable {
 		res.Notable = append(res.Notable, Notable{Note: ref(n.NoteID), Reason: mfm.CleanMarkdown(n.Reason)})
 	}
-	mentions, _, err := e.loadNorm(ctx, r.ID, "mention")
+	mentions, mentionRows, err := e.loadNorm(ctx, r.ID, "mention")
 	if err != nil {
 		return err
 	}
-	for i := len(mentions) - 1; i >= 0; i-- { // newest first
+	// newest first; a group run also splits the frame by member
+	// account (the flat list is the union, deduplicated by URL:
+	// a note mentioning two members is one entry there, and one
+	// in each member's group)
+	seenMention := map[string]bool{}
+	groupIdx := map[string]int{}
+	for i := len(mentions) - 1; i >= 0; i-- {
 		m := mentions[i]
 		st.Mentions++
 		if m.Vis != "public" && m.Vis != "home" {
 			st.MentionsHidden++ // the page is reachable by URL; never show private mentions
 			continue
 		}
-		res.Mentions = append(res.Mentions, e.noteRef(m))
+		nr := e.noteRef(m)
+		if !seenMention[nr.URL] {
+			seenMention[nr.URL] = true
+			res.Mentions = append(res.Mentions, nr)
+		}
+		if r.Target == store.TargetGroup {
+			key := mentionRows[i].SourceKey
+			gi, ok := groupIdx[key]
+			if !ok {
+				label := key
+				if sp := src.spec(key); sp != nil {
+					label = sp.Label
+				}
+				res.MentionGroups = append(res.MentionGroups, MentionGroup{Account: label})
+				gi = len(res.MentionGroups) - 1
+				groupIdx[key] = gi
+			}
+			res.MentionGroups[gi].Notes = append(res.MentionGroups[gi].Notes, nr)
+		}
 	}
+	// member order (owner first), not newest-mention order
+	if len(res.MentionGroups) > 1 {
+		order := map[string]int{}
+		for i := range src.specs {
+			order[src.specs[i].Label] = i
+		}
+		sort.SliceStable(res.MentionGroups, func(i, j int) bool {
+			return order[res.MentionGroups[i].Account] < order[res.MentionGroups[j].Account]
+		})
+	}
+	res.Warnings = e.warnings(ctx, r.ID)
 	if chunks, err := e.Store.ChunkResults(ctx, r.ID); err == nil {
 		for _, c := range chunks {
 			var m mapOut
@@ -1697,6 +1927,13 @@ func (e *Engine) stepDeliver(ctx context.Context, src *runSource, r *store.Run) 
 	if r.Target == store.TargetHTL && advancesLastUntil(r.PeriodKind) {
 		if err := e.Store.SetLastUntil(ctx, r.AccountID, r.UntilMs); err != nil {
 			return err
+		}
+	}
+	// a group run moves the group's own mark, never a member's
+	// individual one; a group dissolved mid-run just loses it
+	if r.Target == store.TargetGroup && advancesLastUntil(r.PeriodKind) && r.GroupID != "" {
+		if err := e.Store.SetGroupLastUntil(ctx, r.GroupID, r.UntilMs); err != nil {
+			e.Log.Warn("group last_until not moved", "run", r.ID, "err", err)
 		}
 	}
 	return e.Store.Advance(ctx, r.ID, store.StateDone, nil, 0)
@@ -1857,12 +2094,12 @@ func ActivePeriod(a *store.Account, lim Limits, d time.Duration, until int64) Pe
 	return p
 }
 
-// ErrTargetNotYet: the target cannot be started yet (group, until
-// the group stage).
-var ErrTargetNotYet = errors.New("target not supported yet")
+// ErrTargetNotYet: the target is not one a run can start with.
+var ErrTargetNotYet = errors.New("target not supported")
 
 // StartActive queues an active run of target (store.TargetHTL /
-// TargetLTL / TargetBoth; "" = htl) over ActivePeriod(a, lim, d, until)
+// TargetLTL / TargetBoth / TargetGroup; "" = htl) over
+// ActivePeriod(a, lim, d, until) (GroupPeriod for a group run)
 // (until <= 0 means now). The "since the last summary" mark belongs to
 // the home timeline, so a local or both run without an explicit period
 // covers the last 24 hours instead and does not move the mark. A both
@@ -1874,11 +2111,26 @@ func StartActive(ctx context.Context, st *store.Store, a *store.Account, lim Lim
 	if target == "" {
 		target = store.TargetHTL
 	}
-	if target != store.TargetHTL && target != store.TargetLTL && target != store.TargetBoth {
+	if target != store.TargetHTL && target != store.TargetLTL && target != store.TargetBoth && target != store.TargetGroup {
 		return nil, Period{}, false, ErrTargetNotYet
 	}
 	if until <= 0 {
 		until = store.Now()
+	}
+	if target == store.TargetGroup {
+		// the group's own "since the previous summary" mark;
+		// ErrNoGroup when a is in no group. The weight is the
+		// member count, against the owner's quota.
+		g, _, err := st.GroupOf(ctx, a.ID)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, Period{}, false, ErrNoGroup
+		}
+		if err != nil {
+			return nil, Period{}, false, err
+		}
+		p := GroupPeriod(g, lim, d, until)
+		run, created, err := startGroupRun(ctx, st, a, lim, p)
+		return run, p, created, err
 	}
 	if target != store.TargetHTL && d <= 0 {
 		d = DailyWindow

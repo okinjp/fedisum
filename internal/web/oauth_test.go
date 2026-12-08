@@ -403,13 +403,20 @@ func TestDeviceLabelAndScopes(t *testing.T) {
 			t.Errorf("%q: %q, want %q", ua, got, want)
 		}
 	}
-	if s := scopesFor(&signin.OAuth{Scopes: []string{"read", "write"}}); s != "read" {
+	if s := scopesFor(&signin.OAuth{Scopes: []string{"read", "write"}}, false); s != "read" {
 		t.Errorf("coarse server: %q", s)
 	}
-	if s := scopesFor(&signin.OAuth{Scopes: []string{"read", "read:accounts", "read:statuses", "read:notifications", "read:filters"}}); s != "read:accounts read:statuses read:notifications read:filters" {
+	if s := scopesFor(&signin.OAuth{Scopes: []string{"read", "read:accounts", "read:statuses", "read:notifications", "read:filters"}}, false); s != "read:accounts read:statuses read:notifications read:filters" {
 		t.Errorf("granular server: %q", s)
 	}
-	if s := scopesFor(&signin.OAuth{}); s != "read:accounts read:statuses read:notifications read:filters" {
+	if s := scopesFor(&signin.OAuth{}, false); s != "read:accounts read:statuses read:notifications read:filters" {
 		t.Errorf("no list: %q", s)
+	}
+	// the group login adds read:mutes; a coarse server's "read" covers it
+	if s := scopesFor(&signin.OAuth{}, true); s != "read:accounts read:statuses read:notifications read:filters read:mutes" {
+		t.Errorf("group no list: %q", s)
+	}
+	if s := scopesFor(&signin.OAuth{Scopes: []string{"read", "write"}}, true); s != "read" {
+		t.Errorf("group coarse server: %q", s)
 	}
 }

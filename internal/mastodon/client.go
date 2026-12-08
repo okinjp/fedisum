@@ -306,3 +306,23 @@ func (c *Client) Accounts(ctx context.Context, ids []string) ([]Account, error) 
 	_, err := c.get(ctx, "/api/v1/accounts", url.Values{"id[]": ids}, &out)
 	return out, err
 }
+
+// MutedAccount is one entry of GET /api/v1/mutes: the muted
+// account, with when the mute expires (nil = never).
+type MutedAccount struct {
+	Account
+	MuteExpiresAt *time.Time `json:"mute_expires_at"`
+}
+
+// Mutes fetches one page of the token owner's muted accounts
+// older than maxID (the Link header's next), with the next
+// page's max_id. It needs the read:mutes scope.
+func (c *Client) Mutes(ctx context.Context, maxID string, limit int) ([]MutedAccount, string, error) {
+	q := url.Values{"limit": {strconv.Itoa(limit)}}
+	if maxID != "" {
+		q.Set("max_id", maxID)
+	}
+	var out []MutedAccount
+	next, err := c.get(ctx, "/api/v1/mutes", q, &out)
+	return out, next, err
+}

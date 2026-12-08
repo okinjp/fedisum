@@ -82,7 +82,11 @@ type Server struct {
 	NewClient func(host, token string) *misskey.Client
 	// MiAuthBase overrides "https://{host}" in tests.
 	MiAuthURL func(host, session string) string
-	Log       *slog.Logger
+	// MiAuthURLPerms is MiAuthURL with an explicit permission set
+	// (the group linking login); nil = built from Cfg like the
+	// default MiAuthURL, with the given permissions.
+	MiAuthURLPerms func(host, session string, permissions []string) string
+	Log            *slog.Logger
 	// LimitsFunc returns the current run limits (serve: reloaded on
 	// SIGHUP); nil = Cfg's values.
 	LimitsFunc func() pipeline.Limits
@@ -159,6 +163,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /sessions", s.sessions)
 	mux.HandleFunc("POST /sessions/end", s.endSession)
 	mux.HandleFunc("POST /logout", s.logout)
+	mux.HandleFunc("GET /group", s.groupPage)
+	mux.HandleFunc("POST /group/link", s.groupLinkStart)
+	mux.HandleFunc("POST /group/leave", s.groupLeave)
+	mux.HandleFunc("POST /group/zatsu-settings", s.groupZatsuSettings)
 	mux.HandleFunc("GET /switch", s.switchPage)
 	mux.HandleFunc("POST /switch/remove", s.switchRemove)
 	mux.HandleFunc("POST /unregister", s.unregister)
@@ -361,10 +369,20 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 		data["ZatsuOn"] = zst.Zatsu
 		data["ZatsuMode"] = zst.ZatsuMode
 		target := r.URL.Query().Get("target")
-		if target != store.TargetHTL && target != store.TargetLTL && target != store.TargetBoth {
+		if target != store.TargetHTL && target != store.TargetLTL && target != store.TargetBoth && target != store.TargetGroup {
 			target = zst.LastTarget
 		}
-		if target != store.TargetLTL && target != store.TargetBoth {
+		// the group target exists only for members; the card
+		// below is the way in
+		if g, members, err := s.Store.GroupOf(r.Context(), a.ID); err == nil {
+			data["InGroup"] = true
+			data["GroupMembers"] = len(members)
+			data["GroupOwner"] = g.OwnerAccountID == a.ID
+			data["GroupEstimate"] = groupEstimate(len(members))
+		} else if target == store.TargetGroup {
+			target = store.TargetHTL
+		}
+		if target != store.TargetLTL && target != store.TargetBoth && target != store.TargetGroup {
 			target = store.TargetHTL
 		}
 		data["Target"] = target
@@ -382,6 +400,9 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 				// both takes two slots: with one left it cannot start
 				data["BothBlocked"] = target == store.TargetBoth && q.Left < 2
 				data["BothOneLeft"] = target == store.TargetBoth && q.Left == 1
+				if n, ok := data["GroupMembers"].(int); ok && target == store.TargetGroup {
+					data["GroupBlocked"] = q.Left < n
+				}
 			}
 		}
 	}
@@ -622,8 +643,12 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target := r.FormValue("target")
-	if target != store.TargetLTL && target != store.TargetBoth {
+	if target != store.TargetLTL && target != store.TargetBoth && target != store.TargetGroup {
 		target = store.TargetHTL
+	}
+	if target == store.TargetGroup && !s.allowed(a.Host) {
+		http.Error(w, "このインスタンスでは、あなたのサーバーは許可されていません", http.StatusForbidden)
+		return
 	}
 	run, _, created, err := pipeline.StartActive(r.Context(), s.Store, a, lim, nil, d, until, target)
 	if err == nil && created {
@@ -631,6 +656,10 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 	}
 	if errors.Is(err, store.ErrFrozen) { // frozen after the middleware's check
 		s.maintenancePage(w, r)
+		return
+	}
+	if errors.Is(err, pipeline.ErrNoGroup) {
+		http.Error(w, "グループに入っていないため、グループのまとめは作れません。グループ画面からアカウントを紐付けてください", http.StatusBadRequest)
 		return
 	}
 	if errors.Is(err, pipeline.ErrLimit) {
@@ -747,7 +776,7 @@ func (s *Server) runStatus(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	a := s.account(r)
 	run, err := s.Store.GetRun(r.Context(), r.PathValue("id"))
-	if err != nil || a == nil || run.AccountID != a.ID {
+	if err != nil || a == nil || !s.canView(r.Context(), a, run) {
 		http.NotFound(w, r)
 		return
 	}
@@ -802,11 +831,17 @@ type summaryView struct {
 	SourceNote  string
 	PartialNote string
 	ThinnedNote string
-	ExpiresMs   int64  // when retention deletes this result
-	MadeMs      int64  // when the summary was made (run finished; created while delivering)
-	DeleteURL   string // set when the viewer owns it and may delete it
-	DownloadURL string // "/s/{pid}": ?dl=md / ?dl=json download the page
-	CSRF        string
+	// GuaranteeNote says a source fell below its allocation
+	// minimum and why that can happen (the guarantee is a floor
+	// within what was fetched, not a promise to fetch deeper).
+	GuaranteeNote string
+	// GroupMembers is the member list of a group summary.
+	GroupMembers string
+	ExpiresMs    int64  // when retention deletes this result
+	MadeMs       int64  // when the summary was made (run finished; created while delivering)
+	DeleteURL    string // set when the viewer owns it and may delete it
+	DownloadURL  string // "/s/{pid}": ?dl=md / ?dl=json download the page
+	CSRF         string
 	// 雑まとめ side card (see zatsu.go): shown only when the owner
 	// turned it on; ZatsuMode is "long" (大盛り一杯) or "short" (小鉢三つ).
 	ZatsuOn        bool
@@ -836,7 +871,7 @@ func fillTargetView(view *summaryView, run *store.Run) {
 		target = run.Target
 	}
 	view.TargetLabel = targetLabel(target)
-	view.MentionsOutside = target == store.TargetLTL || target == store.TargetBoth
+	view.MentionsOutside = target == store.TargetLTL || target == store.TargetBoth || target == store.TargetGroup
 	// The feed ended inside the period: say from when it covers, in
 	// the target's own words.
 	if view.Stats.FeedFromMs > 0 {
@@ -865,22 +900,33 @@ func fillTargetView(view *summaryView, run *store.Run) {
 			view.SourceNote += fmt.Sprintf("、重複 %d件を除く", view.Stats.Deduped)
 		}
 	}
+	var failed []string
 	for _, ss := range view.Sources {
-		if !ss.Failed {
-			continue
+		if ss.Failed {
+			failed = append(failed, ss.Label)
 		}
-		if ss.Fetched > 0 {
-			view.PartialNote = ss.Label + "の取得が途中で失敗したため、その分は一部だけ含まれています"
-		} else if len(view.Sources) == 2 {
-			other := view.Sources[0]
-			if other.Key == ss.Key {
-				other = view.Sources[1]
+	}
+	if len(failed) > 0 {
+		// partial success still uses its slots; say so plainly
+		view.PartialNote = strings.Join(failed, "・") + "の取得に失敗したため、その分は含まれていません(途中まで読めた分は含まれます)。部分的に成功したまとめは、1日の実行回数を返却しません"
+	}
+	if target == store.TargetGroup {
+		var accts []string
+		for _, ss := range view.Sources {
+			if ss.Account != "" {
+				accts = append(accts, ss.Account)
 			}
-			view.PartialNote = ss.Label + "の取得に失敗したため、" + other.Label + "だけのまとめになっています"
-		} else {
-			view.PartialNote = ss.Label + "の取得に失敗したため、その分は含まれていません"
 		}
-		break
+		view.GroupMembers = strings.Join(accts, "・")
+	}
+	if view.Stats.AllocatedOut > 0 {
+		for _, ss := range view.Sources {
+			if ss.Guarantee > 0 && !ss.Failed && ss.Summarized < ss.Guarantee {
+				view.GuaranteeNote = fmt.Sprintf("%s は最低保証の%d件に届いていません(取得%d件・要約%d件)。保証は取得できた範囲での下限で、返信の連鎖を会話に畳むことや除外で会話単位の件数が減ると届かないことがあります",
+					ss.Label, ss.Guarantee, ss.Fetched, ss.Summarized)
+				break
+			}
+		}
 	}
 	if view.Stats.Thinned > 0 {
 		view.ThinnedNote = fmt.Sprintf("流量が多いため、期間全体から時間で均して抽出したノートを対象にしています(%d件を省略)", view.Stats.Thinned)
@@ -909,7 +955,7 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 	gate := gateView{AppName: s.Cfg.AppName,
 		Owner: "@" + owner.Username + "@" + owner.Host, Host: owner.Host, Next: "/s/" + pid}
 	a := s.account(r)
-	if a == nil || !s.owns(a, run) {
+	if a == nil || !s.canView(r.Context(), a, run) {
 		status := http.StatusUnauthorized
 		if a != nil {
 			gate.Other = "@" + a.Username + "@" + a.Host
@@ -943,7 +989,7 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 	if view.MadeMs == 0 {
 		view.MadeMs = run.CreatedMs
 	}
-	if run.State == store.StateDone || run.State == store.StateFailed {
+	if s.owns(a, run) && (run.State == store.StateDone || run.State == store.StateFailed) {
 		view.DeleteURL = "/s/" + pid + "/delete"
 		view.CSRF = s.csrfToken(r)
 	}

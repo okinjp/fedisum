@@ -37,6 +37,10 @@ type Run struct {
 	Target string
 	// GroupID is the group of a group run ("" otherwise).
 	GroupID string
+	// Sources are the run's fetch sources at creation (a group
+	// run's members), written to run_sources with the run. Only
+	// read when the run is created; not a column.
+	Sources []RunSource
 
 	// Bot-triggered runs reply to the mention instead of sending a notification.
 	TriggerKind string // "web", "bot" or "daily"
@@ -271,6 +275,22 @@ func (s *Store) createRunOnce(ctx context.Context, r Run, limit int) (*Run, bool
 	if !errors.Is(err, ErrNotFound) {
 		return nil, false, err
 	}
+	// A group run is its members' one unfinished run too: a
+	// member's own run waits while the group's runs, and a group
+	// run waits while any member's own run does (the active_key
+	// alone only covers the owner). Checked inside the creating
+	// transaction; on SQLite the write lock serializes creators.
+	ex, err = scanRun(tx.QueryRowContext(ctx, `SELECT `+runCols+` FROM runs
+		WHERE state NOT IN ('done','failed') AND (
+			(group_id IS NOT NULL AND group_id IN (SELECT group_id FROM group_members WHERE account_id=?))
+			OR (?<>'' AND account_id IN (SELECT account_id FROM group_members WHERE group_id=?))
+		) ORDER BY created_ms LIMIT 1`, r.AccountID, r.GroupID, r.GroupID))
+	if err == nil {
+		return ex, false, nil
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return nil, false, err
+	}
 	if limit > 0 && r.weight() > 0 && r.PeriodKind != PeriodDaily { // daily both's slot was reserved at setting time
 		used, err := quotaUsed(ctx, tx, r.OwnerKey, now-QuotaWindow.Milliseconds())
 		if err != nil {
@@ -333,9 +353,10 @@ func (s *Store) RunByTrigger(ctx context.Context, noteID string) (*Run, error) {
 }
 
 // RecentResults lists the account's finished runs whose result is still
-// kept (newest first, at most limit).
+// kept (newest first, at most limit), the group's summaries
+// included when the account is a member.
 func (s *Store) RecentResults(ctx context.Context, a *Account, limit int) ([]*Run, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+runCols+` FROM runs WHERE state='done' AND public_id IS NOT NULL AND result_json IS NOT NULL AND account_id=? ORDER BY created_ms DESC LIMIT ?`, a.ID, limit)
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+runCols+` FROM runs WHERE state='done' AND public_id IS NOT NULL AND result_json IS NOT NULL AND (account_id=? OR group_id IN (SELECT group_id FROM group_members WHERE account_id=?)) ORDER BY created_ms DESC LIMIT ?`, a.ID, a.ID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -351,9 +372,10 @@ func (s *Store) RecentResults(ctx context.Context, a *Account, limit int) ([]*Ru
 	return out, rows.Err()
 }
 
-// ActiveRun returns an unfinished run of the account, if any.
+// ActiveRun returns an unfinished run of the account, if any
+// (the group's run counts for every member).
 func (s *Store) ActiveRun(ctx context.Context, accountID string) (*Run, error) {
-	return scanRun(s.DB.QueryRowContext(ctx, `SELECT `+runCols+` FROM runs WHERE account_id=? AND state NOT IN ('done','failed') ORDER BY created_ms DESC LIMIT 1`, accountID))
+	return scanRun(s.DB.QueryRowContext(ctx, `SELECT `+runCols+` FROM runs WHERE (account_id=? OR group_id IN (SELECT group_id FROM group_members WHERE account_id=?)) AND state NOT IN ('done','failed') ORDER BY created_ms DESC LIMIT 1`, accountID, accountID))
 }
 
 // DueRun returns the oldest runnable, unleased run without claiming it.

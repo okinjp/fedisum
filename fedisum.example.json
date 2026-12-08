@@ -8,6 +8,7 @@
   "max_notes": 2000,
   "max_period_days": 7,
   "runs_per_day": 3,
+  "group_max_members": 20,
   "include_home": false,
   "include_followers": false,
   "session_days": 30,

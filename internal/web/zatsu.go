@@ -82,6 +82,22 @@ func (s *Server) fillZatsu(view *summaryView, r *http.Request, run *store.Run) {
 	}
 	owner, _ := s.Store.GetAccount(r.Context(), run.AccountID)
 	st := settingsOf(owner)
+	// a group summary follows the group's setting when it has
+	// one, else the owner account's
+	if run.GroupID != "" {
+		if g, err := s.Store.GetGroup(r.Context(), run.GroupID); err == nil {
+			var gs struct {
+				Zatsu     *bool  `json:"zatsu"`
+				ZatsuMode string `json:"zatsu_mode"`
+			}
+			if json.Unmarshal([]byte(g.SettingsJSON), &gs) == nil && gs.Zatsu != nil {
+				st.Zatsu = *gs.Zatsu
+				if gs.ZatsuMode == "short" || gs.ZatsuMode == "long" {
+					st.ZatsuMode = gs.ZatsuMode
+				}
+			}
+		}
+	}
 	if owner == nil || !st.Zatsu {
 		return
 	}
@@ -100,7 +116,9 @@ func (s *Server) fillZatsu(view *summaryView, r *http.Request, run *store.Run) {
 		texts = view.ZatsuShorts
 	}
 	viewer := s.account(r)
-	isOwner := s.owns(viewer, run)
+	// any member who can see the summary may share the 雑まとめ
+	// to their own server (it carries no summary URL)
+	isOwner := s.canView(r.Context(), viewer, run)
 	view.ZatsuOn = true
 	view.ZatsuMode = mode
 	view.ZatsuHasShorts = len(view.ZatsuShorts) > 0

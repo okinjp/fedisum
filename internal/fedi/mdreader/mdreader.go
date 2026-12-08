@@ -4,6 +4,7 @@ package mdreader
 import (
 	"context"
 	"errors"
+	"time"
 
 	"gitlab.com/okin-jp-group/fedisum/internal/fedi"
 	"gitlab.com/okin-jp-group/fedisum/internal/mastodon"
@@ -149,4 +150,38 @@ func batchUnsupported(err error) bool {
 	}
 	var ae *mastodon.APIError
 	return errors.As(err, &ae) && ae.Status == 501
+}
+
+// mutePageSize is the mutes limit (Mastodon's maximum is 80);
+// mutePages caps the paging.
+const (
+	mutePageSize = 80
+	mutePages    = 125
+)
+
+// Mutes lists the token owner's muted accounts as AuthorKeys.
+// Expired mutes are left out.
+func (r *Reader) Mutes(ctx context.Context) ([]string, error) {
+	var out []string
+	maxID := ""
+	now := time.Now()
+	for page := 0; page < mutePages; page++ {
+		ms, next, err := r.C.Mutes(ctx, maxID, mutePageSize)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range ms {
+			if m.MuteExpiresAt != nil && !m.MuteExpiresAt.After(now) {
+				continue
+			}
+			if k := norm.AuthorKey(m.Acct, r.C.Host); k != "" {
+				out = append(out, k)
+			}
+		}
+		if next == "" || next == maxID || len(ms) == 0 {
+			return out, nil
+		}
+		maxID = next
+	}
+	return out, nil
 }

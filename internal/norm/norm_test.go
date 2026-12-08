@@ -170,8 +170,8 @@ func TestMergeConversation(t *testing.T) {
 		t.Errorf("got %q (%d)", out[0].ThreadText, out[0].ThreadCount)
 	}
 	dec2 := map[string]string{}
-	for id := range dec {
-		dec2[id] = Included
+	for _, n := range ns {
+		dec2[n.ID] = Included
 	}
 	dec2["n5"] = ExcludedBot
 	out = MergeThreads(ns, dec2)

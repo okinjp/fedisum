@@ -1,0 +1,78 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"testing"
+)
+
+func groupAccounts(t *testing.T, s *Store, ids ...string) {
+	t.Helper()
+	ctx := context.Background()
+	for _, id := range ids {
+		if _, err := s.UpsertAccount(ctx, Account{ID: id, Host: id + ".example", RemoteUserID: "u-" + id, Username: id, TokenEnc: "x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Linking creates the group with the initiator as owner, refuses
+// a second group and a full group, and leaving hands ownership
+// (and the group's runs) to the longest-standing member.
+func TestGroupLinkLeave(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTest(t)
+	groupAccounts(t, s, "a", "b", "c", "d")
+	g, err := s.LinkAccount(ctx, "g1", "a", "b", 2)
+	if err != nil || g.OwnerAccountID != "a" {
+		t.Fatalf("link: %+v %v", g, err)
+	}
+	if _, err := s.LinkAccount(ctx, "g2", "a", "c", 2); !errors.Is(err, ErrGroupFull) {
+		t.Errorf("full group: %v", err)
+	}
+	if _, err := s.LinkAccount(ctx, "g3", "c", "b", 20); !errors.Is(err, ErrInGroup) {
+		t.Errorf("already grouped: %v", err)
+	}
+	if same, _ := s.SameGroup(ctx, "a", "b"); !same {
+		t.Error("a and b should be in the same group")
+	}
+	if same, _ := s.SameGroup(ctx, "a", "c"); same {
+		t.Error("a and c should not be in the same group")
+	}
+	// a group run, then the owner leaves: b inherits both
+	if err := s.CreateRun(ctx, Run{ID: "gr", AccountID: "a", OwnerKey: "k", Target: TargetGroup, GroupID: g.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LeaveGroup(ctx, "a"); err != nil {
+		t.Fatal(err)
+	}
+	g2, members, err := s.GroupOf(ctx, "b")
+	if err != nil || g2.OwnerAccountID != "b" || len(members) != 1 {
+		t.Fatalf("after owner leaves: %+v %d %v", g2, len(members), err)
+	}
+	r, err := s.GetRun(ctx, "gr")
+	if err != nil || r.AccountID != "b" {
+		t.Errorf("group run owner: %+v %v", r, err)
+	}
+	// the last member leaving dissolves the group and its runs
+	if err := s.LeaveGroup(ctx, "b"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.GroupOf(ctx, "b"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("dissolved: %v", err)
+	}
+	if _, err := s.GetRun(ctx, "gr"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("group run after dissolution: %v", err)
+	}
+	// deleting the owner account hands over the same way
+	if _, err := s.LinkAccount(ctx, "g4", "c", "d", 20); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteAccount(ctx, "c"); err != nil {
+		t.Fatal(err)
+	}
+	g3, _, err := s.GroupOf(ctx, "d")
+	if err != nil || g3.OwnerAccountID != "d" {
+		t.Errorf("after owner deletion: %+v %v", g3, err)
+	}
+}

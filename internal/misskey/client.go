@@ -488,3 +488,25 @@ func (c *Client) NotesCreate(ctx context.Context, n NoteCreate) (string, error) 
 func (c *Client) RevokeToken(ctx context.Context, token string) error {
 	return c.post(ctx, "/api/i/revoke-token", map[string]any{"token": token}, nil)
 }
+
+// Muting is one entry of mute/list: who is muted, and until when
+// (ExpiresAt nil = no expiry).
+type Muting struct {
+	ID        string     `json:"id"`
+	MuteeID   string     `json:"muteeId"`
+	Mutee     User       `json:"mutee"`
+	ExpiresAt *time.Time `json:"expiresAt"`
+}
+
+// Mutes fetches one page of the token owner's mute list, newest
+// first, older than untilID (POST /api/mute/list; needs the
+// read:mutes permission).
+func (c *Client) Mutes(ctx context.Context, untilID string, limit int) ([]Muting, error) {
+	body := map[string]any{"limit": limit}
+	if untilID != "" {
+		body["untilId"] = untilID
+	}
+	var out []Muting
+	err := c.post(ctx, "/api/mute/list", body, &out)
+	return out, err
+}

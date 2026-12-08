@@ -46,7 +46,7 @@ func TestAllocateGuarantee(t *testing.T) {
 	}
 	keptLocal := 0
 	for _, n := range local {
-		if res.Kept[n.ID] {
+		if res.Kept[n.Ref()] {
 			keptLocal++
 		}
 	}

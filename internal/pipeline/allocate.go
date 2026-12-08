@@ -48,7 +48,8 @@ type allocInput struct {
 	UntilMs  int64
 }
 
-// allocResult is allocate's outcome, by note id.
+// allocResult is allocate's outcome, by note Ref (source_key +
+// note_id: ids collide across servers).
 type allocResult struct {
 	Kept    map[string]bool
 	Dropped int // included units dropped (allocated_out)
@@ -61,13 +62,13 @@ func allocate(in allocInput) allocResult {
 	res := allocResult{Kept: map[string]bool{}}
 	if in.TotalCap <= 0 || len(in.Notes) <= in.TotalCap {
 		for _, n := range in.Notes {
-			res.Kept[n.ID] = true
+			res.Kept[n.Ref()] = true
 		}
 		return res
 	}
 	byID := map[string]norm.NormNote{}
 	for _, n := range in.Notes {
-		byID[n.ID] = n
+		byID[n.Ref()] = n
 	}
 	// Guarantee shares, thinned per source. A note seen through
 	// several sources counts toward each one's guarantee but is
@@ -86,7 +87,7 @@ func allocate(in allocInput) allocResult {
 			}
 		}
 		for _, n := range thin(cand, src.Guarantee, in.SinceMs, in.UntilMs) {
-			res.Kept[n.ID] = true
+			res.Kept[n.Ref()] = true
 		}
 	}
 	// Shared remainder over what is left. When the guarantees
@@ -99,17 +100,17 @@ func allocate(in allocInput) allocResult {
 		}
 		res.Kept = map[string]bool{}
 		for _, n := range thin(cand, in.TotalCap, in.SinceMs, in.UntilMs) {
-			res.Kept[n.ID] = true
+			res.Kept[n.Ref()] = true
 		}
 	} else if left := in.TotalCap - len(res.Kept); left > 0 {
 		var pool []norm.NormNote
 		for _, n := range in.Notes {
-			if !res.Kept[n.ID] {
+			if !res.Kept[n.Ref()] {
 				pool = append(pool, n)
 			}
 		}
 		for _, n := range thin(pool, left, in.SinceMs, in.UntilMs) {
-			res.Kept[n.ID] = true
+			res.Kept[n.Ref()] = true
 		}
 	}
 	res.Dropped = len(in.Notes) - len(res.Kept)
@@ -226,7 +227,7 @@ func stridePick(notes []norm.NormNote, k int) []norm.NormNote {
 		if allocTime(sorted[i]) != allocTime(sorted[j]) {
 			return allocTime(sorted[i]) < allocTime(sorted[j])
 		}
-		return sorted[i].ID < sorted[j].ID
+		return sorted[i].Ref() < sorted[j].Ref()
 	})
 	out := make([]norm.NormNote, 0, k)
 	for i := 0; i < k; i++ {

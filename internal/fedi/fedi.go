@@ -60,6 +60,15 @@ type Reader interface {
 	Mentions(ctx context.Context, cursor string) (*Page, error)
 	// Authors looks up at most 100 users; unknown ids are left out.
 	Authors(ctx context.Context, ids []string) ([]Author, error)
+	// Mutes lists the accounts the token owner has muted, as
+	// norm.AuthorKey identities ("user@host", lower-cased; the
+	// owner's own server filled in for its local users). It needs
+	// the mute-list permission (Misskey read:mutes, Mastodon
+	// read:mutes), which only the group-linking login asks for:
+	// a token without it gets an auth error. The list is used
+	// once, at screening, and never stored (the group mute
+	// union, docs/COMMON_COMPONENTS_DESIGN.md C6).
+	Mutes(ctx context.Context) ([]string, error)
 }
 
 // statusError is implemented by API errors that carry the HTTP status.

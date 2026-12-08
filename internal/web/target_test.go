@@ -157,7 +157,7 @@ func TestBothDisplay(t *testing.T) {
 	}
 	body = e.do("GET", "/s/pub2", nil, nil, c).Body.String()
 	for _, want := range []string{
-		"ローカルの取得に失敗したため、ホームだけのまとめになっています",
+		"ローカルの取得に失敗したため、その分は含まれていません",
 		"期間全体から時間で均して抽出したノートを対象にしています(7件を省略)",
 	} {
 		if !strings.Contains(body, want) {

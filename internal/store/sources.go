@@ -344,9 +344,10 @@ func (s *Store) UpdateRunSource(ctx context.Context, rs RunSource) error {
 	return err
 }
 
-// sourceRowsFor is the source rows a run of target starts with, for a
-// single account. A group run's rows come from its members (group
-// stage), so it starts with none here.
+// sourceRowsFor is the source rows a run of target starts with.
+// A group run's rows are its members', carried on Run.Sources at
+// creation (the member list can change afterwards; the run keeps
+// the sources it started with).
 func sourceRowsFor(r Run) []RunSource {
 	mk := func(kind string) RunSource {
 		return RunSource{RunID: r.ID, SourceKey: kind, AccountID: r.AccountID, Kind: kind, State: SourcePending}
@@ -357,7 +358,7 @@ func sourceRowsFor(r Run) []RunSource {
 	case TargetBoth:
 		return []RunSource{mk(SourceHTL), mk(SourceLTL)}
 	case TargetGroup:
-		return nil
+		return r.Sources
 	default: // htl
 		return []RunSource{mk(SourceHTL)}
 	}

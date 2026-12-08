@@ -19,11 +19,19 @@ const msgLinkLost = "fedisum との連携が切れたため、まとめを止め
 // minute per token), so runs keep choosing it and accounts.token_enc keeps
 // a working copy for a rollback.
 func (e *Engine) tokenWorked(ctx context.Context, s *runSource) {
-	if s.tok == nil || (s.tok.TokenHash != "" && store.Now()-s.tok.LastOKMs < 60_000) {
-		return
-	}
-	if err := e.Store.TokenWorked(ctx, s.tok, s.hash); err != nil {
-		e.Log.Warn("token: record success", "account", s.acc.ID, "err", err)
+	seen := map[string]bool{}
+	for i := range s.specs {
+		tk := s.specs[i].tok
+		if tk == nil || seen[tk.ID] {
+			continue
+		}
+		seen[tk.ID] = true
+		if tk.TokenHash != "" && store.Now()-tk.LastOKMs < 60_000 {
+			continue
+		}
+		if err := e.Store.TokenWorked(ctx, tk, s.specs[i].hash); err != nil {
+			e.Log.Warn("token: record success", "account", tk.AccountID, "err", err)
+		}
 	}
 }
 

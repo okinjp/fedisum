@@ -3,6 +3,7 @@ package mkreader
 
 import (
 	"context"
+	"time"
 
 	"gitlab.com/okin-jp-group/fedisum/internal/fedi"
 	"gitlab.com/okin-jp-group/fedisum/internal/misskey"
@@ -97,4 +98,39 @@ func LastPage(notes []misskey.Note, cursor string) bool {
 		return true
 	}
 	return cursor != "" && notes[len(notes)-1].ID >= cursor
+}
+
+// mutePages caps mute/list paging (100 a page): a mute list past
+// this is not read whole, and screening says so by the error.
+const mutePages = 100
+
+// Mutes lists the token owner's muted accounts as AuthorKeys.
+// Expired mutes are left out.
+func (r *Reader) Mutes(ctx context.Context) ([]string, error) {
+	var out []string
+	until := ""
+	now := time.Now()
+	for page := 0; page < mutePages; page++ {
+		ms, err := r.C.Mutes(ctx, until, PageSize)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range ms {
+			if m.ExpiresAt != nil && !m.ExpiresAt.After(now) {
+				continue
+			}
+			if k := norm.AuthorKey(m.Mutee.Acct(), r.C.Host); k != "" {
+				out = append(out, k)
+			}
+		}
+		if len(ms) < PageSize {
+			return out, nil
+		}
+		next := ms[len(ms)-1].ID
+		if next == "" || next == until {
+			return out, nil
+		}
+		until = next
+	}
+	return out, nil
 }
