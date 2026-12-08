@@ -41,6 +41,16 @@ func DailyTargetOf(a *store.Account) string {
 // It returns how many runs it queued. Nothing starts while the server is
 // frozen.
 func ScheduleDaily(ctx context.Context, st *store.Store, now time.Time, allowed func(host string) bool, limit int, log *slog.Logger) (int, error) {
+	return ScheduleDailyGroups(ctx, st, now, allowed, limit, true, log)
+}
+
+// ScheduleDailyGroups is ScheduleDaily with the group feature's
+// server switch (config group_enabled). Off: group daily
+// summaries do not fire and their reservations are released,
+// and members' individual daily summaries fire again (their
+// settings were kept). Existing groups and summaries are
+// untouched, so turning it back on restores the group side.
+func ScheduleDailyGroups(ctx context.Context, st *store.Store, now time.Time, allowed func(host string) bool, limit int, groupEnabled bool, log *slog.Logger) (int, error) {
 	if frozen, err := st.Maintenance(ctx); err != nil || frozen {
 		return 0, err // fedisum freeze: the server taking over starts them
 	}
@@ -57,8 +67,11 @@ func ScheduleDaily(ctx context.Context, st *store.Store, now time.Time, allowed 
 			// a group member's individual daily summary does
 			// not fire (the group's does); its reservation was
 			// released at linking and is re-taken on leaving
-			if in, _ := st.InGroup(ctx, a.ID); in {
-				continue
+			// or when the group feature is turned off
+			if groupEnabled {
+				if in, _ := st.InGroup(ctx, a.ID); in {
+					continue
+				}
 			}
 			if allowed != nil && !allowed(a.Host) {
 				continue
@@ -71,10 +84,16 @@ func ScheduleDaily(ctx context.Context, st *store.Store, now time.Time, allowed 
 		log.Error("daily: list accounts", "err", err)
 	}
 	// Group daily reservation upkeep, same shape: the hold
-	// stands at weight N-1 on the owner's cap, adjusting as
-	// members join and leave.
+	// stands at weight sources-1 on the owner's cap, adjusting
+	// as members join and leave and as their targets change.
 	if groups, err := st.DailyGroups(ctx); err == nil {
 		for _, g := range groups {
+			if !groupEnabled {
+				// the feature is off: the hold goes, the
+				// setting stays for when it returns
+				_ = st.ReleaseGroupReserve(ctx, g.ID)
+				continue
+			}
 			members, err := st.GroupMembers(ctx, g.ID)
 			if err != nil || len(members) == 0 {
 				continue
@@ -88,7 +107,7 @@ func ScheduleDaily(ctx context.Context, st *store.Store, now time.Time, allowed 
 			if allowed != nil && !allowed(owner.Host) {
 				continue
 			}
-			if _, err := st.EnsureGroupReserve(ctx, g.ID, store.OwnerKey(owner.Host, owner.RemoteUserID), limit, len(members)-1, now.UnixMilli()); err != nil && log != nil {
+			if _, err := st.EnsureGroupReserve(ctx, g.ID, store.OwnerKey(owner.Host, owner.RemoteUserID), limit, GroupSourceCount(members)-1, now.UnixMilli()); err != nil && log != nil {
 				log.Error("daily: group reserve", "group", g.ID, "err", err)
 			}
 		}
@@ -103,7 +122,7 @@ func ScheduleDaily(ctx context.Context, st *store.Store, now time.Time, allowed 
 	n := 0
 	// Group daily summaries due this hour fire instead of their
 	// members' individual ones.
-	if groups, err := st.DueGroupDaily(ctx, now.Hour(), slot.UnixMilli()); err == nil {
+	if groups, err := st.DueGroupDaily(ctx, now.Hour(), slot.UnixMilli()); groupEnabled && err == nil {
 		for _, g := range groups {
 			members, err := st.GroupMembers(ctx, g.ID)
 			if err != nil || len(members) == 0 {
@@ -140,14 +159,17 @@ func ScheduleDaily(ctx context.Context, st *store.Store, now time.Time, allowed 
 			}
 			n++
 		}
-	} else if log != nil {
+	} else if groupEnabled && log != nil {
 		log.Error("daily: due groups", "err", err)
 	}
 	for _, a := range due {
 		// in a group, the group's daily summary fires instead;
 		// the individual setting is kept and returns on leaving
-		if in, _ := st.InGroup(ctx, a.ID); in {
-			continue
+		// or when the group feature is turned off
+		if groupEnabled {
+			if in, _ := st.InGroup(ctx, a.ID); in {
+				continue
+			}
 		}
 		if allowed != nil && !allowed(a.Host) {
 			if err := st.MarkDaily(ctx, a.ID, now.UnixMilli()); err != nil {

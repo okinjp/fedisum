@@ -3,13 +3,29 @@
 {{with .Notice}}<div class="card notice" role="status"><p>{{.}}</p></div>{{end}}
 {{with .Error}}<div class="card"><p class="err" role="alert">{{.}}</p></div>{{end}}
 <div class="card">
-<p class="muted">自分の複数アカウントを紐付けると、それぞれのホームタイムラインを合わせた「グループ」のまとめを作れます。まとめはメンバー全員が見られます。お知らせのダイレクト投稿は主アカウントへ送ります。</p>
+<p class="muted">自分の複数アカウントを紐付けると、アカウントごとに選んだタイムライン(ホーム / ローカル / ホーム＋ローカル)を合わせた「グループ」のまとめを作れます。別サーバーのアカウント同士なら、それぞれのローカルも合わせられます。まとめはメンバー全員が見られます。お知らせのダイレクト投稿は主アカウントへ送ります。</p>
 {{if .InGroup}}
-<p>メンバー:</p>
+<p>メンバーと対象:</p>
+{{if .Owner}}<form method="post" action="/group/member-targets">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
 <ul class="devs">{{range .Members}}
 <li><div class="dv"><span class="name">{{.Acct}}</span>{{if .Owner}} <span class="tag">主アカウント</span>{{end}}{{if .Self}} <span class="tag">ログイン中</span>{{end}}
+{{if not .MutesOK}}<br><span class="err">ミュート一覧の権限が未再認可です。</span> <span class="muted">このアカウントのミュートは、他のアカウント分のまとめへの適用に入りません。下の欄からこのアカウントで再認可してください。</span>{{end}}</div>
+<label>対象 <select name="target_{{.ID}}">
+<option value="htl"{{if eq .Target "htl"}} selected{{end}}>ホーム</option>
+<option value="ltl"{{if eq .Target "ltl"}} selected{{end}}>ローカル</option>
+<option value="both"{{if eq .Target "both"}} selected{{end}}>ホーム＋ローカル</option>
+</select></label></li>{{end}}
+</ul>
+<button{{if frozen}} disabled{{end}}>対象を保存</button>
+</form>
+<p class="muted">対象はタイムラインごとに1日の実行回数を1回分使います(今は合計{{.Sources}}回分、主アカウントの回数で数えます)。毎日のまとめが有効な間は、対象を増やす変更はその分をあらかじめ確保します。</p>
+{{else}}<ul class="devs">{{range .Members}}
+<li><div class="dv"><span class="name">{{.Acct}}</span>{{if .Owner}} <span class="tag">主アカウント</span>{{end}}{{if .Self}} <span class="tag">ログイン中</span>{{end}}
+<br><span class="muted">対象: {{if eq .Target "ltl"}}ローカル{{else if eq .Target "both"}}ホーム＋ローカル{{else}}ホーム{{end}}</span>
 {{if not .MutesOK}}<br><span class="err">ミュート一覧の権限が未再認可です。</span> <span class="muted">このアカウントのミュートは、他のアカウント分のまとめへの適用に入りません。下の欄からこのアカウントで再認可してください。</span>{{end}}</div></li>{{end}}
 </ul>
+<p class="muted">対象は主アカウントだけが変更できます(合計{{.Sources}}タイムライン分)。</p>{{end}}
 {{with .Estimate}}<p class="muted">{{.}}</p>{{end}}
 {{else}}
 <p>まだグループに入っていません。下の欄から別の自分のアカウントを認可すると、2つのアカウントでグループができ、今のアカウントが主アカウントになります。</p>
@@ -37,7 +53,7 @@
 </select></label>
 <button{{if frozen}} disabled{{end}}>保存</button>
 </form>{{else}}<p>{{if eq .DailyHour -1}}オフ{{else}}{{.DailyHour}}時台{{end}}(主アカウントだけが変更できます)</p>{{end}}
-<p class="muted">設定すると、毎日その時間帯に全アカウントの直近24時間をまとめて主アカウントへお送りします。メンバー個別の毎日のまとめは、グループ参加中は発火しません(設定は残り、離脱すると戻ります)。無料分に加えてメンバー数−1回分を使い、その分は設定した時点で主アカウントの回数から確保します。残り回数が無いときは設定できません。</p>
+<p class="muted">設定すると、毎日その時間帯に、メンバーごとの対象の直近24時間をまとめて主アカウントへお送りします。メンバー個別の毎日のまとめは、グループ参加中は発火しません(設定は残り、離脱すると戻ります)。無料分に加えて対象タイムライン数−1回分を使い、その分は設定した時点で主アカウントの回数から確保します。残り回数が無いときは設定できません。</p>
 </div>
 {{if .Owner}}<div class="card">
 <h2>グループの雑まとめ</h2>

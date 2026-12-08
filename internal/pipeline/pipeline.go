@@ -819,16 +819,15 @@ func (e *Engine) stepScreen(ctx context.Context, src *runSource, r *store.Run) e
 	// excluded as duplicates, and the kept note carries every source
 	// it was seen through. This runs on every screening pass, so a
 	// pass that stops for author lookups re-derives the same result.
-	// both reads one server through two timelines, so a URI-less
-	// local post merges by server-local id; several accounts (a
-	// group) merge by URI only.
-	sameServer := true
+	// A URI-less local post merges by server-local id within
+	// the server it was read from (both timelines of one
+	// account, or two accounts on one server); across servers
+	// only the canonical URI merges.
+	sourceHost := map[string]string{}
 	for _, sp := range src.specs {
-		if sp.AccountID != src.acc.ID {
-			sameServer = false
-		}
+		sourceHost[sp.Key] = sp.CacheHost
 	}
-	notes, keptIdx, _ := norm.DedupByURI(all, sameServer)
+	notes, keptIdx, _ := norm.DedupByURIHosts(all, sourceHost)
 	keptRows := make([]store.RunNote, len(keptIdx))
 	isKept := make([]bool, len(all))
 	for i, j := range keptIdx {
@@ -1816,8 +1815,11 @@ func (e *Engine) finish(ctx context.Context, src *runSource, r *store.Run, out r
 			gi, ok := groupIdx[key]
 			if !ok {
 				label := key
-				if sp := src.spec(key); sp != nil {
-					label = sp.Label
+				for i := range src.specs {
+					if mentionKey(src.specs[i].AccountID) == key && src.specs[i].Acct != "" {
+						label = src.specs[i].Acct
+						break
+					}
 				}
 				res.MentionGroups = append(res.MentionGroups, MentionGroup{Account: label})
 				gi = len(res.MentionGroups) - 1
@@ -1829,8 +1831,8 @@ func (e *Engine) finish(ctx context.Context, src *runSource, r *store.Run, out r
 	// member order (owner first), not newest-mention order
 	if len(res.MentionGroups) > 1 {
 		order := map[string]int{}
-		for i := range src.specs {
-			order[src.specs[i].Label] = i
+		for i, sp := range accountSpecs(src.specs) {
+			order[sp.Acct] = i
 		}
 		sort.SliceStable(res.MentionGroups, func(i, j int) bool {
 			return order[res.MentionGroups[i].Account] < order[res.MentionGroups[j].Account]

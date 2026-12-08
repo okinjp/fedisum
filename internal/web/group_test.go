@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"gitlab.com/okin-jp-group/fedisum/internal/config"
 	"gitlab.com/okin-jp-group/fedisum/internal/pipeline"
 	"gitlab.com/okin-jp-group/fedisum/internal/store"
 )
@@ -137,7 +138,7 @@ func TestGroupInstantSwitchAndDaily(t *testing.T) {
 		t.Fatalf("group daily set: %d", rec.Code)
 	}
 	owner := store.OwnerKey(dave.Host, dave.RemoteUserID)
-	if u, _, _ := e.st.QuotaUsage(e.ctx, owner, 3); u != 1 {
+	if u, _, _ := e.st.QuotaUsage(e.ctx, owner, 2); u != 1 {
 		t.Errorf("used %d, want 1 reserved", u)
 	}
 	// off releases it
@@ -154,5 +155,127 @@ func TestGroupInstantSwitchAndDaily(t *testing.T) {
 	ec := &http.Cookie{Name: cookieName, Value: e.box.Sign("sess-erin")}
 	if rec := e.do("POST", "/group/daily", url.Values{"csrf": {ecsrf}, "hour": {"7"}}, nil, ec); rec.Code != 403 {
 		t.Errorf("non-owner group daily: %d", rec.Code)
+	}
+}
+
+// Member targets: the owner picks each account's timelines on
+// the group page; a non-owner cannot. With the group daily on,
+// growing the source count reserves the extra slots first and
+// is refused whole without room.
+func TestGroupMemberTargets(t *testing.T) {
+	e := newWebEnv(t, &config.Config{RunsPerDay: 2})
+	dave, dc := e.login("dave")
+	erin, _ := e.login("erin")
+	g, err := e.st.LinkAccount(e.ctx, "g1", dave.ID, erin.ID, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	csrf := e.box.Sign("unregister:sess-dave")
+	form := url.Values{"csrf": {csrf}, "target_" + dave.ID: {"both"}, "target_" + erin.ID: {"ltl"}}
+	if rec := e.do("POST", "/group/member-targets", form, nil, dc); rec.Code != 303 {
+		t.Fatalf("save targets: %d %s", rec.Code, rec.Body)
+	}
+	_, members, err := e.st.GroupOf(e.ctx, dave.ID)
+	if err != nil || members[0].Target != store.TargetBoth || members[1].Target != store.TargetLTL {
+		t.Fatalf("members %+v err %v", members, err)
+	}
+	if rec := e.do("GET", "/group", nil, nil, dc); !strings.Contains(rec.Body.String(), "合計3回分") {
+		t.Errorf("group page lacks the source total:\n%s", rec.Body)
+	}
+	if rec := e.do("GET", "/?target=group", nil, nil, dc); !strings.Contains(rec.Body.String(), "対象タイムライン3件分") {
+		t.Errorf("top page lacks the group source count:\n%s", rec.Body)
+	}
+	// a non-owner cannot change them
+	_ = e.st.CreateWebSession(e.ctx, "sess-erin", erin.ID, time.Hour)
+	ec := &http.Cookie{Name: cookieName, Value: e.box.Sign("sess-erin")}
+	ecsrf := e.box.Sign("unregister:sess-erin")
+	form.Set("csrf", ecsrf)
+	if rec := e.do("POST", "/group/member-targets", form, nil, ec); rec.Code != 403 {
+		t.Errorf("non-owner targets: %d", rec.Code)
+	}
+	// daily on at 3 sources reserves 2 (the whole cap of 2);
+	// growing to 4 sources needs one more: refused
+	form.Set("csrf", csrf)
+	if rec := e.do("POST", "/group/daily", url.Values{"csrf": {csrf}, "hour": {"7"}}, nil, dc); rec.Code != 303 {
+		t.Fatalf("group daily set: %d", rec.Code)
+	}
+	owner := store.OwnerKey(dave.Host, dave.RemoteUserID)
+	if u, _, _ := e.st.QuotaUsage(e.ctx, owner, 2); u != 2 {
+		t.Fatalf("used %d, want 2 reserved (sources-1)", u)
+	}
+	grow := url.Values{"csrf": {csrf}, "target_" + dave.ID: {"both"}, "target_" + erin.ID: {"both"}}
+	rec := e.do("POST", "/group/member-targets", grow, nil, dc)
+	if rec.Code != 303 || rec.Header().Get("Location") != "/group?error=target_quota" {
+		t.Fatalf("grow without room: %d %s", rec.Code, rec.Header().Get("Location"))
+	}
+	_, members, _ = e.st.GroupOf(e.ctx, dave.ID)
+	if members[1].Target != store.TargetLTL {
+		t.Errorf("refused change still saved: %+v", members)
+	}
+	// shrinking always succeeds and gives the hold back
+	shrink := url.Values{"csrf": {csrf}, "target_" + dave.ID: {"htl"}, "target_" + erin.ID: {"htl"}}
+	if rec := e.do("POST", "/group/member-targets", shrink, nil, dc); rec.Code != 303 {
+		t.Fatalf("shrink: %d", rec.Code)
+	}
+	if u, _, _ := e.st.QuotaUsage(e.ctx, owner, 2); u != 1 {
+		t.Errorf("used %d after shrink, want 1 reserved", u)
+	}
+	_ = g
+}
+
+// group_enabled=false: no group page, card, target, linking or
+// instant switching is offered or accepted, but an existing
+// group's summaries stay readable by its members.
+func TestGroupDisabled(t *testing.T) {
+	off := false
+	e := newWebEnv(t, &config.Config{GroupEnabled: &off})
+	dave, dc := e.login("dave")
+	erin, _ := e.login("erin")
+	g, err := e.st.LinkAccount(e.ctx, "g1", dave.ID, erin.ID, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.finishedRun("gr1", dave.ID, "gpub1", pipeline.Result{Headline: "h", Target: store.TargetGroup})
+	if _, err := e.st.DB.Exec(`UPDATE runs SET target='group', group_id=? WHERE id='gr1'`, g.ID); err != nil {
+		t.Fatal(err)
+	}
+	csrf := e.box.Sign("unregister:sess-dave")
+	if rec := e.do("GET", "/group", nil, nil, dc); rec.Code != 404 {
+		t.Errorf("group page while off: %d", rec.Code)
+	}
+	if rec := e.do("GET", "/", nil, nil, dc); strings.Contains(rec.Body.String(), "グループ画面へ") ||
+		strings.Contains(rec.Body.String(), `href="/?target=group"`) {
+		t.Errorf("top page still offers the group:\n%s", rec.Body)
+	}
+	if rec := e.do("GET", "/about", nil, nil, dc); strings.Contains(rec.Body.String(), "グループに紐付けると") {
+		t.Errorf("about still offers the group:\n%s", rec.Body)
+	}
+	for _, tc := range []struct {
+		path string
+		form url.Values
+	}{
+		{"/group/link", url.Values{"csrf": {csrf}, "host": {"@erin@" + e.host}}},
+		{"/group/leave", url.Values{"csrf": {csrf}}},
+		{"/group/daily", url.Values{"csrf": {csrf}, "hour": {"7"}}},
+		{"/group/member-targets", url.Values{"csrf": {csrf}, "target_" + dave.ID: {"both"}}},
+		{"/switch/instant", url.Values{"csrf": {csrf}, "account": {erin.ID}}},
+		{"/run", url.Values{"target": {"group"}}},
+	} {
+		if rec := e.do("POST", tc.path, tc.form, nil, dc); rec.Code != 404 && rec.Code != 403 {
+			t.Errorf("POST %s while off: %d", tc.path, rec.Code)
+		}
+	}
+	if rec := e.do("GET", "/switch", nil, nil, dc); strings.Contains(rec.Body.String(), "再認可なしに切り替えられます") {
+		t.Errorf("switch page still offers instant switching:\n%s", rec.Body)
+	}
+	// the existing summary stays readable by a member
+	_ = e.st.CreateWebSession(e.ctx, "sess-erin", erin.ID, time.Hour)
+	ec := &http.Cookie{Name: cookieName, Value: e.box.Sign("sess-erin")}
+	if rec := e.do("GET", "/s/gpub1", nil, nil, ec); rec.Code != 200 {
+		t.Errorf("member reading existing group summary while off: %d", rec.Code)
+	}
+	// and the group itself is untouched
+	if _, members, err := e.st.GroupOf(e.ctx, dave.ID); err != nil || len(members) != 2 {
+		t.Errorf("group after off: %d members err %v", len(members), err)
 	}
 }

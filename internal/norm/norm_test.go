@@ -235,3 +235,21 @@ func TestDedupByURI(t *testing.T) {
 		t.Errorf("sameServer kept %+v merged %d", kept, merged)
 	}
 }
+
+// A group whose members read several timelines: a URI-less post
+// merges by id within its server (one account's home+local, or
+// two accounts on one server) and stays apart across servers.
+func TestDedupByURIHosts(t *testing.T) {
+	hosts := map[string]string{
+		"acc:a:htl": "one.example", "acc:a:ltl": "one.example",
+		"acc:b:ltl": "two.example",
+	}
+	kept, _, merged := DedupByURIHosts([]NormNote{
+		{ID: "x", Text: "一台目の投稿", Sources: []string{"acc:a:htl"}},
+		{ID: "x", Text: "一台目の投稿", Sources: []string{"acc:a:ltl"}},
+		{ID: "x", Text: "二台目の同IDの投稿", Sources: []string{"acc:b:ltl"}},
+	}, hosts)
+	if merged != 1 || len(kept) != 2 || len(kept[0].Sources) != 2 {
+		t.Errorf("kept %+v merged %d", kept, merged)
+	}
+}

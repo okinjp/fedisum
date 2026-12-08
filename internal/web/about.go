@@ -34,6 +34,7 @@ func (s *Server) about(w http.ResponseWriter, r *http.Request) {
 		"Followers":  s.Cfg.IncludeFollowers && anyLocal(s.Cfg.Providers),
 		"NoTraining": allNoTraining(s.Cfg.Providers),
 		"Bot":        s.aboutBot(),
+		"Group":      s.groupEnabled(),
 		"Operator":   ab.Operator,
 		"Links":      ab.Links,
 	}

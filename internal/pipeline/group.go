@@ -17,14 +17,17 @@ import (
 )
 
 // Group runs (docs/GROUP_DESIGN.md, docs/COMMON_COMPONENTS_DESIGN.md
-// §4-5 stage 4): one person's several accounts, each home timeline
-// a source of one run. The run's account is the group's owner
-// (quota, bot DM); every member may view the summary. The total
-// cap is max_notes × members (conversation units), each member
-// guaranteed min(1000, max_notes), the weight is the member
-// count, and one member failing is a partial success. There is
-// no cap on the member count; what grows with it is serial
-// fetching time and LLM volume, both proportional to the weight.
+// §4-5 stage 4): one person's several accounts, each member's
+// chosen timelines (home / local / both, group_members.target)
+// sources of one run — accounts on different servers can each
+// bring their local timeline. The run's account is the group's
+// owner (quota, bot DM); every member may view the summary. The
+// total cap is max_notes × sources (conversation units), each
+// source guaranteed min(1000, max_notes), the weight is the
+// source count, and one source failing is a partial success.
+// There is no cap on the member count; what grows with it is
+// serial fetching time and LLM volume, both proportional to
+// the weight.
 //
 // The mute union: every member's mute list applies to every
 // source. The lists are fetched at screening and thrown away,
@@ -116,23 +119,25 @@ func (e *Engine) setMutesOK(ctx context.Context, acc *store.Account, ok bool) {
 // only the cross-account part). Nothing is stored.
 func (e *Engine) muteUnion(ctx context.Context, src *runSource, r *store.Run) map[string]bool {
 	union := map[string]bool{}
+	seen := map[string]bool{} // one account may bring two sources
 	for i := range src.specs {
 		sp := &src.specs[i]
-		if sp.Reader == nil || sp.acc == nil {
+		if sp.Reader == nil || sp.acc == nil || seen[sp.AccountID] {
 			continue // the failed source is already reported
 		}
+		seen[sp.AccountID] = true
 		if !MutesOK(sp.acc) {
-			e.warn(ctx, r.ID, sp.Label+" のミュートは、権限の再認可がまだのため、他のアカウント分への適用に入っていません(グループ画面から再認可できます)")
+			e.warn(ctx, r.ID, sp.Acct+" のミュートは、権限の再認可がまだのため、他のアカウント分への適用に入っていません(グループ画面から再認可できます)")
 			continue
 		}
 		keys, err := sp.Reader.Mutes(ctx)
 		if err != nil {
-			e.Log.Warn("mute list", "run", r.ID, "account", sp.Label, "err", err)
+			e.Log.Warn("mute list", "run", r.ID, "account", sp.Acct, "err", err)
 			if fedi.IsAuthError(err) {
 				e.setMutesOK(ctx, sp.acc, false)
-				e.warn(ctx, r.ID, sp.Label+" のミュート一覧を読めなかったため、他のアカウント分への適用に入っていません(グループ画面から再認可してください)")
+				e.warn(ctx, r.ID, sp.Acct+" のミュート一覧を読めなかったため、他のアカウント分への適用に入っていません(グループ画面から再認可してください)")
 			} else {
-				e.warn(ctx, r.ID, sp.Label+" のミュート一覧の取得に失敗したため、他のアカウント分への適用に入っていません")
+				e.warn(ctx, r.ID, sp.Acct+" のミュート一覧の取得に失敗したため、他のアカウント分への適用に入っていません")
 			}
 			continue
 		}
@@ -180,11 +185,14 @@ func (e *Engine) stepGroupMentions(ctx context.Context, src *runSource, r *store
 	if r.Cursor.Valid && r.Cursor.String != "" {
 		_ = json.Unmarshal([]byte(r.Cursor.String), &cur)
 	}
-	n := len(src.specs)
+	// mentions are per account, however many timelines the
+	// account brought: the first spec of each account reads them
+	accts := accountSpecs(src.specs)
+	n := len(accts)
 	if cur.I >= n {
 		return e.Store.Advance(ctx, r.ID, store.StateScreening, nil, 0)
 	}
-	sp := &src.specs[cur.I]
+	sp := &accts[cur.I]
 	totalCap := e.Opt.MaxMentions + e.Opt.MaxMentions/2*(n-1)
 	perCap := (totalCap + n - 1) / n
 	advance := func(next mentionCursor, delay bool) error {
@@ -207,14 +215,14 @@ func (e *Engine) stepGroupMentions(ctx context.Context, src *runSource, r *store
 		if _, limited := fedi.RetryAfter(err); limited {
 			return err // wait, as a single-account run does
 		}
-		e.Log.Warn("group mentions", "run", r.ID, "account", sp.Label, "err", err)
+		e.Log.Warn("group mentions", "run", r.ID, "account", sp.Acct, "err", err)
 		if fedi.IsTokenRevoked(err) && sp.tok != nil {
 			_, _ = e.Store.DropToken(ctx, sp.tok)
 		}
-		e.warn(ctx, r.ID, sp.Label+" 宛てのメンションの取得に失敗したため、その分は含まれていません")
+		e.warn(ctx, r.ID, sp.Acct+" 宛てのメンションの取得に失敗したため、その分は含まれていません")
 		return advance(mentionCursor{I: cur.I + 1}, false)
 	}
-	have, err := e.Store.CountSourceKindNotes(ctx, r.ID, sp.Key, "mention")
+	have, err := e.Store.CountSourceKindNotes(ctx, r.ID, mentionKey(sp.AccountID), "mention")
 	if err != nil {
 		return err
 	}
@@ -231,7 +239,7 @@ func (e *Engine) stepGroupMentions(ctx context.Context, src *runSource, r *store
 		}
 		nn := *it.Note
 		j, _ := json.Marshal(nn)
-		batch = append(batch, store.RunNote{NoteID: nn.ID, SourceKey: sp.Key, Kind: "mention",
+		batch = append(batch, store.RunNote{NoteID: nn.ID, SourceKey: mentionKey(sp.AccountID), Kind: "mention",
 			CreatedMs: nn.CreatedMs, AuthorID: nn.AuthorID, NormJSON: string(j)})
 	}
 	if err := e.Store.PutNotes(ctx, r.ID, batch); err != nil {
@@ -241,6 +249,36 @@ func (e *Engine) stepGroupMentions(ctx context.Context, src *runSource, r *store
 		return advance(mentionCursor{I: cur.I + 1}, false)
 	}
 	return advance(mentionCursor{I: cur.I, C: page.Next}, true)
+}
+
+// mentionKey is a group mention row's source_key: the account,
+// not a timeline (an account bringing both timelines still has
+// one mentions frame).
+func mentionKey(accountID string) string { return "acc:" + accountID }
+
+// accountSpecs is the first spec of each account, in spec order.
+func accountSpecs(specs []sourceSpec) []sourceSpec {
+	seen := map[string]bool{}
+	var out []sourceSpec
+	for _, sp := range specs {
+		if seen[sp.AccountID] {
+			continue
+		}
+		seen[sp.AccountID] = true
+		out = append(out, sp)
+	}
+	return out
+}
+
+// GroupSourceCount is how many timeline sources the members'
+// targets make (both counts two): the group run's weight, and
+// the daily reservation's weight plus the free slot.
+func GroupSourceCount(members []store.GroupMember) int {
+	n := 0
+	for _, m := range members {
+		n += len(store.MemberSourceKinds(m.Target))
+	}
+	return n
 }
 
 // ErrNoGroup: a group run was asked for by an account in no group.
@@ -273,10 +311,11 @@ func GroupPeriod(g *store.Group, lim Limits, d time.Duration, until int64) Perio
 
 // startGroupRun queues a group run for a's group. The run's
 // account and quota owner are the group's owner; the weight is
-// the member count, secured at start (a daily group run counts
-// the weight minus the free daily slot, reserved at setting
-// time: store/reserve.go). Sources are the members as they are
-// now, recorded on the run.
+// the source count (one slot per timeline read), secured at
+// start (a daily group run counts the weight minus the free
+// daily slot, reserved at setting time: store/reserve.go).
+// Sources are the members' targets as they are now, recorded
+// on the run.
 func startGroupRun(ctx context.Context, st *store.Store, a *store.Account, lim Limits, p Period) (*store.Run, bool, error) {
 	g, members, err := st.GroupOf(ctx, a.ID)
 	if errors.Is(err, store.ErrNotFound) {
@@ -300,18 +339,21 @@ func startGroupRunOf(ctx context.Context, st *store.Store, g *store.Group, membe
 			owner = m.Account
 		}
 	}
+	sources := GroupSourceCount(members)
 	run := store.Run{ID: secret.RandomID(12), AccountID: owner.ID, SinceMs: p.Since, UntilMs: p.Until,
 		TriggerKind: "web", OwnerKey: store.OwnerKey(owner.Host, owner.RemoteUserID),
 		PeriodKind: p.Kind, NoQuota: p.Kind == store.PeriodDaily,
-		Target: store.TargetGroup, GroupID: g.ID, Weight: len(members)}
+		Target: store.TargetGroup, GroupID: g.ID, Weight: sources}
 	if p.Kind == store.PeriodDaily {
 		run.TriggerKind = "daily"
-		run.Weight = len(members) - 1 // the free daily slot covers one member
+		run.Weight = sources - 1 // the free daily slot covers one source
 	}
 	for _, m := range members {
-		run.Sources = append(run.Sources, store.RunSource{
-			RunID: run.ID, SourceKey: "acc:" + m.Account.ID, AccountID: m.Account.ID,
-			Kind: store.SourceHTL, State: store.SourcePending})
+		for _, kind := range store.MemberSourceKinds(m.Target) {
+			run.Sources = append(run.Sources, store.RunSource{
+				RunID: run.ID, SourceKey: groupSourceKey(m.Account.ID, kind), AccountID: m.Account.ID,
+				Kind: kind, State: store.SourcePending})
+		}
 	}
 	// owner first, as the specs are built
 	sort.SliceStable(run.Sources, func(i, j int) bool {
@@ -338,9 +380,10 @@ func GroupLabel(members []store.GroupMember) string {
 }
 
 // StartGroupDaily queues the group's daily summary over the last
-// DailyWindow. The weight is N-1 (the free daily slot covers one
-// member), reserved at setting time on the owner's cap. The
-// group's last_until does not move, as with any daily summary.
+// DailyWindow, over the members' chosen targets. The weight is
+// sources-1 (the free daily slot covers one source), reserved
+// at setting time on the owner's cap. The group's last_until
+// does not move, as with any daily summary.
 func StartGroupDaily(ctx context.Context, st *store.Store, g *store.Group, members []store.GroupMember, until int64) (*store.Run, bool, error) {
 	p := Period{Since: until - DailyWindow.Milliseconds(), Until: until, Kind: store.PeriodDaily}
 	return startGroupRunOf(ctx, st, g, members, Limits{}, p)

@@ -429,7 +429,7 @@ func workLoop(ctx context.Context, eng *pipeline.Engine, st *store.Store, cfg *c
 			lastRevoke = time.Now()
 		}
 		if time.Since(lastDaily) > dailyEvery {
-			if n, err := pipeline.ScheduleDaily(ctx, st, time.Now(), allowed, limits().RunsPerDay, log); err != nil {
+			if n, err := pipeline.ScheduleDailyGroups(ctx, st, time.Now(), allowed, limits().RunsPerDay, cfg.IsGroupEnabled(), log); err != nil {
 				log.Error("daily", "err", err)
 			} else if n > 0 {
 				log.Info("daily: queued", "runs", n)

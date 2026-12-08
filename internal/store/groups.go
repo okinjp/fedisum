@@ -8,8 +8,10 @@ import (
 
 // Groups (docs/GROUP_DESIGN.md): one person's several accounts,
 // linked by proving ownership of each (the web layer's linking
-// login), summarized together as one run over every member's home
-// timeline. The tables arrived with schema version 5; this file
+// login), summarized together as one run over each member's
+// chosen timelines (group_members.target: home / local / both,
+// so accounts on different servers can each bring their local
+// timeline). The tables arrived with schema version 5; this file
 // is their first use.
 //
 //   - one account belongs to at most one group (UNIQUE on
@@ -67,10 +69,13 @@ func scanGroup(sc interface{ Scan(...any) error }) (*Group, error) {
 	return &g, nil
 }
 
-// GroupMember is one member account of a group, with when it joined.
+// GroupMember is one member account of a group, with when it
+// joined and which of its timelines the group summary reads
+// (Target: "htl" / "ltl" / "both", default "htl").
 type GroupMember struct {
 	Account  *Account
 	JoinedMs int64
+	Target   string
 }
 
 // GroupOf returns the group the account belongs to and its
@@ -95,7 +100,7 @@ func (s *Store) GetGroup(ctx context.Context, id string) (*Group, error) {
 // by joining time.
 func (s *Store) GroupMembers(ctx context.Context, groupID string) ([]GroupMember, error) {
 	rows, err := s.DB.QueryContext(ctx,
-		`SELECT `+accountColsPrefixed()+`, m.joined_ms FROM group_members m JOIN accounts a ON a.id=m.account_id
+		`SELECT `+accountColsPrefixed()+`, m.joined_ms, m.target FROM group_members m JOIN accounts a ON a.id=m.account_id
 		 JOIN `+"`groups`"+` g ON g.id=m.group_id WHERE m.group_id=?
 		 ORDER BY (a.id=g.owner_account_id) DESC, m.joined_ms, a.id`, groupID)
 	if err != nil {
@@ -106,11 +111,12 @@ func (s *Store) GroupMembers(ctx context.Context, groupID string) ([]GroupMember
 	for rows.Next() {
 		var a Account
 		var joined int64
+		var target string
 		if err := rows.Scan(&a.ID, &a.Host, &a.RemoteUserID, &a.Username, &a.TokenEnc, &a.SettingsJSON,
-			&a.LastUntilMs, &a.DailyHour, &a.DailyLastMs, &a.API, &joined); err != nil {
+			&a.LastUntilMs, &a.DailyHour, &a.DailyLastMs, &a.API, &joined, &target); err != nil {
 			return nil, err
 		}
-		out = append(out, GroupMember{Account: &a, JoinedMs: joined})
+		out = append(out, GroupMember{Account: &a, JoinedMs: joined, Target: NormalizeMemberTarget(target)})
 	}
 	return out, rows.Err()
 }
@@ -342,6 +348,26 @@ func deleteGroupRuns(ctx context.Context, x execer, groupID string) error {
 		}
 	}
 	return nil
+}
+
+// SetGroupMemberTarget records which of a member's timelines
+// the group summary reads ("htl" / "ltl" / "both"; anything
+// else is stored as "htl"). ErrNotFound when the account is not
+// a member of the group.
+func (s *Store) SetGroupMemberTarget(ctx context.Context, groupID, accountID, target string) error {
+	// existence first: a same-value UPDATE reports 0 rows on
+	// MySQL without clientFoundRows, which must not read as
+	// "not a member"
+	var n int
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM group_members WHERE group_id=? AND account_id=?`,
+		groupID, accountID).Scan(&n); err != nil {
+		return err
+	} else if n == 0 {
+		return ErrNotFound
+	}
+	_, err := s.DB.ExecContext(ctx, `UPDATE group_members SET target=? WHERE group_id=? AND account_id=?`,
+		NormalizeMemberTarget(target), groupID, accountID)
+	return err
 }
 
 // SetGroupSettingsJSON replaces the group's settings blob (the

@@ -13,8 +13,9 @@ import (
 	"gitlab.com/okin-jp-group/fedisum/internal/store"
 )
 
-// Groups link one person's several accounts so their home
-// timelines summarize together (docs/GROUP_DESIGN.md). Linking is
+// Groups link one person's several accounts so their chosen
+// timelines (each member home / local / both) summarize
+// together (docs/GROUP_DESIGN.md). Linking is
 // a proof of ownership: while logged in as one account, the user
 // authorizes another; that authorization — and only that path —
 // also asks for the mute-list permission (read:mutes), because a
@@ -28,6 +29,24 @@ const groupIntentCookie = "fedisum_group" // signed "group-link:<initiator accou
 // re-authorization login: the plain login's plus the mute list.
 func GroupPermissions() []string {
 	return []string{"read:account", "read:mutes"}
+}
+
+// groupEnabled is the server switch (config group_enabled,
+// default on). Off: no group page, linking, settings, target
+// or instant switching is offered or accepted, and group daily
+// summaries do not fire (pipeline.ScheduleDailyGroups).
+// Existing groups and their summaries stay readable by their
+// members (canView is unchanged), so turning it back on
+// restores everything as it was.
+func (s *Server) groupEnabled() bool { return s.Cfg.IsGroupEnabled() }
+
+// groupOff answers a group route while the feature is off.
+func (s *Server) groupOff(w http.ResponseWriter) bool {
+	if s.groupEnabled() {
+		return false
+	}
+	http.NotFound(w, nil)
+	return true
 }
 
 // groupMaxMembers is the configured member cap (0 = no cap).
@@ -53,6 +72,8 @@ func (s *Server) canView(ctx context.Context, a *store.Account, run *store.Run) 
 
 type groupMemberView struct {
 	Acct    string
+	ID      string // for the target form's field name
+	Target  string // "htl" / "ltl" / "both"
 	Owner   bool
 	Self    bool
 	MutesOK bool
@@ -67,6 +88,9 @@ type groupView struct {
 	Members []groupMemberView
 	// Estimate is the rough time a group run takes at this size.
 	Estimate string
+	// Sources is how many timelines the members' targets make
+	// (the group run's slot count).
+	Sources int
 	// CapNote says the member cap when one is set.
 	CapNote string
 	Full    bool
@@ -84,16 +108,19 @@ type groupView struct {
 }
 
 // groupEstimate is the displayed rough duration of a group run
-// with n members: fetching is serial per account (up to about a
-// minute each at the cap) and the summary grows with the total.
+// over n sources: fetching is serial per timeline (up to about
+// a minute each at the cap) and the summary grows with the total.
 func groupEstimate(n int) string {
 	if n <= 1 {
 		return ""
 	}
-	return fmt.Sprintf("%dアカウント分を順に読むため、取得だけで最大で約%d分、要約もアカウント数に比例して長くなります。", n, n)
+	return fmt.Sprintf("%dタイムライン分を順に読むため、取得だけで最大で約%d分、要約も対象数に比例して長くなります。", n, n)
 }
 
 func (s *Server) groupPage(w http.ResponseWriter, r *http.Request) {
+	if s.groupOff(w) {
+		return
+	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	a := s.account(r)
 	if a == nil {
@@ -121,6 +148,8 @@ func (s *Server) groupPage(w http.ResponseWriter, r *http.Request) {
 		view.Error = "紐付けを完了できませんでした。もう一度お試しください。"
 	case "daily_quota":
 		view.Error = "残り回数が足りないため、グループの毎日のまとめを設定できませんでした(今の設定のままです)。"
+	case "target_quota":
+		view.Error = "残り回数が足りないため、対象を変更できませんでした(今の設定のままです)。毎日のまとめの確保分が増える変更は、回数が戻ってから選び直してください。"
 	}
 	if cap := s.groupMaxMembers(); cap > 0 {
 		view.CapNote = fmt.Sprintf("1グループは最大%dアカウントまでです(運用設定)。", cap)
@@ -132,11 +161,14 @@ func (s *Server) groupPage(w http.ResponseWriter, r *http.Request) {
 		if g.DailyHour.Valid {
 			view.DailyHour = int(g.DailyHour.Int64)
 		}
-		view.Estimate = groupEstimate(len(members))
+		view.Sources = pipeline.GroupSourceCount(members)
+		view.Estimate = groupEstimate(view.Sources)
 		view.Full = s.groupMaxMembers() > 0 && len(members) >= s.groupMaxMembers()
 		for _, m := range members {
 			view.Members = append(view.Members, groupMemberView{
 				Acct:    "@" + m.Account.Username + "@" + m.Account.Host,
+				ID:      m.Account.ID,
+				Target:  store.NormalizeMemberTarget(m.Target),
 				Owner:   m.Account.ID == g.OwnerAccountID,
 				Self:    m.Account.ID == a.ID,
 				MutesOK: pipeline.MutesOK(m.Account),
@@ -179,6 +211,9 @@ func (s *Server) groupCSRF(w http.ResponseWriter, r *http.Request) *store.Accoun
 // probe, with the mute permission added. The form's host names
 // the account to add — or the viewer's own, to re-authorize.
 func (s *Server) groupLinkStart(w http.ResponseWriter, r *http.Request) {
+	if s.groupOff(w) {
+		return
+	}
 	a := s.groupCSRF(w, r)
 	if a == nil {
 		return
@@ -218,6 +253,9 @@ func (s *Server) groupIntent(w http.ResponseWriter, r *http.Request) string {
 // groupLeave leaves the group. The account, its tokens and its
 // own summaries stay; the group's summaries stay with the group.
 func (s *Server) groupLeave(w http.ResponseWriter, r *http.Request) {
+	if s.groupOff(w) {
+		return
+	}
 	a := s.groupCSRF(w, r)
 	if a == nil {
 		return
@@ -233,6 +271,9 @@ func (s *Server) groupLeave(w http.ResponseWriter, r *http.Request) {
 // groupZatsuSettings saves the group's 雑まとめ setting (owner
 // only). Unset, the owner account's own setting applies.
 func (s *Server) groupZatsuSettings(w http.ResponseWriter, r *http.Request) {
+	if s.groupOff(w) {
+		return
+	}
 	a := s.groupCSRF(w, r)
 	if a == nil {
 		return
@@ -270,6 +311,9 @@ func (s *Server) groupZatsuSettings(w http.ResponseWriter, r *http.Request) {
 // initiator. It reports whether it handled the login; false
 // means fall through to the plain login (the initiator is gone).
 func (s *Server) finishGroupLogin(w http.ResponseWriter, r *http.Request, initiatorID string, acc *store.Account) bool {
+	if !s.groupEnabled() {
+		return false // turned off meanwhile: a plain login
+	}
 	ctx := r.Context()
 	initiator, err := s.Store.GetAccount(ctx, initiatorID)
 	if err != nil {
@@ -315,10 +359,13 @@ func (s *Server) finishGroupLogin(w http.ResponseWriter, r *http.Request, initia
 }
 
 // groupDailySettings sets the group daily summary's hour (owner
-// only). Turning it on reserves N-1 slots of the owner's cap at
+// only). Turning it on reserves sources-1 slots of the owner's cap at
 // once, like daily both; with no room the setting is refused
 // and the old one stays. Turning it off releases the hold.
 func (s *Server) groupDailySettings(w http.ResponseWriter, r *http.Request) {
+	if s.groupOff(w) {
+		return
+	}
 	a := s.groupCSRF(w, r)
 	if a == nil {
 		return
@@ -339,9 +386,9 @@ func (s *Server) groupDailySettings(w http.ResponseWriter, r *http.Request) {
 	}
 	ownerKey := store.OwnerKey(a.Host, a.RemoteUserID)
 	created := false
-	if hour >= 0 && len(members) > 1 {
+	if weight := pipeline.GroupSourceCount(members) - 1; hour >= 0 && weight > 0 {
 		var err error
-		created, err = s.Store.AcquireGroupReserve(r.Context(), g.ID, ownerKey, s.Limits().RunsPerDay, len(members)-1)
+		created, err = s.Store.AcquireGroupReserve(r.Context(), g.ID, ownerKey, s.Limits().RunsPerDay, weight)
 		if errors.Is(err, store.ErrLimit) {
 			http.Redirect(w, r, "/group?error=daily_quota", http.StatusSeeOther)
 			return
@@ -361,6 +408,70 @@ func (s *Server) groupDailySettings(w http.ResponseWriter, r *http.Request) {
 	if hour < 0 {
 		if err := s.Store.ReleaseGroupReserve(r.Context(), g.ID); err != nil {
 			s.Log.Warn("release group reserve", "group", g.ID, "err", err)
+		}
+	}
+	http.Redirect(w, r, "/group", http.StatusSeeOther)
+}
+
+// groupMemberTargets saves each member's target (owner only):
+// which of their timelines the group summary reads. When the
+// group daily summary is on, a change that grows the source
+// count first reserves the extra slots, like setting the daily
+// summary itself; without room the change is refused whole and
+// the old targets stay.
+func (s *Server) groupMemberTargets(w http.ResponseWriter, r *http.Request) {
+	if s.groupOff(w) {
+		return
+	}
+	a := s.groupCSRF(w, r)
+	if a == nil {
+		return
+	}
+	g, members, err := s.Store.GroupOf(r.Context(), a.ID)
+	if err != nil || g.OwnerAccountID != a.ID {
+		http.Error(w, "グループの主アカウントだけが変更できます", http.StatusForbidden)
+		return
+	}
+	next := make([]store.GroupMember, len(members))
+	copy(next, members)
+	for i := range next {
+		next[i].Target = store.NormalizeMemberTarget(r.FormValue("target_" + next[i].Account.ID))
+	}
+	oldWeight := pipeline.GroupSourceCount(members) - 1
+	newWeight := pipeline.GroupSourceCount(next) - 1
+	ownerKey := store.OwnerKey(a.Host, a.RemoteUserID)
+	created := false
+	if g.DailyHour.Valid && newWeight != oldWeight {
+		if newWeight > 0 {
+			var err error
+			created, err = s.Store.AcquireGroupReserve(r.Context(), g.ID, ownerKey, s.Limits().RunsPerDay, newWeight)
+			if errors.Is(err, store.ErrLimit) {
+				http.Redirect(w, r, "/group?error=target_quota", http.StatusSeeOther)
+				return
+			}
+			if err != nil {
+				http.Error(w, "internal error", 500)
+				return
+			}
+		} else {
+			// down to the free slot alone: the hold goes
+			_ = s.Store.ReleaseGroupReserve(r.Context(), g.ID)
+		}
+	}
+	for _, m := range next {
+		if err := s.Store.SetGroupMemberTarget(r.Context(), g.ID, m.Account.ID, m.Target); err != nil {
+			// put the reservation back as it was, best effort
+			if g.DailyHour.Valid {
+				switch {
+				case created:
+					_ = s.Store.ReleaseGroupReserve(r.Context(), g.ID)
+				case oldWeight > 0:
+					_, _ = s.Store.AcquireGroupReserve(r.Context(), g.ID, ownerKey, s.Limits().RunsPerDay, oldWeight)
+				}
+			}
+			s.Log.Error("group member target", "group", g.ID, "account", m.Account.ID, "err", err)
+			http.Error(w, "internal error", 500)
+			return
 		}
 	}
 	http.Redirect(w, r, "/group", http.StatusSeeOther)

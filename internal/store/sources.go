@@ -27,6 +27,9 @@ import (
 //     stage, created now so the schema moves once). One account belongs
 //     to at most one group (UNIQUE on group_members.account_id), which
 //     keeps "the daily summary fires on the group side only" decidable.
+//     group_members.target is that member's summary target in the
+//     group ("htl" / "ltl" / "both", default "htl"): a group run reads
+//     each member's chosen timelines, one source per timeline.
 //
 // "groups" is a reserved word in MySQL and PostgreSQL, so the table name
 // is always written `groups` (the DB wrapper turns the backticks into
@@ -46,6 +49,29 @@ const (
 	SourceHTL = "htl"
 	SourceLTL = "ltl"
 )
+
+// NormalizeMemberTarget is a group member's target as stored
+// (group_members.target): "ltl" / "both" stand, anything else
+// (including "" from an older export) is "htl".
+func NormalizeMemberTarget(target string) string {
+	switch target {
+	case TargetLTL, TargetBoth:
+		return target
+	}
+	return TargetHTL
+}
+
+// MemberSourceKinds is the timelines one member target reads, in
+// fetch order: both is home then local, as a single-account both.
+func MemberSourceKinds(target string) []string {
+	switch NormalizeMemberTarget(target) {
+	case TargetLTL:
+		return []string{SourceLTL}
+	case TargetBoth:
+		return []string{SourceHTL, SourceLTL}
+	}
+	return []string{SourceHTL}
+}
 
 // Run source states (run_sources.state).
 const (
@@ -90,6 +116,7 @@ CREATE TABLE IF NOT EXISTS group_members (
   group_id VARCHAR(32) NOT NULL,
   account_id VARCHAR(32) NOT NULL,
   joined_ms BIGINT NOT NULL,
+  target VARCHAR(8) NOT NULL DEFAULT 'htl',
   PRIMARY KEY (group_id, account_id),
   UNIQUE (account_id)
 );
@@ -112,6 +139,11 @@ func stepSources(ctx context.Context, s *Store, q Querier) error {
 		if _, err := q.ExecContext(ctx, st); err != nil {
 			return err
 		}
+	}
+	// a database that reached version 5 before member targets
+	// existed has group_members without the column
+	if _, err := addColumnIfMissing(ctx, s, q, "group_members", "target", "VARCHAR(8) NOT NULL DEFAULT 'htl'"); err != nil {
+		return err
 	}
 	added, err := addColumnIfMissing(ctx, s, q, "run_notes", "source_key", "VARCHAR(64) NOT NULL DEFAULT ''")
 	if err != nil {
@@ -256,7 +288,7 @@ func rebuildRunNotesPK(ctx context.Context, s *Store, q Querier) error {
 // RunSource is one fetch source of a run (run_sources).
 type RunSource struct {
 	RunID      string
-	SourceKey  string // "htl" / "ltl" / "acc:<account_id>"
+	SourceKey  string // "htl" / "ltl" / "acc:<account_id>:<kind>" (older group runs: "acc:<account_id>")
 	AccountID  string
 	Kind       string // SourceHTL / SourceLTL
 	State      string // SourcePending / SourceFetching / SourceDone / SourceFailed

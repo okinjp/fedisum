@@ -31,6 +31,7 @@ func TestRunCheck(t *testing.T) {
 		"schema version of this build: 5 (the database's: fedisum migrate -dry-run)",
 		"base_url: https://sum.example",
 		"allowed_hosts: misskey.example",
+		"group_enabled: true",
 		"retention: result 7d",
 		"bot: off",
 		"sizes (from the first provider of each step): map l input 6000 / output 1500",

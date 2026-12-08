@@ -76,3 +76,38 @@ func TestGroupLinkLeave(t *testing.T) {
 		t.Errorf("after owner deletion: %+v %v", g3, err)
 	}
 }
+
+// Member targets default to home, save per member, normalize
+// unknown values to home, and refuse non-members.
+func TestGroupMemberTarget(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTest(t)
+	groupAccounts(t, s, "a", "b", "c")
+	g, err := s.LinkAccount(ctx, "g1", "a", "b", 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, members, err := s.GroupOf(ctx, "a")
+	if err != nil || len(members) != 2 || members[0].Target != TargetHTL || members[1].Target != TargetHTL {
+		t.Fatalf("default targets %+v err %v", members, err)
+	}
+	if err := s.SetGroupMemberTarget(ctx, g.ID, "a", TargetBoth); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetGroupMemberTarget(ctx, g.ID, "b", TargetLTL); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetGroupMemberTarget(ctx, g.ID, "b", "bogus"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetGroupMemberTarget(ctx, g.ID, "c", TargetLTL); !errors.Is(err, ErrNotFound) {
+		t.Errorf("non-member: %v", err)
+	}
+	_, members, _ = s.GroupOf(ctx, "a")
+	if members[0].Target != TargetBoth || members[1].Target != TargetHTL {
+		t.Errorf("targets %q %q, want both/htl (bogus normalized)", members[0].Target, members[1].Target)
+	}
+	if got := MemberSourceKinds(TargetBoth); len(got) != 2 || got[0] != SourceHTL || got[1] != SourceLTL {
+		t.Errorf("both kinds %v", got)
+	}
+}

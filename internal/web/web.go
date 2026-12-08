@@ -168,6 +168,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /group/leave", s.groupLeave)
 	mux.HandleFunc("POST /group/zatsu-settings", s.groupZatsuSettings)
 	mux.HandleFunc("POST /group/daily", s.groupDailySettings)
+	mux.HandleFunc("POST /group/member-targets", s.groupMemberTargets)
 	mux.HandleFunc("POST /switch/instant", s.switchInstant)
 	mux.HandleFunc("GET /switch", s.switchPage)
 	mux.HandleFunc("POST /switch/remove", s.switchRemove)
@@ -376,11 +377,13 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 		}
 		// the group target exists only for members; the card
 		// below is the way in
-		if g, members, err := s.Store.GroupOf(r.Context(), a.ID); err == nil {
+		data["GroupEnabled"] = s.groupEnabled()
+		if g, members, err := s.Store.GroupOf(r.Context(), a.ID); s.groupEnabled() && err == nil {
 			data["InGroup"] = true
 			data["GroupMembers"] = len(members)
+			data["GroupSources"] = pipeline.GroupSourceCount(members)
 			data["GroupOwner"] = g.OwnerAccountID == a.ID
-			data["GroupEstimate"] = groupEstimate(len(members))
+			data["GroupEstimate"] = groupEstimate(pipeline.GroupSourceCount(members))
 		} else if target == store.TargetGroup {
 			target = store.TargetHTL
 		}
@@ -402,7 +405,7 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 				// both takes two slots: with one left it cannot start
 				data["BothBlocked"] = target == store.TargetBoth && q.Left < 2
 				data["BothOneLeft"] = target == store.TargetBoth && q.Left == 1
-				if n, ok := data["GroupMembers"].(int); ok && target == store.TargetGroup {
+				if n, ok := data["GroupSources"].(int); ok && target == store.TargetGroup {
 					data["GroupBlocked"] = q.Left < n
 				}
 			}
@@ -450,6 +453,19 @@ func targetTag(target string) string {
 	return ""
 }
 
+// targetTagOf is targetTag with the sources in view: a group
+// summary that read a local timeline says so in the list.
+func targetTagOf(target string, sources []pipeline.SourceStat) string {
+	if target == store.TargetGroup {
+		for _, ss := range sources {
+			if ss.Kind == store.SourceLTL {
+				return "グループ・ローカル含む"
+			}
+		}
+	}
+	return targetTag(target)
+}
+
 // targetLabel is a run target's label for the summary page's meta list.
 func targetLabel(target string) string {
 	switch target {
@@ -483,7 +499,7 @@ func (s *Server) recent(r *http.Request, a *store.Account) []recentItem {
 		}
 		out = append(out, recentItem{URL: "/s/" + run.PublicID.String, Headline: res.Headline,
 			SinceMs: run.SinceMs, UntilMs: run.UntilMs,
-			Daily: run.PeriodKind == store.PeriodDaily, TargetTag: targetTag(target)})
+			Daily: run.PeriodKind == store.PeriodDaily, TargetTag: targetTagOf(target, res.Sources)})
 	}
 	return out
 }
@@ -648,8 +664,8 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 	if target != store.TargetLTL && target != store.TargetBoth && target != store.TargetGroup {
 		target = store.TargetHTL
 	}
-	if target == store.TargetGroup && !s.allowed(a.Host) {
-		http.Error(w, "このインスタンスでは、あなたのサーバーは許可されていません", http.StatusForbidden)
+	if target == store.TargetGroup && !s.groupEnabled() {
+		http.Error(w, "このサーバーではグループ機能は無効です", http.StatusForbidden)
 		return
 	}
 	run, _, created, err := pipeline.StartActive(r.Context(), s.Store, a, lim, nil, d, until, target)
@@ -913,11 +929,25 @@ func fillTargetView(view *summaryView, run *store.Run) {
 		view.PartialNote = strings.Join(failed, "・") + "の取得に失敗したため、その分は含まれていません(途中まで読めた分は含まれます)。部分的に成功したまとめは、1日の実行回数を返却しません"
 	}
 	if target == store.TargetGroup {
+		// "@a@x（ホーム＋ローカル）・@b@y（ローカル）": each
+		// account with the timelines it brought
 		var accts []string
+		kinds := map[string][]string{}
 		for _, ss := range view.Sources {
-			if ss.Account != "" {
+			if ss.Account == "" {
+				continue
+			}
+			if _, ok := kinds[ss.Account]; !ok {
 				accts = append(accts, ss.Account)
 			}
+			label := "ホーム"
+			if ss.Kind == store.SourceLTL {
+				label = "ローカル"
+			}
+			kinds[ss.Account] = append(kinds[ss.Account], label)
+		}
+		for i, acct := range accts {
+			accts[i] = acct + "（" + strings.Join(kinds[acct], "＋") + "）"
 		}
 		view.GroupMembers = strings.Join(accts, "・")
 	}

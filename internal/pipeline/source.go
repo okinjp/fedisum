@@ -17,8 +17,9 @@ import (
 )
 
 // A run reads one or more sources (sourceSpec): both is one account's
-// home and local timelines, a group is several accounts' home
-// timelines, and a single-target run is the one-source case. Fetching
+// home and local timelines, a group is several accounts' chosen
+// timelines (each member home / local / both), and a single-target
+// run is the one-source case. Fetching
 // walks the sources in order, one page per step; everything after it
 // (mentions, screening, chunking, map, reduce, finish) is shared:
 //
@@ -37,10 +38,11 @@ func setupErr(msg string) error { return fmt.Errorf("%w: %s", errSetup, msg) }
 
 // sourceSpec is one fetch source of a run.
 type sourceSpec struct {
-	Key       string // unique in the run: "htl" / "ltl" / "acc:<account_id>"
+	Key       string // unique in the run: "htl" / "ltl" / "acc:<account_id>:<kind>"
 	AccountID string
 	Kind      string // store.SourceHTL / store.SourceLTL
-	Label     string // for display: "ホーム" / "ローカル" / "@user@host"
+	Label     string // for display: "ホーム" / "ローカル" / "@user@host（ローカル）"
+	Acct      string // "@user@host" of the source account ("" on single-account specs)
 	Reader    fedi.Reader
 	CacheHost string // author_cache host for #nobot lookups
 	Guarantee int    // allocation minimum (conversation units)
@@ -67,22 +69,39 @@ func (e *Engine) readerFor(acc *store.Account, tok string) (fedi.Reader, error) 
 	return nil, setupErr("unknown api " + acc.API)
 }
 
-// specForAccount builds one account's home-timeline spec for a
-// group run. A token that cannot be had or opened does not fail
-// the run: the spec carries setupErr and fetching records the
-// source as failed (partial success).
-func (e *Engine) specForAccount(ctx context.Context, acc *store.Account) sourceSpec {
-	sp := sourceSpec{Key: "acc:" + acc.ID, AccountID: acc.ID, Kind: store.SourceHTL,
-		Label: "@" + acc.Username + "@" + acc.Host, CacheHost: acc.Host,
+// groupSourceKey is a group source's key: the account and the
+// timeline it reads. (Group runs from before member targets
+// used "acc:<account_id>" for the home timeline; groupSource
+// still reads those rows as recorded.)
+func groupSourceKey(accountID, kind string) string {
+	return "acc:" + accountID + ":" + kind
+}
+
+// kindLabel is a source kind's display word.
+func kindLabel(kind string) string {
+	if kind == store.SourceLTL {
+		return "ローカル"
+	}
+	return "ホーム"
+}
+
+// specForAccount builds one account's timeline spec for a group
+// run, under the given source key. A token that cannot be had
+// or opened does not fail the run: the spec carries setupErr
+// and fetching records the source as failed (partial success).
+func (e *Engine) specForAccount(ctx context.Context, acc *store.Account, key, kind string) sourceSpec {
+	acct := "@" + acc.Username + "@" + acc.Host
+	sp := sourceSpec{Key: key, AccountID: acc.ID, Kind: kind,
+		Label: acct + "（" + kindLabel(kind) + "）", Acct: acct, CacheHost: acc.Host,
 		Guarantee: min(1000, e.Opt.MaxNotes), FetchCap: e.Opt.MaxNotes, acc: acc}
 	tk, err := e.Store.BestToken(ctx, acc.ID)
 	if err != nil {
-		sp.setupErr = "no usable token for " + sp.Label
+		sp.setupErr = "no usable token for " + acct
 		return sp
 	}
 	tok, err := e.Box.Open(tk.TokenEnc)
 	if err != nil {
-		sp.setupErr = "token decrypt failed for " + sp.Label
+		sp.setupErr = "token decrypt failed for " + acct
 		return sp
 	}
 	rd, err := e.readerFor(acc, tok)
@@ -142,8 +161,10 @@ func (e *Engine) source(ctx context.Context, r *store.Run) (*runSource, error) {
 }
 
 // groupSource builds a group run's specs from the run_sources
-// rows it started with (falling back to the current members for
-// a run created without rows), resolving each member account.
+// rows it started with — account and timeline kind as recorded,
+// so a target changed mid-run does not move this run — falling
+// back to the current members' targets for a run created
+// without rows.
 func (e *Engine) groupSource(ctx context.Context, r *store.Run, owner *store.Account) (*runSource, error) {
 	hs := &runSource{e: e, acc: owner}
 	if r.GroupID != "" {
@@ -160,38 +181,35 @@ func (e *Engine) groupSource(ctx context.Context, r *store.Run, owner *store.Acc
 	if err != nil {
 		return nil, err
 	}
-	var accountIDs []string
-	seen := map[string]bool{}
-	for _, rs := range rows {
-		if !seen[rs.AccountID] {
-			seen[rs.AccountID] = true
-			accountIDs = append(accountIDs, rs.AccountID)
-		}
-	}
-	if len(accountIDs) == 0 && hs.group != nil {
+	if len(rows) == 0 && hs.group != nil {
 		members, err := e.Store.GroupMembers(ctx, hs.group.ID)
 		if err != nil {
 			return nil, err
 		}
+		hs.members = members
 		for _, m := range members {
-			accountIDs = append(accountIDs, m.Account.ID)
-			hs.members = append(hs.members, m)
+			for _, kind := range store.MemberSourceKinds(m.Target) {
+				rows = append(rows, store.RunSource{RunID: r.ID,
+					SourceKey: groupSourceKey(m.Account.ID, kind), AccountID: m.Account.ID, Kind: kind})
+			}
 		}
 	}
-	// owner first, then the recorded order
-	sort.SliceStable(accountIDs, func(i, j int) bool {
-		return accountIDs[i] == owner.ID && accountIDs[j] != owner.ID
+	// owner first, then the recorded order (home before local
+	// within an account, as RunSources sorts)
+	sort.SliceStable(rows, func(i, j int) bool {
+		return rows[i].AccountID == owner.ID && rows[j].AccountID != owner.ID
 	})
-	for _, id := range accountIDs {
-		macc := owner
-		if id != owner.ID {
+	accounts := map[string]*store.Account{owner.ID: owner}
+	for _, rs := range rows {
+		macc, ok := accounts[rs.AccountID]
+		if !ok {
 			var err error
-			macc, err = e.Store.GetAccount(ctx, id)
+			macc, err = e.Store.GetAccount(ctx, rs.AccountID)
 			if errors.Is(err, store.ErrNotFound) {
 				// the member unregistered mid-run: that source
 				// fails, the rest go on
-				hs.specs = append(hs.specs, sourceSpec{Key: "acc:" + id, AccountID: id,
-					Kind: store.SourceHTL, Label: "削除されたアカウント",
+				hs.specs = append(hs.specs, sourceSpec{Key: rs.SourceKey, AccountID: rs.AccountID,
+					Kind: rs.Kind, Label: "削除されたアカウント（" + kindLabel(rs.Kind) + "）",
 					Guarantee: min(1000, e.Opt.MaxNotes), FetchCap: e.Opt.MaxNotes,
 					setupErr: "account deleted"})
 				continue
@@ -199,8 +217,9 @@ func (e *Engine) groupSource(ctx context.Context, r *store.Run, owner *store.Acc
 			if err != nil {
 				return nil, err
 			}
+			accounts[rs.AccountID] = macc
 		}
-		hs.specs = append(hs.specs, e.specForAccount(ctx, macc))
+		hs.specs = append(hs.specs, e.specForAccount(ctx, macc, rs.SourceKey, rs.Kind))
 	}
 	if len(hs.specs) == 0 {
 		return nil, setupErr("group run without members")

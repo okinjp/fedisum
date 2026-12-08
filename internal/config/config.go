@@ -48,7 +48,19 @@ type Config struct {
 	// negative = no cap. A group already over the cap keeps
 	// working; only new joins stop. Fetch and summary time grow
 	// with the member count, so the cap is a brake, not a shape.
-	GroupMaxMembers  int   `json:"group_max_members,omitempty"`
+	GroupMaxMembers int `json:"group_max_members,omitempty"`
+	// GroupEnabled turns the group feature (linking several
+	// accounts for a combined summary) on or off for the whole
+	// server. Default true: the feature only ever appears as
+	// an extra card and target, and the mute permission is
+	// asked only on the linking path, so an existing
+	// deployment gains nothing silently. false hides the
+	// group page, target and instant switching, stops group
+	// daily summaries (members' individual ones fire again
+	// and the reservation is released), and refuses new group
+	// runs; existing groups and their summaries stay readable
+	// by their members, so turning it back on restores them.
+	GroupEnabled     *bool `json:"group_enabled,omitempty"`
 	RunsPerDay       int   `json:"runs_per_day"`      // per account, default 3
 	IncludeHome      *bool `json:"include_home"`      // default true (Misskey "home" is public on profiles)
 	IncludeFollowers bool  `json:"include_followers"` // honored only with a local provider
@@ -68,6 +80,12 @@ type Config struct {
 	// base64), keys being rotated out: they still decrypt and verify, but
 	// nothing new is sealed or signed with them (spec §22.3).
 	PreviousKeys [][]byte `json:"-"`
+}
+
+// IsGroupEnabled is group_enabled with its default (true when
+// unset, including hand-built configs).
+func (c *Config) IsGroupEnabled() bool {
+	return c == nil || c.GroupEnabled == nil || *c.GroupEnabled
 }
 
 // SlogLevel is LogLevel as a slog level (info when unset or unknown:
@@ -122,6 +140,10 @@ func load(path string, getenv func(string) string, requireEnv bool) (*Config, er
 	}
 	if c.GroupMaxMembers == 0 {
 		c.GroupMaxMembers = 20
+	}
+	if c.GroupEnabled == nil {
+		t := true
+		c.GroupEnabled = &t
 	}
 	if c.IncludeHome == nil {
 		t := true

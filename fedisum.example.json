@@ -9,6 +9,7 @@
   "max_period_days": 7,
   "runs_per_day": 3,
   "group_max_members": 20,
+  "group_enabled": true,
   "include_home": false,
   "include_followers": false,
   "session_days": 30,

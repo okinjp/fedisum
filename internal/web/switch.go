@@ -38,7 +38,7 @@ func (s *Server) switchData(w http.ResponseWriter, r *http.Request, a *store.Acc
 	// they are not repeated among the device candidates
 	var linked []map[string]string
 	linkedIDs := map[string]bool{}
-	if _, members, err := s.Store.GroupOf(r.Context(), a.ID); err == nil {
+	if _, members, err := s.Store.GroupOf(r.Context(), a.ID); s.groupEnabled() && err == nil {
 		for _, m := range members {
 			if m.Account.ID == a.ID {
 				continue
@@ -106,6 +106,9 @@ func (s *Server) switchRemove(w http.ResponseWriter, r *http.Request) {
 // stays, so switching back is the same one tap. Anyone outside
 // the group is refused — they keep the authorization path.
 func (s *Server) switchInstant(w http.ResponseWriter, r *http.Request) {
+	if s.groupOff(w) {
+		return
+	}
 	a := s.account(r)
 	if a == nil {
 		http.Redirect(w, r, "/", http.StatusSeeOther)

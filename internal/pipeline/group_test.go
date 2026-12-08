@@ -236,3 +236,145 @@ func TestGroupDaily(t *testing.T) {
 		t.Fatalf("next day queued %d (%v), want group (alice alone) + bob individual", n, err)
 	}
 }
+
+// Per-member targets: alice brings home+local, bob local only.
+// Three sources, three slots, each source its own guarantee;
+// alice's URI-less post seen through both her timelines is one
+// note with both attributions, and mentions stay per account.
+func TestGroupMemberTargets(t *testing.T) {
+	e, f2, _ := groupEnv(t, envOpt{})
+	if err := e.st.SetGroupMemberTarget(e.ctx, "grp1", e.accID, store.TargetBoth); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SetGroupMemberTarget(e.ctx, "grp1", "acc2", store.TargetLTL); err != nil {
+		t.Fatal(err)
+	}
+	shared := note("s0001", time.Minute, "carol", "アリスのホームとローカルに出る話題です", "public")
+	e.f.tl = []map[string]any{shared, note("a0001", 2*time.Minute, "dave", "アリスのホームの話題です", "public")}
+	e.f.ltl = []map[string]any{shared, note("a0002", 3*time.Minute, "erin", "アリスのローカルの話題です", "public")}
+	f2.tl = []map[string]any{note("b0001", time.Minute, "frank", "ボブのホームは対象外の話題です", "public")}
+	f2.ltl = []map[string]any{note("b0002", 2*time.Minute, "grace", "ボブのローカルの話題です", "public")}
+	e.f.mentions = []map[string]any{note("m0001", time.Minute, "carol", "@alice 聞きたいことがあります", "public")}
+	f2.mentions = []map[string]any{note("m0002", time.Minute, "dave", "@bob 聞きたいことがあります", "public")}
+
+	run := startGroup(t, e, 0)
+	acc, _ := e.st.GetAccount(e.ctx, e.accID)
+	owner := store.OwnerKey(e.host, acc.RemoteUserID)
+	if u, _, _ := e.st.QuotaUsage(e.ctx, owner, 10); u != 3 {
+		t.Errorf("used %d, want 3 (one slot per source)", u)
+	}
+	r := e.drive(run.ID, true)
+	if r.State != store.StateDone {
+		t.Fatalf("state %s err %s", r.State, r.Error.String)
+	}
+	res := result(t, r)
+	if len(res.Sources) != 3 {
+		t.Fatalf("sources %+v, want 3", res.Sources)
+	}
+	kinds := map[string]string{}
+	for _, ss := range res.Sources {
+		kinds[ss.Key] = ss.Kind
+		if ss.Guarantee <= 0 || ss.Failed {
+			t.Errorf("source %+v", ss)
+		}
+	}
+	if kinds["acc:"+e.accID+":htl"] != "htl" || kinds["acc:"+e.accID+":ltl"] != "ltl" || kinds["acc:acc2:ltl"] != "ltl" {
+		t.Errorf("source kinds %v", kinds)
+	}
+	// 5 sightings: alice's shared post merged once, bob's home
+	// not read, 4 summarized
+	if res.Stats.Fetched != 5 || res.Stats.Deduped != 1 || res.Stats.Summarized != 4 {
+		t.Errorf("stats %+v", res.Stats)
+	}
+	if len(res.MentionGroups) != 2 || len(res.Mentions) != 2 {
+		t.Errorf("mention groups %+v flat %d, want one frame per account", res.MentionGroups, len(res.Mentions))
+	}
+	if f2.calls["/api/notes/timeline"] != 0 || f2.calls["/api/notes/local-timeline"] == 0 {
+		t.Errorf("bob calls %v, want local only", f2.calls)
+	}
+	if len(res.Warnings) != 0 {
+		t.Errorf("warnings %v", res.Warnings)
+	}
+}
+
+// The group daily reservation follows the source count: alice
+// both + bob home is three sources, so two slots are reserved
+// and spent.
+func TestGroupDailySourceWeight(t *testing.T) {
+	e, f2, _ := groupEnv(t, envOpt{})
+	if err := e.st.SetGroupMemberTarget(e.ctx, "grp1", e.accID, store.TargetBoth); err != nil {
+		t.Fatal(err)
+	}
+	e.f.tl = []map[string]any{note("a0001", time.Minute, "dave", "アリス側の話題です", "public")}
+	e.f.ltl = []map[string]any{note("a0002", 2*time.Minute, "erin", "アリスのローカルの話題です", "public")}
+	f2.tl = []map[string]any{note("b0001", time.Minute, "frank", "ボブ側の話題です", "public")}
+	now := base.Add(20 * time.Minute)
+	_ = e.st.SetGroupDailyHour(e.ctx, "grp1", now.Hour())
+	acc, _ := e.st.GetAccount(e.ctx, e.accID)
+	owner := store.OwnerKey(e.host, acc.RemoteUserID)
+	_, members, err := e.st.GroupOf(e.ctx, e.accID)
+	if err != nil || pipeline.GroupSourceCount(members) != 3 {
+		t.Fatalf("members %+v err %v", members, err)
+	}
+	if _, err := e.st.AcquireGroupReserve(e.ctx, "grp1", owner, 5, pipeline.GroupSourceCount(members)-1); err != nil {
+		t.Fatal(err)
+	}
+	if u, _, _ := e.st.QuotaUsage(e.ctx, owner, 5); u != 2 {
+		t.Fatalf("reserved used %d, want 2 (sources-1)", u)
+	}
+	n, err := pipeline.ScheduleDaily(e.ctx, e.st, now, nil, 5, nil)
+	if err != nil || n != 1 {
+		t.Fatalf("queued %d (%v)", n, err)
+	}
+	r, err := e.st.UnfinishedRun(e.ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.drive(r.ID, true)
+	if u, _, _ := e.st.QuotaUsage(e.ctx, owner, 5); u != 2 {
+		t.Errorf("after daily used %d, want 2", u)
+	}
+	res := result(t, mustRun(t, e, r.ID))
+	if len(res.Sources) != 3 {
+		t.Errorf("sources %+v, want 3", res.Sources)
+	}
+}
+
+func mustRun(t *testing.T, e *env, id string) *store.Run {
+	t.Helper()
+	r, err := e.st.GetRun(e.ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// With the group feature off, the group daily does not fire,
+// its reservation is released, and the members' individual
+// daily summaries fire again.
+func TestGroupDailyDisabled(t *testing.T) {
+	e, f2, _ := groupEnv(t, envOpt{})
+	e.f.tl = []map[string]any{note("a0001", time.Minute, "dave", "アリス側の話題です", "public")}
+	f2.tl = []map[string]any{note("b0001", time.Minute, "erin", "ボブ側の話題です", "public")}
+	now := base.Add(20 * time.Minute)
+	_ = e.st.SetDailyHour(e.ctx, e.accID, now.Hour())
+	_ = e.st.SetDailyHour(e.ctx, "acc2", now.Hour())
+	_ = e.st.SetGroupDailyHour(e.ctx, "grp1", now.Hour())
+	acc, _ := e.st.GetAccount(e.ctx, e.accID)
+	owner := store.OwnerKey(e.host, acc.RemoteUserID)
+	if _, err := e.st.AcquireGroupReserve(e.ctx, "grp1", owner, 3, 1); err != nil {
+		t.Fatal(err)
+	}
+	n, err := pipeline.ScheduleDailyGroups(e.ctx, e.st, now, nil, 3, false, nil)
+	if err != nil || n != 2 {
+		t.Fatalf("queued %d (%v), want the two individual daily summaries", n, err)
+	}
+	if u, _, _ := e.st.QuotaUsage(e.ctx, owner, 3); u != 0 {
+		t.Errorf("used %d, want the group reservation released", u)
+	}
+	// the group setting itself is kept for when it returns
+	g, _, err := e.st.GroupOf(e.ctx, e.accID)
+	if err != nil || !g.DailyHour.Valid {
+		t.Errorf("group daily setting lost: %+v err %v", g, err)
+	}
+}

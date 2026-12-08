@@ -260,21 +260,42 @@ const ExcludedDuplicate = "duplicate"
 // URI merges only with the same id from the same source, unless
 // sameServer says every source reads the same server (both: one
 // account's home and local timelines, where a local post often has
-// no URI and the server-local id is the identity). Across servers
-// the same id may be a different post, so group runs pass false.
+// no URI and the server-local id is the identity).
 // It returns the kept notes, their indexes in the input (so the
 // caller can mark the merged-away rows), and how many sightings
 // were merged away. Input order is kept.
 func DedupByURI(notes []NormNote, sameServer bool) (kept []NormNote, keptIdx []int, merged int) {
+	return dedupByURI(notes, func(n NormNote) string {
+		if sameServer {
+			return "\x00id\x00" + n.ID
+		}
+		return "\x00" + strings.Join(n.Sources, "\x00") + "\x00" + n.ID
+	})
+}
+
+// DedupByURIHosts is DedupByURI for sources on several servers
+// (a group whose members each read home / local / both): a
+// URI-less note merges by server-local id within the server its
+// source read from (sourceHost: source key -> host), and by
+// canonical URI across servers. A source with no known host
+// merges only with itself.
+func DedupByURIHosts(notes []NormNote, sourceHost map[string]string) (kept []NormNote, keptIdx []int, merged int) {
+	return dedupByURI(notes, func(n NormNote) string {
+		if len(n.Sources) > 0 {
+			if host := sourceHost[n.Sources[0]]; host != "" {
+				return "\x00host\x00" + host + "\x00" + n.ID
+			}
+		}
+		return "\x00" + strings.Join(n.Sources, "\x00") + "\x00" + n.ID
+	})
+}
+
+func dedupByURI(notes []NormNote, localKey func(NormNote) string) (kept []NormNote, keptIdx []int, merged int) {
 	seen := map[string]int{} // identity -> index in kept
 	for i, n := range notes {
 		key := n.URI
 		if key == "" {
-			if sameServer {
-				key = "\x00id\x00" + n.ID
-			} else {
-				key = "\x00" + strings.Join(n.Sources, "\x00") + "\x00" + n.ID
-			}
+			key = localKey(n)
 		}
 		if j, ok := seen[key]; ok {
 			// keep the first sighting; take the union of attribution,

@@ -35,6 +35,7 @@ func runCheck(path string, strict bool, out io.Writer) int {
 		fmt.Fprintf(out, "max_notes: %d  max_period_days: %d  runs_per_day: %d  session_days: %d\n",
 			cfg.MaxNotes, cfg.MaxPeriodDays, cfg.RunsPerDay, cfg.SessionDays)
 		fmt.Fprintf(out, "log_level: %s\n", cfg.LogLevel)
+		fmt.Fprintf(out, "group_enabled: %v\n", cfg.IsGroupEnabled())
 		if cfg.GroupMaxMembers < 0 {
 			fmt.Fprintln(out, "group_max_members: (no cap)")
 		} else {
