@@ -31,7 +31,7 @@ func TestDailyTargetSetting(t *testing.T) {
 	owner := store.OwnerKey(a.Host, a.RemoteUserID)
 	body := e.do("GET", "/", nil, nil, c).Body.String()
 	for _, want := range []string{`name="daily_target" value="htl" checked`, `name="daily_target" value="ltl"`,
-		`name="daily_target" value="both"`, "無料分に加えて1回分を使います", "あらかじめ確保"} {
+		`name="daily_target" value="both"`, "設定時から手動1回分を確保し、実行時に使用します"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("daily card lacks %q", want)
 		}
