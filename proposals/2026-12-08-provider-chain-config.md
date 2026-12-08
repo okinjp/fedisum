@@ -60,7 +60,7 @@ fedisum のチェーンは「並び順に試し、429・401/403・モデル消�
    "json_mode": true, "reasoning_effort": "low", "use_when_wait_over_sec": 900,
    "max_input_tokens": 12000, "max_output_tokens": 3000, "timeout_sec": 180},
 
-  {"name": "cf-gemma", "base_url": "https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1",
+  {"name": "cf-gemma", "base_url": "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/ai/v1",
    "model": "@cf/google/gemma-4-26b-a4b-it", "api_key_env": "CF_API_TOKEN",
    "json_mode": true, "reasoning_effort": "off",
    "extra_body": {"chat_template_kwargs": {"enable_thinking": false}},
@@ -146,7 +146,7 @@ check が通ることを確認済み。402 は 401/403 と同じく1日停止+�
 - 控え全部に門(ng-ds / ch-gemma は120秒、syn-oss / or-ds / cf-gemma /
   groq-qwen / mistral-14b は600秒)、syn-oss は or-ds より前
 - 全件 `no_training: true`(決定 2026-12-08)
-- cf-gemma の `<ACCOUNT_ID>` は自分の Cloudflare アカウント ID に置き換える
+- cf-gemma のアカウント ID は環境変数 `CLOUDFLARE_ACCOUNT_ID` で渡す(`base_url` の `${VAR}` 展開、ブランチ `tenpu/config-env-expand`。main 合流はおき判断待ち)
 - キーは環境変数で渡す。OpenRouter のキーは月上限 $1 を付ける前提
 - 前提改修(`extra_body`、402 の1日停止、backlog 推定)は main 合流済み
 - `fedisum check` で通ることを確認済み(2026-12-08)。rpm/tpm 無しの
