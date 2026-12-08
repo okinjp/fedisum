@@ -3,7 +3,7 @@
 {{with .Notice}}<div class="card notice" role="status"><p>{{.}}</p></div>{{end}}
 {{with .Error}}<div class="card"><p class="err" role="alert">{{.}}</p></div>{{end}}
 <div class="card">
-<p class="muted">自分の複数アカウントを紐付けると、アカウントごとに選んだタイムライン(ホーム / ローカル / ホーム＋ローカル)を合わせた「グループ」のまとめを作れます。別サーバーのアカウント同士なら、それぞれのローカルも合わせられます。まとめはメンバー全員が見られます。お知らせのダイレクト投稿は主アカウントへ送ります。</p>
+<p class="muted">自分の複数アカウントを紐付けると、アカウントごとに選んだタイムライン(ホーム / ローカル / ホーム＋ローカル)を合わせた「グループ」のまとめを作れます。まとめはメンバー全員が見られます。お知らせのダイレクト投稿は主アカウントへ送ります。</p>
 {{if .InGroup}}
 <p>メンバーと対象:</p>
 {{if .Owner}}<form method="post" action="/group/member-targets">
@@ -19,7 +19,7 @@
 </ul>
 <button{{if frozen}} disabled{{end}}>対象を保存</button>
 </form>
-<p class="muted">対象はタイムラインごとに1日の実行回数を1回分使います(今は合計{{.Sources}}回分、主アカウントの回数で数えます)。毎日のまとめが有効な間は、対象を増やす変更はその分をあらかじめ確保します。</p>
+<p class="muted">対象はタイムラインごとに1日の実行回数を1回分使います(今は合計{{.Sources}}回分)。毎日のまとめが有効な間は、対象を増やす変更はその分をあらかじめ確保します。</p>
 {{else}}<ul class="devs">{{range .Members}}
 <li><div class="dv"><span class="name">{{.Acct}}</span>{{if .Owner}} <span class="tag">主アカウント</span>{{end}}{{if .Self}} <span class="tag">ログイン中</span>{{end}}
 <br><span class="muted">対象: {{if eq .Target "ltl"}}ローカル{{else if eq .Target "both"}}ホーム＋ローカル{{else}}ホーム{{end}}</span>
@@ -40,7 +40,7 @@
 <label class="host"><span>追加する自分のアカウント(再認可はそのアカウント)</span> <input name="host" placeholder="@user@host" required autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="email"></label>
 <button class="pri"{{if frozen}} disabled{{end}}>認可へ進む</button>
 </form>
-<p class="muted">認可画面では、通常のログインの読み取り権限に加えて「ミュート一覧の読み取り」を求めます。グループのまとめでは、どのアカウントでミュートした人も全アカウント分から除くためです。ミュート一覧はまとめのたびに読み、保存しません。ワードミュートは対象外です。認可が終わると、今のアカウントでログインしたままこの画面に戻ります。</p>
+<p class="muted">認可画面では、通常のログインの読み取り権限に加えて「ミュート一覧の読み取り」を求めます。どのアカウントでミュートした人も全アカウント分から除くためです。ミュート一覧はまとめのたびに読み、保存しません。ワードミュートは対象外です。認可が終わると、今のアカウントでログインしたままこの画面に戻ります。</p>
 </div>
 {{if .InGroup}}
 <div class="card">

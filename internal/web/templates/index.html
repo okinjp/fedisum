@@ -11,7 +11,7 @@
 <form method="post" action="/logout" class="end"><button>ログアウト</button></form></div>
 {{else}}<p>対象: <span class="seg"><a href="/?target=htl"{{if eq .Target "htl"}} class="on"{{end}}>ホーム</a><a href="/?target=ltl"{{if eq .Target "ltl"}} class="on"{{end}}>ローカル</a><a href="/?target=both"{{if eq .Target "both"}} class="on"{{end}}>ホーム＋ローカル</a>{{if .InGroup}}<a href="/?target=group"{{if eq .Target "group"}} class="on"{{end}}>グループ</a>{{end}}</span></p>
 {{if eq .Target "both"}}<p class="muted">ホーム＋ローカルは、1日の実行回数を2回分使います。{{if .BothOneLeft}}あと1回分しか残っていないため、ホーム＋ローカルは選べません。{{end}}</p>{{end}}
-{{if eq .Target "group"}}<p class="muted">グループは{{.GroupMembers}}アカウントの対象タイムライン{{.GroupSources}}件分を合わせ、1日の実行回数を{{.GroupSources}}回分使います(主アカウントの回数で数えます。対象はグループ画面でアカウントごとに選べます)。{{.GroupEstimate}}{{if .GroupBlocked}}残り回数が足りないため、グループは選べません。{{end}}</p>{{end}}
+{{if eq .Target "group"}}<p class="muted">グループは{{.GroupMembers}}アカウントの対象タイムライン{{.GroupSources}}件分を合わせ、1日の実行回数を{{.GroupSources}}回分使います(対象はグループ画面でアカウントごとに選べます)。{{.GroupEstimate}}{{if .GroupBlocked}}残り回数が足りないため、グループは選べません。{{end}}</p>{{end}}
 <div class="row"><form method="post" action="/run"><input type="hidden" name="target" value="{{.Target}}"><button class="pri"{{if frozen}} disabled{{else if .BothBlocked}} disabled{{else if .GroupBlocked}} disabled{{else if .Quota}}{{if not .Quota.Left}} disabled{{end}}{{end}}>{{if or (eq .Target "htl") (eq .Target "group")}}前回以降をまとめる{{else}}直近24時間をまとめる{{end}}</button></form>
 <form method="get" action="/switch" class="end"><button{{if frozen}} disabled{{end}}>切り替え</button></form>
 <form method="post" action="/logout"><button>ログアウト</button></form></div>{{end}}

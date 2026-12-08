@@ -152,7 +152,7 @@ func (s *Server) groupPage(w http.ResponseWriter, r *http.Request) {
 		view.Error = "残り回数が足りないため、対象を変更できませんでした(今の設定のままです)。毎日のまとめの確保分が増える変更は、回数が戻ってから選び直してください。"
 	}
 	if cap := s.groupMaxMembers(); cap > 0 {
-		view.CapNote = fmt.Sprintf("1グループは最大%dアカウントまでです(運用設定)。", cap)
+		view.CapNote = fmt.Sprintf("1グループは最大%dアカウントまでです。", cap)
 	}
 	g, members, err := s.Store.GroupOf(r.Context(), a.ID)
 	if err == nil {
