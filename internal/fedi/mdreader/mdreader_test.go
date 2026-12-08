@@ -40,7 +40,7 @@ func TestHomePaging(t *testing.T) {
 		}
 	})
 	r := New(c)
-	p, err := r.Home(context.Background(), "")
+	p, err := r.Timeline(context.Background(), "htl", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestHomePaging(t *testing.T) {
 	if p.Items[0].Note == nil || p.Items[1].Note == nil || p.Items[1].Note.Vis != "limited" || p.Items[2].Note != nil || p.Items[2].CreatedMs == 0 {
 		t.Errorf("items %+v %+v %+v", p.Items[0], p.Items[1], p.Items[2])
 	}
-	p, err = r.Home(context.Background(), "9")
+	p, err = r.Timeline(context.Background(), "htl", "9")
 	if err != nil || !p.Last || p.Items[0].Note.Vis != "login" {
 		t.Fatalf("%v %+v", err, p)
 	}
@@ -163,17 +163,17 @@ func TestErrors(t *testing.T) {
 		fmt.Fprint(w, `{"error":"x"}`)
 	})
 	r := New(c)
-	_, err := r.Home(context.Background(), "")
+	_, err := r.Timeline(context.Background(), "htl", "")
 	if d, ok := fedi.RetryAfter(err); !ok || d < 80*time.Second || d > 91*time.Second {
 		t.Errorf("429: %v %v", d, ok)
 	}
 	code = 401
-	_, err = r.Home(context.Background(), "")
+	_, err = r.Timeline(context.Background(), "htl", "")
 	if !fedi.IsTokenRevoked(err) {
 		t.Errorf("401: %v", err)
 	}
 	code = 403
-	_, err = r.Home(context.Background(), "")
+	_, err = r.Timeline(context.Background(), "htl", "")
 	if !fedi.IsAuthError(err) || fedi.IsTokenRevoked(err) {
 		t.Errorf("403: %v", err)
 	}

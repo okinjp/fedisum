@@ -28,6 +28,15 @@ type Run struct {
 	// NoQuota: not counted in runs_per_day (daily summaries). Only read
 	// when the run is created; not stored.
 	NoQuota bool
+	// Weight is how many daily-cap slots the run takes (run_quota.weight):
+	// the source count (both = 2, a group of N = N). 0 at creation means
+	// 1, or 0 with NoQuota. Only read when the run is created.
+	Weight int
+	// Target is what the run summarizes: TargetHTL / TargetLTL /
+	// TargetBoth / TargetGroup ("" = htl).
+	Target string
+	// GroupID is the group of a group run ("" otherwise).
+	GroupID string
 
 	// Bot-triggered runs reply to the mention instead of sending a notification.
 	TriggerKind string // "web", "bot" or "daily"
@@ -77,14 +86,14 @@ const (
 // OwnerKey builds the per-user key.
 func OwnerKey(host, userID string) string { return strings.ToLower(host) + "/" + userID }
 
-const runCols = `id,account_id,since_ms,until_ms,state,` + "`cursor`" + `,next_ms,attempts,error,public_id,stats_json,result_json,created_ms,trigger_kind,reply_note_id,reply_user_id,reply_acct,owner_key,dm_state,notice,lang,period_kind,finished_ms,feed_short`
+const runCols = `id,account_id,since_ms,until_ms,state,` + "`cursor`" + `,next_ms,attempts,error,public_id,stats_json,result_json,created_ms,trigger_kind,reply_note_id,reply_user_id,reply_acct,owner_key,dm_state,notice,lang,period_kind,finished_ms,feed_short,target,group_id`
 
 func scanRun(sc interface{ Scan(...any) error }) (*Run, error) {
 	var r Run
-	var owner, dm, notice, lang, pk sql.NullString
+	var owner, dm, notice, lang, pk, target, group sql.NullString
 	var fin sql.NullInt64
 	var short int
-	err := sc.Scan(&r.ID, &r.AccountID, &r.SinceMs, &r.UntilMs, &r.State, &r.Cursor, &r.NextMs, &r.Attempts, &r.Error, &r.PublicID, &r.StatsJSON, &r.ResultJSON, &r.CreatedMs, &r.TriggerKind, &r.ReplyNoteID, &r.ReplyUserID, &r.ReplyAcct, &owner, &dm, &notice, &lang, &pk, &fin, &short)
+	err := sc.Scan(&r.ID, &r.AccountID, &r.SinceMs, &r.UntilMs, &r.State, &r.Cursor, &r.NextMs, &r.Attempts, &r.Error, &r.PublicID, &r.StatsJSON, &r.ResultJSON, &r.CreatedMs, &r.TriggerKind, &r.ReplyNoteID, &r.ReplyUserID, &r.ReplyAcct, &owner, &dm, &notice, &lang, &pk, &fin, &short, &target, &group)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -94,6 +103,10 @@ func scanRun(sc interface{ Scan(...any) error }) (*Run, error) {
 	r.OwnerKey, r.DMState, r.Notice, r.Lang, r.PeriodKind = owner.String, dm.String, notice.String, lang.String, pk.String
 	r.FinishedMs = fin.Int64
 	r.FeedShort = short != 0
+	r.Target, r.GroupID = target.String, group.String
+	if r.Target == "" {
+		r.Target = TargetHTL
+	}
 	return &r, nil
 }
 
@@ -108,6 +121,20 @@ func (r *Run) defaults() {
 	if r.TriggerKind == "" {
 		r.TriggerKind = "web"
 	}
+	if r.Target == "" {
+		r.Target = TargetHTL
+	}
+}
+
+// weight is the run's daily-cap weight at creation (see Run.Weight).
+func (r *Run) weight() int {
+	if r.Weight > 0 {
+		return r.Weight
+	}
+	if r.NoQuota {
+		return 0
+	}
+	return 1
 }
 
 type execer interface {
@@ -120,7 +147,7 @@ type execer interface {
 func (s *Store) insertRun(ctx context.Context, x execer, r Run, activeKey any) error {
 	now := Now()
 	res, err := x.ExecContext(ctx, s.insertRunSQL(),
-		r.ID, r.AccountID, r.SinceMs, r.UntilMs, StateQueued, now, now, now, r.TriggerKind, r.ReplyNoteID, r.ReplyUserID, r.ReplyAcct, nullStr(r.OwnerKey), activeKey, nullStr(r.Lang), nullStr(r.PeriodKind))
+		r.ID, r.AccountID, r.SinceMs, r.UntilMs, StateQueued, now, now, now, r.TriggerKind, r.ReplyNoteID, r.ReplyUserID, r.ReplyAcct, nullStr(r.OwnerKey), activeKey, nullStr(r.Lang), nullStr(r.PeriodKind), r.Target, nullStr(r.GroupID))
 	if err != nil {
 		return err
 	}
@@ -137,7 +164,18 @@ func (s *Store) insertRun(ctx context.Context, x execer, r Run, activeKey any) e
 // while the server is frozen.
 func (s *Store) CreateRun(ctx context.Context, r Run) error {
 	r.defaults()
-	return s.insertRun(ctx, s.DB, r, nil)
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := s.insertRun(ctx, tx, r, nil); err != nil {
+		return err
+	}
+	if err := s.ensureRunSources(ctx, tx, sourceRowsFor(r)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ErrLimit is returned when a user's daily run cap is reached.
@@ -233,30 +271,32 @@ func (s *Store) createRunOnce(ctx context.Context, r Run, limit int) (*Run, bool
 	if !errors.Is(err, ErrNotFound) {
 		return nil, false, err
 	}
-	if limit > 0 && !r.NoQuota {
-		var n int
-		since := now - QuotaWindow.Milliseconds()
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM run_quota WHERE owner_key=? AND counted=1 AND created_ms>=?`, r.OwnerKey, since).Scan(&n); err != nil {
+	if limit > 0 && r.weight() > 0 {
+		used, err := quotaUsed(ctx, tx, r.OwnerKey, now-QuotaWindow.Milliseconds())
+		if err != nil {
 			return nil, false, err
 		}
-		if n >= limit {
-			// a slot frees when the (n-limit+1)-th oldest counted start leaves the window
-			var oldest int64
-			if err := tx.QueryRowContext(ctx, `SELECT created_ms FROM run_quota WHERE owner_key=? AND counted=1 AND created_ms>=? ORDER BY created_ms LIMIT 1 OFFSET ?`,
-				r.OwnerKey, since, n-limit).Scan(&oldest); err != nil {
+		if used+r.weight() > limit {
+			// slots free as the oldest counted starts leave the window;
+			// the run fits once used+weight-limit of weight has left
+			next, err := quotaNextMs(ctx, tx, r.OwnerKey, now-QuotaWindow.Milliseconds(), used+r.weight()-limit)
+			if err != nil {
 				return nil, false, err
 			}
-			return nil, false, &LimitError{NextMs: oldest + QuotaWindow.Milliseconds(), Limit: limit}
+			return nil, false, &LimitError{NextMs: next, Limit: limit}
 		}
 	}
 	if err := s.insertRun(ctx, tx, r, r.OwnerKey); err != nil {
 		return nil, false, err
 	}
-	counted := 1
-	if r.NoQuota {
-		counted = 0
+	counted := 0
+	if r.weight() > 0 {
+		counted = 1
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO run_quota(run_id,owner_key,created_ms,counted) VALUES(?,?,?,?)`, r.ID, r.OwnerKey, now, counted); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO run_quota(run_id,owner_key,created_ms,counted,weight,kind) VALUES(?,?,?,?,?,?)`, r.ID, r.OwnerKey, now, counted, r.weight(), QuotaRun); err != nil {
+		return nil, false, err
+	}
+	if err := s.ensureRunSources(ctx, tx, sourceRowsFor(r)); err != nil {
 		return nil, false, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -379,7 +419,7 @@ func finished(ctx context.Context, x execer, id, state string) error {
 		return err
 	}
 	if state == StateFailed {
-		if _, err := x.ExecContext(ctx, `UPDATE run_quota SET counted=0 WHERE run_id=?`, id); err != nil {
+		if _, err := x.ExecContext(ctx, `UPDATE run_quota SET counted=0, weight=0 WHERE run_id=?`, id); err != nil {
 			return err
 		}
 	}
@@ -476,7 +516,7 @@ func (s *Store) FinishRun(ctx context.Context, id, publicID, statsJSON, resultJS
 		return err
 	}
 	if uncount {
-		if _, err := tx.ExecContext(ctx, `UPDATE run_quota SET counted=0 WHERE run_id=?`, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE run_quota SET counted=0, weight=0 WHERE run_id=?`, id); err != nil {
 			return err
 		}
 	}
@@ -675,18 +715,58 @@ func (s *Store) QuotaUsage(ctx context.Context, ownerKey string, limit int) (use
 // QuotaUsageAt is QuotaUsage as of nowMs.
 func (s *Store) QuotaUsageAt(ctx context.Context, ownerKey string, limit int, nowMs int64) (used int, nextMs int64, err error) {
 	since := nowMs - QuotaWindow.Milliseconds()
-	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM run_quota WHERE owner_key=? AND counted=1 AND created_ms>=?`, ownerKey, since).Scan(&used); err != nil {
+	used, err = quotaUsed(ctx, s.DB, ownerKey, since)
+	if err != nil {
 		return 0, 0, err
 	}
 	if limit > 0 && used >= limit {
-		var oldest int64
-		if err := s.DB.QueryRowContext(ctx, `SELECT created_ms FROM run_quota WHERE owner_key=? AND counted=1 AND created_ms>=? ORDER BY created_ms LIMIT 1 OFFSET ?`,
-			ownerKey, since, used-limit).Scan(&oldest); err != nil {
+		nextMs, err = quotaNextMs(ctx, s.DB, ownerKey, since, used-limit+1)
+		if err != nil {
 			return 0, 0, err
 		}
-		nextMs = oldest + QuotaWindow.Milliseconds()
 	}
 	return used, nextMs, nil
+}
+
+// querier is the read side of DB and Tx, for the quota helpers.
+type querier interface {
+	QueryContext(ctx context.Context, q string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row
+}
+
+// quotaUsed is the owner's counted weight (runs and reservations) at or
+// after sinceMs.
+func quotaUsed(ctx context.Context, q querier, ownerKey string, sinceMs int64) (int, error) {
+	var used sql.NullInt64
+	err := q.QueryRowContext(ctx, `SELECT SUM(weight) FROM run_quota WHERE owner_key=? AND weight>0 AND created_ms>=?`, ownerKey, sinceMs).Scan(&used)
+	return int(used.Int64), err
+}
+
+// quotaNextMs is when need weight of the owner's counted starts has
+// left the window: the created_ms of the oldest row at which the
+// cumulative weight reaches need, plus the window.
+func quotaNextMs(ctx context.Context, q querier, ownerKey string, sinceMs int64, need int) (int64, error) {
+	rows, err := q.QueryContext(ctx, `SELECT created_ms, weight FROM run_quota WHERE owner_key=? AND weight>0 AND created_ms>=? ORDER BY created_ms, run_id`, ownerKey, sinceMs)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	cum := 0
+	for rows.Next() {
+		var ms int64
+		var w int
+		if err := rows.Scan(&ms, &w); err != nil {
+			return 0, err
+		}
+		cum += w
+		if cum >= need {
+			return ms + QuotaWindow.Milliseconds(), rows.Err()
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	return sinceMs + QuotaWindow.Milliseconds(), nil
 }
 
 // MarkFeedShort records that the run's home timeline ended before the

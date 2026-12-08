@@ -132,7 +132,7 @@ func (d Dialect) approxRowsArgs(table string) []any {
 }
 
 // StatusTables are the tables fedisum status sizes.
-var StatusTables = []string{"accounts", "account_tokens", "api_tokens", "runs", "run_notes", "run_chunks", "run_quota", "bot_seen", "web_sessions", "token_revocations"}
+var StatusTables = []string{"accounts", "account_tokens", "api_tokens", "runs", "run_sources", "run_notes", "run_chunks", "run_quota", "bot_seen", "web_sessions", "token_revocations"}
 
 func isSchemaTable(t string) bool {
 	for _, x := range exportTables {
@@ -339,7 +339,7 @@ func (s *Store) RunNoteCounts(ctx context.Context, runID string) (byKind map[str
 // (known=false: no run_quota row).
 func (s *Store) RunCounted(ctx context.Context, runID string) (counted, known bool, err error) {
 	var c int
-	err = s.DB.QueryRowContext(ctx, `SELECT counted FROM run_quota WHERE run_id=?`, runID).Scan(&c)
+	err = s.DB.QueryRowContext(ctx, `SELECT weight FROM run_quota WHERE run_id=?`, runID).Scan(&c)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, false, nil
 	}
@@ -349,7 +349,7 @@ func (s *Store) RunCounted(ctx context.Context, runID string) (counted, known bo
 // QuotaOwners counts, per owner key, the counted runs started at or after
 // sinceMs (through run_quota_created).
 func (s *Store) QuotaOwners(ctx context.Context, sinceMs int64) (map[string]int, error) {
-	return s.countBy(ctx, `SELECT owner_key, COUNT(*) FROM run_quota WHERE created_ms >= ? AND counted=1 GROUP BY owner_key`, sinceMs)
+	return s.countBy(ctx, `SELECT owner_key, SUM(weight) FROM run_quota WHERE created_ms >= ? AND weight>0 GROUP BY owner_key`, sinceMs)
 }
 
 // ---- owners ----

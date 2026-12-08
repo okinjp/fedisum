@@ -86,18 +86,21 @@ CREATE TABLE IF NOT EXISTS runs (
   period_kind VARCHAR(12),
   finished_ms BIGINT,
   feed_short SMALLINT NOT NULL DEFAULT 0,
+  target VARCHAR(8) NOT NULL DEFAULT 'htl',
+  group_id VARCHAR(32),
   created_ms BIGINT NOT NULL,
   updated_ms BIGINT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS run_notes (
   run_id VARCHAR(32) NOT NULL,
+  source_key VARCHAR(64) NOT NULL DEFAULT '',
   note_id VARCHAR(32) NOT NULL,
   kind VARCHAR(8) NOT NULL,
   created_ms BIGINT NOT NULL,
   author_id VARCHAR(32) NOT NULL,
   norm_json {text} NOT NULL,
   excluded VARCHAR(16),
-  PRIMARY KEY (run_id, note_id, kind)
+  PRIMARY KEY (run_id, source_key, note_id, kind)
 );
 CREATE TABLE IF NOT EXISTS run_chunks (
   run_id VARCHAR(32) NOT NULL,
@@ -132,7 +135,9 @@ CREATE TABLE IF NOT EXISTS run_quota (
   run_id VARCHAR(32) PRIMARY KEY,
   owner_key VARCHAR(300) NOT NULL,
   created_ms BIGINT NOT NULL,
-  counted SMALLINT NOT NULL
+  counted SMALLINT NOT NULL,
+  weight INT NOT NULL DEFAULT 0,
+  kind VARCHAR(8) NOT NULL DEFAULT 'run'
 );
 CREATE TABLE IF NOT EXISTS web_sessions (
   id VARCHAR(64) PRIMARY KEY,
@@ -141,7 +146,7 @@ CREATE TABLE IF NOT EXISTS web_sessions (
   created_ms BIGINT NOT NULL,
   expires_ms BIGINT NOT NULL
 );
-` + tokensDDL + apiTokensDDL
+` + tokensDDL + apiTokensDDL + sourcesDDL
 
 // migrations upgrade databases created by older versions. Each probe is a
 // query that fails while the change is missing; the statements are plain
@@ -514,7 +519,10 @@ func (s *Store) SetLastUntil(ctx context.Context, accountID string, ms int64) er
 // ---- Run notes ----
 
 type RunNote struct {
-	NoteID    string
+	NoteID string
+	// SourceKey is the fetch source the note came from ("htl" / "ltl" /
+	// "acc:<account_id>"); "" for mentions.
+	SourceKey string
 	Kind      string // "tl" or "mention"
 	CreatedMs int64
 	AuthorID  string
@@ -536,26 +544,28 @@ func (s *Store) PutNotes(ctx context.Context, runID string, notes []RunNote) err
 		return err
 	}
 	for _, n := range notes {
-		if _, err := st.ExecContext(ctx, runID, n.NoteID, n.Kind, n.CreatedMs, n.AuthorID, n.NormJSON); err != nil {
+		if _, err := st.ExecContext(ctx, runID, n.SourceKey, n.NoteID, n.Kind, n.CreatedMs, n.AuthorID, n.NormJSON); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
 }
 
-// NotesByID returns the stored notes of the run with the given ids.
-func (s *Store) NotesByID(ctx context.Context, runID, kind string, ids []string) (map[string]RunNote, error) {
+// NotesByID returns the stored notes of the run and source with the
+// given ids (ids are only unique within one source: another server's
+// note may carry the same id).
+func (s *Store) NotesByID(ctx context.Context, runID, sourceKey, kind string, ids []string) (map[string]RunNote, error) {
 	out := map[string]RunNote{}
 	for len(ids) > 0 {
 		n := len(ids)
 		if n > 200 {
 			n = 200
 		}
-		args := []any{runID, kind}
+		args := []any{runID, sourceKey, kind}
 		for _, id := range ids[:n] {
 			args = append(args, id)
 		}
-		q := `SELECT note_id,kind,created_ms,author_id,norm_json,excluded FROM run_notes WHERE run_id=? AND kind=? AND note_id IN (` +
+		q := `SELECT source_key,note_id,kind,created_ms,author_id,norm_json,excluded FROM run_notes WHERE run_id=? AND source_key=? AND kind=? AND note_id IN (` +
 			strings.TrimSuffix(strings.Repeat("?,", n), ",") + `)`
 		rows, err := s.DB.QueryContext(ctx, q, args...)
 		if err != nil {
@@ -563,7 +573,7 @@ func (s *Store) NotesByID(ctx context.Context, runID, kind string, ids []string)
 		}
 		for rows.Next() {
 			var r RunNote
-			if err := rows.Scan(&r.NoteID, &r.Kind, &r.CreatedMs, &r.AuthorID, &r.NormJSON, &r.Excluded); err != nil {
+			if err := rows.Scan(&r.SourceKey, &r.NoteID, &r.Kind, &r.CreatedMs, &r.AuthorID, &r.NormJSON, &r.Excluded); err != nil {
 				rows.Close()
 				return nil, err
 			}
@@ -622,8 +632,24 @@ func (s *Store) CountNotes(ctx context.Context, runID, kind string) (int, error)
 	return n, err
 }
 
+// CountSourceNotes counts the run's timeline notes from one source.
+func (s *Store) CountSourceNotes(ctx context.Context, runID, sourceKey string) (int, error) {
+	var n int
+	err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM run_notes WHERE run_id=? AND source_key=? AND kind='tl'`, runID, sourceKey).Scan(&n)
+	return n, err
+}
+
+// MinSourceNoteMs is the oldest timeline-entry time of the run's notes
+// from one source (false when it has none): where a feed that ended
+// inside the period reached back to.
+func (s *Store) MinSourceNoteMs(ctx context.Context, runID, sourceKey string) (int64, bool, error) {
+	var ms sql.NullInt64
+	err := s.DB.QueryRowContext(ctx, `SELECT MIN(created_ms) FROM run_notes WHERE run_id=? AND source_key=? AND kind='tl'`, runID, sourceKey).Scan(&ms)
+	return ms.Int64, ms.Valid, err
+}
+
 func (s *Store) Notes(ctx context.Context, runID, kind string) ([]RunNote, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT note_id,kind,created_ms,author_id,norm_json,excluded FROM run_notes WHERE run_id=? AND kind=? ORDER BY created_ms`, runID, kind)
+	rows, err := s.DB.QueryContext(ctx, `SELECT source_key,note_id,kind,created_ms,author_id,norm_json,excluded FROM run_notes WHERE run_id=? AND kind=? ORDER BY created_ms`, runID, kind)
 	if err != nil {
 		return nil, err
 	}
@@ -631,7 +657,7 @@ func (s *Store) Notes(ctx context.Context, runID, kind string) ([]RunNote, error
 	var out []RunNote
 	for rows.Next() {
 		var n RunNote
-		if err := rows.Scan(&n.NoteID, &n.Kind, &n.CreatedMs, &n.AuthorID, &n.NormJSON, &n.Excluded); err != nil {
+		if err := rows.Scan(&n.SourceKey, &n.NoteID, &n.Kind, &n.CreatedMs, &n.AuthorID, &n.NormJSON, &n.Excluded); err != nil {
 			return nil, err
 		}
 		out = append(out, n)
@@ -639,18 +665,25 @@ func (s *Store) Notes(ctx context.Context, runID, kind string) ([]RunNote, error
 	return out, rows.Err()
 }
 
-func (s *Store) SetExcluded(ctx context.Context, runID string, ex map[string]string) error {
+// NoteKey identifies one stored note: its source and its server-local
+// id (ids collide across servers, so the pair is the identity).
+type NoteKey struct {
+	SourceKey string
+	NoteID    string
+}
+
+func (s *Store) SetExcluded(ctx context.Context, runID string, ex map[NoteKey]string) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	for id, reason := range ex {
+	for k, reason := range ex {
 		var v any
 		if reason != "" {
 			v = reason
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE run_notes SET excluded=? WHERE run_id=? AND note_id=?`, v, runID, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE run_notes SET excluded=? WHERE run_id=? AND source_key=? AND note_id=?`, v, runID, k.SourceKey, k.NoteID); err != nil {
 			return err
 		}
 	}
@@ -845,6 +878,8 @@ func (s *Store) DeleteAccount(ctx context.Context, id string) error {
 		`DELETE FROM web_sessions WHERE account_id=?`,
 		`DELETE FROM account_tokens WHERE account_id=?`,
 		`DELETE FROM api_tokens WHERE account_id=?`,
+		`DELETE FROM group_members WHERE account_id=?`,
+		"DELETE FROM `groups` WHERE owner_account_id=?",
 		`DELETE FROM accounts WHERE id=?`,
 	} {
 		if _, err := tx.ExecContext(ctx, q, id); err != nil {
@@ -862,6 +897,7 @@ func deleteRunsOf(ctx context.Context, x execer, ownerID string) error {
 	for _, q := range []string{
 		`DELETE FROM run_notes WHERE run_id IN (SELECT id FROM runs WHERE account_id=?)`,
 		`DELETE FROM run_chunks WHERE run_id IN (SELECT id FROM runs WHERE account_id=?)`,
+		`DELETE FROM run_sources WHERE run_id IN (SELECT id FROM runs WHERE account_id=?)`,
 		`DELETE FROM runs WHERE account_id=?`,
 	} {
 		if _, err := x.ExecContext(ctx, q, ownerID); err != nil {
@@ -895,7 +931,7 @@ func (s *Store) SetKV(ctx context.Context, k, v string) error {
 // unqualified it is ambiguous with excluded.created_ms on PostgreSQL.
 func (s *Store) putNotesSQL() string {
 	d := s.Dialect
-	return d.Upsert("run_notes", []string{"run_id", "note_id", "kind", "created_ms", "author_id", "norm_json"}, []string{"run_id", "note_id", "kind"},
+	return d.Upsert("run_notes", []string{"run_id", "source_key", "note_id", "kind", "created_ms", "author_id", "norm_json"}, []string{"run_id", "source_key", "note_id", "kind"},
 		"norm_json="+d.New("norm_json"), "created_ms="+d.Max("run_notes.created_ms", d.New("created_ms")))
 }
 
@@ -919,7 +955,7 @@ func (s *Store) claimMentionSQL() string {
 // insertRunSQL inserts a queued run only while the server is not frozen.
 func (s *Store) insertRunSQL() string {
 	return s.Dialect.InsertWhere("runs", []string{"id", "account_id", "since_ms", "until_ms", "state", "next_ms", "attempts=0", "created_ms", "updated_ms",
-		"trigger_kind", "reply_note_id", "reply_user_id", "reply_acct", "owner_key", "active_key", "lang", "period_kind"}, notFrozenCond)
+		"trigger_kind", "reply_note_id", "reply_user_id", "reply_acct", "owner_key", "active_key", "lang", "period_kind", "target", "group_id"}, notFrozenCond)
 }
 
 // CheckpointWAL runs PRAGMA wal_checkpoint(TRUNCATE) on SQLite (nothing on

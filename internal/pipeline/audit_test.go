@@ -392,7 +392,7 @@ func TestEmptyResults(t *testing.T) {
 }
 
 func quotaRow(e *env, id string) {
-	if _, err := e.st.DB.Exec(`INSERT INTO run_quota(run_id,owner_key,created_ms,counted) VALUES(?,?,?,1)`, id, "k", store.Now()); err != nil {
+	if _, err := e.st.DB.Exec(`INSERT INTO run_quota(run_id,owner_key,created_ms,counted,weight) VALUES(?,?,?,1,1)`, id, "k", store.Now()); err != nil {
 		e.t.Fatal(err)
 	}
 }

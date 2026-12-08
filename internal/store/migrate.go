@@ -63,6 +63,7 @@ var steps = []Step{
 	{Version: 2, Name: "per-device tokens and Mastodon OAuth", Up: stepTokens},
 	{Version: 3, Name: "remove passive mode", Up: stepRemovePassive},
 	{Version: 4, Name: "api tokens", Up: stepAPITokens},
+	{Version: 5, Name: "multi-source runs (ltl/both/group foundation)", Up: stepSources},
 }
 
 // SchemaVersion is the newest schema version this build knows.
@@ -303,7 +304,7 @@ func stepRemovePassive(ctx context.Context, s *Store, q Querier) error {
 			where += " OR " + c
 		}
 		where += ")"
-		for _, t := range []string{"run_notes", "run_chunks"} {
+		for _, t := range []string{"run_notes", "run_chunks", "run_sources"} {
 			if _, err := q.ExecContext(ctx, `DELETE FROM `+t+` WHERE run_id IN (SELECT id FROM runs WHERE `+where+`)`); err != nil {
 				return err
 			}

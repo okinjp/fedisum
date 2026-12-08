@@ -41,11 +41,14 @@ func (r *Reader) Me(ctx context.Context) (*fedi.Me, error) {
 	return me, nil
 }
 
-// Home reads the home timeline. The end is where the Link header has no
+// Timeline reads a timeline. The end is where the Link header has no
 // rel="next" (not a short page: implementations differ there). Mastodon
 // keeps only the latest ~800 entries of a home feed, so the end may come
 // before the period's start.
-func (r *Reader) Home(ctx context.Context, cursor string) (*fedi.Page, error) {
+func (r *Reader) Timeline(ctx context.Context, kind, cursor string) (*fedi.Page, error) {
+	if kind != fedi.KindHTL {
+		return nil, fedi.ErrUnsupportedKind
+	}
 	sts, next, err := r.C.Home(ctx, cursor, PageSize)
 	if err != nil {
 		return nil, err

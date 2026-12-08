@@ -98,6 +98,7 @@ func FromStatus(s mastodon.Status) (NormNote, bool) {
 		Replies:   src.RepliesCount,
 		RenotedBy: renotedBy,
 		URL:       url,
+		URI:       src.URI,
 	}
 	if src.InReplyToID != nil {
 		nn.ReplyID = *src.InReplyToID

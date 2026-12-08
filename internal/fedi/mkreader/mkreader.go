@@ -30,7 +30,10 @@ func (r *Reader) Me(ctx context.Context) (*fedi.Me, error) {
 	return me, nil
 }
 
-func (r *Reader) Home(ctx context.Context, cursor string) (*fedi.Page, error) {
+func (r *Reader) Timeline(ctx context.Context, kind, cursor string) (*fedi.Page, error) {
+	if kind != fedi.KindHTL {
+		return nil, fedi.ErrUnsupportedKind
+	}
 	notes, err := r.C.Timeline(ctx, cursor, PageSize)
 	if err != nil {
 		return nil, err

@@ -38,9 +38,9 @@ DB の表 `schema_meta` にスキーマの版が1行で記録されます。
 ```
 database: fedisum.db (sqlite)
 schema version: none recorded (empty, or from before schema versions)
-target version: 4
+target version: 5
 baseline: yes (create or upgrade the schema to version 1)
-steps: 2 per-device tokens and Mastodon OAuth, 3 remove passive mode, 4 api tokens
+steps: 2 per-device tokens and Mastodon OAuth, 3 remove passive mode, 4 api tokens, 5 multi-source runs (ltl/both/group foundation)
 dry run: nothing written
 ```
 
@@ -114,6 +114,17 @@ PHP 版も同じ `schema_meta` 表と版番号を共有する方針です(同じ
 - export には `api_tokens` も含まれます(ハッシュとメタデータのみ)。引っ越し先でも同じトークンがそのまま使えます。その代わり、**export ファイルは認証情報のハッシュを含むファイルとして、秘密として保管してください**。漏れた export から復旧する場合は `fedisum import -skip-api-tokens` でトークンを取り込まない選択ができます
 - 段階は冪等です(MySQL で途中で止まっても、再実行で続きから)。SQLite・MySQL・PostgreSQL の3方言に対応しています
 - **切り戻し**: 版 3 のバイナリは版 4 の DB を「新しすぎる」として起動しません。戻すときは更新前のバックアップを使ってください
+
+## スキーマ版 5: 複数ソース run の土台(2026-12-08)
+
+**DB のスキーマが版 5 に上がります**(`fedisum migrate -dry-run` に `steps: 5 multi-source runs (ltl/both/group foundation)`)。ローカルタイムライン・両方合体・グループ機能に共通する土台で、この版自体では利用者向けの挙動は変わりません(まとめ対象はホームのまま)。設定項目の追加はありません。設計は `docs/COMMON_COMPONENTS_DESIGN.md`。
+
+- 追加される表: `run_sources`(取得元ごとの cursor・状態・統計。単体 run でも1行)、`groups` / `group_members`(グループ機能用。この版では未使用。1アカウントは1グループまで)
+- 追加される列: `runs.target`(まとめ対象。既存 run は `htl`)と `runs.group_id`、`run_notes.source_key`(取得元。既存のタイムラインノートは `htl`、メンションは空)、`run_quota.weight` / `kind`(1日の上限は weight の合計で数えます。既存行は `weight = counted`、`kind = 'run'`)
+- `run_notes` の主キーが `(run_id, note_id, kind)` から `(run_id, source_key, note_id, kind)` に作り直されます(別サーバーのノート ID 衝突対策)。対象は実行中 run の中間データだけなので小さい移行です。SQLite は表のコピー、MySQL / PostgreSQL は主キーの付け替えで行います
+- `fedisum export` の形式が版 4 になりました。**版 3 のエクスポート(この版より前で作ったもの)も読み込めます**(足りない表は空、列は既定値で読み、`source_key` と `weight` は移行と同じ規則で補います)。版 2 以前は従来どおり読み込めません
+- 段階は冪等です(MySQL で途中で止まっても、再実行で続きから)。SQLite・MySQL・PostgreSQL の3方言に対応しています(MySQL / PostgreSQL の実 DB での版 5 移行は未確認です)
+- **切り戻し**: 版 4 のバイナリは版 5 の DB を「新しすぎる」として起動しません。戻すときは更新前のバックアップを使ってください
 
 ## LLM のサイズ決定と並行化(2026-12-06)
 

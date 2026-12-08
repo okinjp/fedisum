@@ -54,7 +54,7 @@ func TestExportCoversEveryTable(t *testing.T) {
 	if c := defs["runs"].cols; c[5].name != "cursor" || !isIntType(defs["runs"].cols[6].typ) {
 		t.Errorf("runs columns: %v", c)
 	}
-	if !reflect.DeepEqual(defs["run_notes"].pk, []string{"run_id", "note_id", "kind"}) {
+	if !reflect.DeepEqual(defs["run_notes"].pk, []string{"run_id", "source_key", "note_id", "kind"}) {
 		t.Errorf("run_notes pk %v", defs["run_notes"].pk)
 	}
 }
@@ -79,7 +79,7 @@ func fillSource(t *testing.T, s *Store) {
 		fmt.Sprintf(`INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,owner_key,active_key,lease_until,lease_owner,`+"`cursor`"+`) VALUES('r1','a1',0,1,'mapping',0,0,%d,%d,'a1','a1',%d,'w1','c')`, now, now, now+60000),
 		fmt.Sprintf(`INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,result_json,public_id,finished_ms) VALUES('r2','a1',0,1,'done',0,0,%d,%d,'{"version":2,"t":"日本語"}','pub2',%d)`, now, now, now),
 		fmt.Sprintf(`INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,finished_ms) VALUES('r3','a1',0,1,'done',0,0,%d,%d,%d)`, old, old, old),
-		fmt.Sprintf(`INSERT INTO run_quota(run_id,owner_key,created_ms,counted) VALUES('r1','a1',%d,1),('r0','a1',%d,1)`, now, old),
+		fmt.Sprintf(`INSERT INTO run_quota(run_id,owner_key,created_ms,counted,weight) VALUES('r1','a1',%d,1,1),('r0','a1',%d,1,1)`, now, old),
 		`INSERT INTO run_chunks(run_id,idx,note_ids,state) VALUES('r1',0,'["n"]','pending')`,
 		`INSERT INTO bot_state(k,v) VALUES('mentions_cursor','9z'),('maintenance','1'),('maintenance_message','old server')`,
 		fmt.Sprintf(`INSERT INTO bot_seen(note_id,created_ms,done) VALUES('m1',%d,1),('m0',%d,1)`, now, old),
@@ -271,8 +271,8 @@ func TestImportRollsBack(t *testing.T) {
 			return strings.Replace(s, `"columns":["provider","state"]`, `"columns":["provider","state2"]`, 1)
 		}),
 		"unknown table": regzip(t, file, func(s string) string { return strings.Replace(s, `"name":"llm_state"`, `"name":"llm_future"`, 1) }),
-		"newer version": regzip(t, file, func(s string) string { return strings.Replace(s, `"version":3`, `"version":4`, 1) }),
-		"older version": regzip(t, file, func(s string) string { return strings.Replace(s, `"version":3`, `"version":2`, 1) }),
+		"newer version": regzip(t, file, func(s string) string { return strings.Replace(s, `"version":4`, `"version":5`, 1) }),
+		"older version": regzip(t, file, func(s string) string { return strings.Replace(s, `"version":4`, `"version":2`, 1) }),
 		"not gzip":      []byte("hello"),
 	}
 	for name, f := range cases {

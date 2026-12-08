@@ -196,3 +196,32 @@ func TestFromNoteAltStrip(t *testing.T) {
 		t.Errorf("alt %q", n.FilesAlt)
 	}
 }
+
+func TestDedupByURI(t *testing.T) {
+	notes := []NormNote{
+		{ID: "a", URI: "https://h.example/notes/a", Text: "本文", Sources: []string{"htl"}, RenotedBy: []string{"@x"}},
+		{ID: "b", Text: "別の投稿", Sources: []string{"htl"}},
+		// the same post through the local timeline, under another id
+		{ID: "a2", URI: "https://h.example/notes/a", Text: "本文", Sources: []string{"ltl"}, RenotedBy: []string{"@y"}},
+		// no URI: same id, another source — a different server's note
+		{ID: "b", Text: "同IDの別サーバー", Sources: []string{"acc:other"}},
+		// no URI: same id, same source — the same sighting again
+		{ID: "b", Text: "別の投稿", Sources: []string{"htl"}},
+	}
+	kept, idx, merged := DedupByURI(notes)
+	if merged != 2 || len(kept) != 3 {
+		t.Fatalf("kept %d merged %d", len(kept), merged)
+	}
+	if len(idx) != 3 || idx[0] != 0 || idx[1] != 1 || idx[2] != 3 {
+		t.Errorf("keptIdx %v", idx)
+	}
+	if len(kept[0].Sources) != 2 || kept[0].Sources[0] != "htl" || kept[0].Sources[1] != "ltl" {
+		t.Errorf("sources %v", kept[0].Sources)
+	}
+	if len(kept[0].RenotedBy) != 2 {
+		t.Errorf("renotedBy %v", kept[0].RenotedBy)
+	}
+	if kept[0].ID != "a" || kept[2].Text != "同IDの別サーバー" {
+		t.Errorf("kept %+v", kept)
+	}
+}

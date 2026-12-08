@@ -33,6 +33,15 @@ type NormNote struct {
 	RenotedBy []string `json:"renoted_by,omitempty"`
 	ReplyID   string   `json:"reply_id,omitempty"`
 	URL       string   `json:"url"`
+	// URI is the note's canonical ActivityPub URI (Misskey note.uri,
+	// Mastodon uri); "" when the server did not give one. It is the
+	// identity used to merge the same post seen through several
+	// sources (DedupByURI).
+	URI string `json:"uri,omitempty"`
+	// Sources lists the fetch sources this note was seen through
+	// (run_sources.source_key: "htl" / "ltl" / "acc:<account_id>").
+	// More than one after DedupByURI merges sightings.
+	Sources   []string `json:"sources,omitempty"`
 	LowSignal bool     `json:"low_signal"`
 	// ThreadText is set on the first note of a self-reply thread (the same
 	// author replying to themselves within the run): its text followed by
@@ -127,6 +136,9 @@ func FromNote(c *misskey.Client, n misskey.Note) (NormNote, bool) {
 		RenotedBy: renotedBy,
 		URL:       c.NoteURL(src),
 	}
+	if src.URI != nil {
+		nn.URI = *src.URI
+	}
 	if src.ReplyID != nil {
 		nn.ReplyID = *src.ReplyID
 	}
@@ -154,8 +166,59 @@ func Merge(old, cur NormNote) NormNote {
 			out.RenotedBy = append(out.RenotedBy, a)
 		}
 	}
+	out.Sources = unionStrings(old.Sources, cur.Sources)
+	if out.URI == "" {
+		out.URI = old.URI
+	}
 	out.LowSignal = isLowSignal(out)
 	return out
+}
+
+// unionStrings is a ∪ b, in first-seen order.
+func unionStrings(a, b []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, x := range append(append([]string{}, a...), b...) {
+		if !seen[x] {
+			seen[x] = true
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// ExcludedDuplicate: the same post was already kept from another
+// sighting (DedupByURI).
+const ExcludedDuplicate = "duplicate"
+
+// DedupByURI merges sightings of the same post across sources: notes
+// with the same canonical URI become one, keeping the first sighting's
+// text and time and uniting Sources and RenotedBy. A note without a
+// URI merges only with the same id from the same source (never across
+// sources: another server's note may carry the same id). It returns
+// the kept notes, their indexes in the input (so the caller can mark
+// the merged-away rows), and how many sightings were merged away.
+// Input order is kept.
+func DedupByURI(notes []NormNote) (kept []NormNote, keptIdx []int, merged int) {
+	seen := map[string]int{} // identity -> index in kept
+	for i, n := range notes {
+		key := n.URI
+		if key == "" {
+			key = "\x00" + strings.Join(n.Sources, "\x00") + "\x00" + n.ID
+		}
+		if j, ok := seen[key]; ok {
+			// keep the first sighting; take the union of attribution
+			srcs := unionStrings(kept[j].Sources, n.Sources)
+			kept[j] = Merge(n, kept[j])
+			kept[j].Sources = srcs
+			merged++
+			continue
+		}
+		seen[key] = len(kept)
+		kept = append(kept, n)
+		keptIdx = append(keptIdx, i)
+	}
+	return kept, keptIdx, merged
 }
 
 func isLowSignal(n NormNote) bool {

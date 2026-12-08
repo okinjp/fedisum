@@ -68,7 +68,7 @@ func TestKeepNewest(t *testing.T) {
 	if err != nil || n != 3 {
 		t.Fatalf("deleted %d %v", n, err)
 	}
-	got, _ := s.NotesByID(ctx, "r", "tl", []string{"a", "b", "c", "d", "e", "f"})
+	got, _ := s.NotesByID(ctx, "r", "", "tl", []string{"a", "b", "c", "d", "e", "f"})
 	if len(got) != 3 || got["a"].NoteID == "" || got["c"].NoteID == "" || got["d"].NoteID == "" {
 		t.Errorf("kept %v", got)
 	}

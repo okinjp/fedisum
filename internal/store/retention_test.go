@@ -120,7 +120,7 @@ func TestCleanupRetention(t *testing.T) {
 	_ = s.CreateWebSession(ctx, "gone-acc", "deleted-acc", time.Hour)
 	_, _ = s.DB.Exec(`INSERT INTO web_sessions(id,account_id,created_ms,expires_ms) VALUES('expired','acc',1,2)`)
 	_, _ = s.DB.Exec(`INSERT INTO bot_seen(note_id,created_ms,done) VALUES('old',1,1),('new',?,1)`, now)
-	_, _ = s.DB.Exec(`INSERT INTO run_quota(run_id,owner_key,created_ms,counted) VALUES('q-old','k',1,1),('q-new','k',?,1)`, now)
+	_, _ = s.DB.Exec(`INSERT INTO run_quota(run_id,owner_key,created_ms,counted,weight) VALUES('q-old','k',1,1,1),('q-new','k',?,1,1)`, now)
 	_, _ = s.DB.Exec(`INSERT INTO author_cache(host,user_id,nobot,fetched_ms) VALUES('h','old',0,1),('h','new',0,?)`, now)
 	_, _ = s.DB.Exec(`INSERT INTO miauth_sessions(session,host,created_ms) VALUES('old','h',1)`)
 

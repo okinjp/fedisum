@@ -21,10 +21,16 @@ import (
 
 // Export / import (spec §22.1): the whole database as gzip-compressed JSON
 // lines, so a server can move without stopping (ssh old 'fedisum export -o -'
-// | ssh new 'fedisum import -i -'). Format v3, shared with the PHP port
+// | ssh new 'fedisum import -i -'). Format v4, shared with the PHP port
 // (v1 carried the passive-mode tables, removed with schema version 3;
 // v3 adds api_tokens, so a move does not kill users' API tokens. The file
-// then holds token hashes: it is a secret and must be kept as one):
+// then holds token hashes: it is a secret and must be kept as one;
+// v4 adds the schema version 5 tables and columns: groups, group_members,
+// run_sources, runs.target/group_id, run_notes.source_key and
+// run_quota.weight/kind. A v3 file still imports: the missing tables
+// read as empty and the missing columns take their defaults, with
+// run_notes.source_key and run_quota.weight backfilled from kind and
+// counted):
 //
 //	{"header":{"format":"fedisum-export","version":1,"app_version":…,"created_ms":…,"dialect":…,"kids":[…],"base_url":…}}
 //	{"table":{"name":"accounts","columns":["id",…]}}
@@ -39,7 +45,7 @@ import (
 // ExportFormat and ExportVersion identify the file.
 const (
 	ExportFormat  = "fedisum-export"
-	ExportVersion = 3
+	ExportVersion = 4
 )
 
 // MaintenanceKey is the bot_state key of the freeze flag (spec §22.2). It
@@ -76,8 +82,9 @@ const ErrMoved = "moved: dropped while moving servers"
 // before what refers to them; the schema declares no foreign keys, but a
 // reader of a partial import should never see a run without its owner).
 var exportTables = []string{
-	"accounts", "account_tokens", "api_tokens", "token_revocations", "oauth_apps",
-	"runs", "run_quota",
+	"accounts", "groups", "group_members",
+	"account_tokens", "api_tokens", "token_revocations", "oauth_apps",
+	"runs", "run_sources", "run_quota",
 	"run_notes", "run_chunks",
 	"bot_state", "bot_seen", "author_cache", "llm_state",
 }
@@ -129,7 +136,7 @@ func schemaTables() map[string]tableDef {
 		if len(f) < 6 || !strings.EqualFold(f[0], "CREATE") || !strings.EqualFold(f[1], "TABLE") {
 			continue
 		}
-		name := f[5]
+		name := strings.Trim(f[5], "`")
 		body := stmt[strings.IndexByte(stmt, '(')+1 : strings.LastIndexByte(stmt, ')')]
 		var td tableDef
 		for _, l := range strings.Split(body, "\n") {
@@ -197,6 +204,9 @@ func exportFilter(table string, now int64, keep Retention) (string, []any) {
 		return ` WHERE NOT (state IN ('done','failed') AND finished_ms < ?)`, []any{now - keep.RunMeta.Milliseconds()}
 	case "run_notes", "run_chunks":
 		return ` WHERE run_id IN (SELECT id FROM runs WHERE state NOT IN ('done','failed'))`, nil
+	case "run_sources":
+		// kept with the run record (its statistics), like runs itself
+		return ` WHERE run_id IN (SELECT id FROM runs WHERE NOT (state IN ('done','failed') AND finished_ms < ?))`, []any{now - keep.RunMeta.Milliseconds()}
 	case "run_quota":
 		return ` WHERE created_ms >= ?`, []any{now - quotaKeep.Milliseconds()}
 	case "bot_seen":
@@ -209,7 +219,7 @@ func exportFilter(table string, now int64, keep Retention) (string, []any) {
 	return "", nil
 }
 
-// Export writes the database to w (format v3) from one read snapshot:
+// Export writes the database to w (format v4) from one read snapshot:
 // SQLite reads inside one transaction (WAL lets writers go on), MySQL uses
 // START TRANSACTION WITH CONSISTENT SNAPSHOT, PostgreSQL a REPEATABLE READ
 // READ ONLY transaction. Rows stream one at a time.
@@ -311,7 +321,7 @@ func (s *Store) exportTable(ctx context.Context, conn *Conn, t string, td tableD
 	for i, c := range td.pk {
 		order[i] = q(c)
 	}
-	rows, err := conn.QueryContext(ctx, `SELECT * FROM `+t+where+` ORDER BY `+strings.Join(order, ","), args...)
+	rows, err := conn.QueryContext(ctx, `SELECT * FROM `+q(t)+where+` ORDER BY `+strings.Join(order, ","), args...)
 	if err != nil {
 		return 0, err
 	}
@@ -393,7 +403,7 @@ var ErrNotEmpty = errors.New("the database is not empty (use --replace to overwr
 // importBatch is the number of rows per multi-row INSERT.
 const importBatch = 500
 
-// Import reads an export (format v3) from r into the database in one
+// Import reads an export (format v4, or v3) from r into the database in one
 // transaction, committed only after the footer's row counts and checksum
 // match, so a cut-off stream changes nothing. Columns are matched by name:
 // a column the file lacks takes the database default, a column the
@@ -430,7 +440,7 @@ func (s *Store) Import(ctx context.Context, r io.Reader, opt ImportOptions) (Imp
 	if err := json.Unmarshal(m["header"], &st.Header); err != nil || m["header"] == nil {
 		return st, errors.New("import: no header (not a fedisum export?)")
 	}
-	if st.Header.Format != ExportFormat || st.Header.Version != ExportVersion {
+	if st.Header.Format != ExportFormat || st.Header.Version < 3 || st.Header.Version > ExportVersion {
 		return st, fmt.Errorf("import: unsupported file %q version %d", st.Header.Format, st.Header.Version)
 	}
 	if opt.Check != nil {
@@ -456,7 +466,7 @@ func (s *Store) Import(ctx context.Context, r io.Reader, opt ImportOptions) (Imp
 	defer tx.Rollback()
 	if opt.Replace {
 		for t := range defs {
-			qq := `DELETE FROM ` + t
+			qq := `DELETE FROM ` + q(t)
 			var args []any
 			if t == "bot_state" {
 				qq += localKeysCond
@@ -468,7 +478,7 @@ func (s *Store) Import(ctx context.Context, r io.Reader, opt ImportOptions) (Imp
 		}
 	} else {
 		for _, t := range exportTables {
-			qq := `SELECT COUNT(*) FROM ` + t
+			qq := `SELECT COUNT(*) FROM ` + q(t)
 			var args []any
 			if t == "bot_state" {
 				qq += localKeysCond
@@ -485,10 +495,11 @@ func (s *Store) Import(ctx context.Context, r io.Reader, opt ImportOptions) (Imp
 	}
 
 	var (
-		table string
-		cols  []string
-		buf   [][]any
-		seen  = map[string]bool{}
+		table    string
+		cols     []string
+		buf      [][]any
+		seen     = map[string]bool{}
+		seenCols = map[string]map[string]bool{}
 	)
 	flush := func() error {
 		if len(buf) == 0 {
@@ -504,7 +515,7 @@ func (s *Store) Import(ctx context.Context, r io.Reader, opt ImportOptions) (Imp
 		}
 		ph := "(" + strings.TrimSuffix(strings.Repeat("?,", len(cols)), ",") + ")"
 		var sb strings.Builder
-		sb.WriteString("INSERT INTO " + table + " (" + strings.Join(qc, ",") + ") VALUES ")
+		sb.WriteString("INSERT INTO " + q(table) + " (" + strings.Join(qc, ",") + ") VALUES ")
 		args := make([]any, 0, len(buf)*len(cols))
 		for i, r := range buf {
 			if i > 0 {
@@ -577,6 +588,10 @@ func (s *Store) Import(ctx context.Context, r io.Reader, opt ImportOptions) (Imp
 				}
 			}
 			table, cols = tl.Name, tl.Columns
+			seenCols[table] = map[string]bool{}
+			for _, c := range cols {
+				seenCols[table][c] = true
+			}
 			st.Rows[table] = 0
 			continue
 		}
@@ -597,6 +612,19 @@ func (s *Store) Import(ctx context.Context, r io.Reader, opt ImportOptions) (Imp
 			if err := flush(); err != nil {
 				return st, err
 			}
+		}
+	}
+	// A v3 file has no run_notes.source_key / run_quota.weight: the
+	// columns took their defaults ('' / 0) on insert, so backfill them
+	// the way schema step 5 does.
+	if c, ok := seenCols["run_notes"]; ok && !c["source_key"] {
+		if _, err := tx.ExecContext(ctx, `UPDATE run_notes SET source_key='htl' WHERE kind='tl' AND source_key=''`); err != nil {
+			return st, err
+		}
+	}
+	if c, ok := seenCols["run_quota"]; ok && !c["weight"] {
+		if _, err := tx.ExecContext(ctx, `UPDATE run_quota SET weight=counted`); err != nil {
+			return st, err
 		}
 	}
 	// the workers that held leases are on the old server
@@ -649,7 +677,7 @@ func dropActive(ctx context.Context, tx *Tx) (int, error) {
 
 // tableColumns returns the column names of a table in this database.
 func (s *Store) tableColumns(ctx context.Context, t string) (map[string]bool, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT * FROM `+t+` WHERE 1=0`)
+	rows, err := s.DB.QueryContext(ctx, `SELECT * FROM `+q(t)+` WHERE 1=0`)
 	if err != nil {
 		return nil, err
 	}

@@ -43,7 +43,7 @@ func TestOpenReadOnly(t *testing.T) {
 	if hb, err = ro.Heartbeats(ctx); err != nil || hb[HeartbeatBotOKKey].Ms != 2000 {
 		t.Fatalf("after write: %+v %v", hb, err)
 	}
-	if _, err := w.DB.ExecContext(ctx, `INSERT INTO run_quota(run_id,owner_key,created_ms,counted) VALUES('a','o',1,1),('b','o',2,1),('c','o',3,1)`); err != nil {
+	if _, err := w.DB.ExecContext(ctx, `INSERT INTO run_quota(run_id,owner_key,created_ms,counted,weight) VALUES('a','o',1,1,1),('b','o',2,1,1),('c','o',3,1,1)`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := w.DB.ExecContext(ctx, `DELETE FROM run_quota WHERE run_id='a'`); err != nil {

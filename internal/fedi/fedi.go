@@ -40,11 +40,23 @@ type Author struct {
 	NoBot bool // #nobot in the profile
 }
 
+// Timeline kinds (Reader.Timeline).
+const (
+	KindHTL = "htl" // the home timeline
+	KindLTL = "ltl" // the local timeline of the user's server
+)
+
+// ErrUnsupportedKind is returned by Timeline for a kind the reader does
+// not implement.
+var ErrUnsupportedKind = errors.New("unsupported timeline kind")
+
 // Reader reads a user's timeline with their own token.
 type Reader interface {
 	Me(ctx context.Context) (*Me, error)
-	// Home and Mentions return the page older than cursor ("" = newest).
-	Home(ctx context.Context, cursor string) (*Page, error)
+	// Timeline returns the page of the given kind (KindHTL / KindLTL)
+	// older than cursor ("" = newest).
+	Timeline(ctx context.Context, kind, cursor string) (*Page, error)
+	// Mentions returns the page older than cursor ("" = newest).
 	Mentions(ctx context.Context, cursor string) (*Page, error)
 	// Authors looks up at most 100 users; unknown ids are left out.
 	Authors(ctx context.Context, ids []string) ([]Author, error)

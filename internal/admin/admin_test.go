@@ -106,7 +106,7 @@ func fakeDB(t *testing.T, now time.Time) (string, *store.Store) {
 		counted    int
 	}{{"r-done", "mi.example/u1", 3 * time.Hour, 1}, {"q2", "mi.example/u1", 6 * time.Hour, 1}, {"r-map", "mi.example/u1", 20 * time.Minute, 1}, {"r-fail", "mstdn.example/109", 5 * time.Hour, 0}} {
 		_ = i
-		exec(`INSERT INTO run_quota(run_id,owner_key,created_ms,counted) VALUES(?,?,?,?)`, q.run, q.owner, ms(q.ago), q.counted)
+		exec(`INSERT INTO run_quota(run_id,owner_key,created_ms,counted,weight) VALUES(?,?,?,?,?)`, q.run, q.owner, ms(q.ago), q.counted, q.counted)
 	}
 	exec(`INSERT INTO llm_state(provider,state) VALUES('mistral',?)`, `{"until":`+jsonNum(float64(now.Add(40*time.Minute).UnixMilli())/1000)+`,"fails":2}`)
 	exec(`INSERT INTO token_revocations(id,host,api,token_enc,token_hash,due_ms,attempts,created_ms) VALUES('rv1','mi.example','misskey',?,'h',?,2,?)`, fakeToken, now.Add(3*time.Minute).UnixMilli(), ms(40*time.Minute))

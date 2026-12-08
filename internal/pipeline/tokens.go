@@ -18,7 +18,7 @@ const msgLinkLost = "fedisum との連携が切れたため、まとめを止め
 // tokenWorked records that the run's token answered (at most once a
 // minute per token), so runs keep choosing it and accounts.token_enc keeps
 // a working copy for a rollback.
-func (e *Engine) tokenWorked(ctx context.Context, s *htlSource) {
+func (e *Engine) tokenWorked(ctx context.Context, s *runSource) {
 	if s.tok == nil || (s.tok.TokenHash != "" && store.Now()-s.tok.LastOKMs < 60_000) {
 		return
 	}
@@ -33,7 +33,7 @@ func (e *Engine) tokenWorked(ctx context.Context, s *htlSource) {
 // token is dropped (with the sessions using it) and the step retried with
 // another token; with none left the run fails, the bot tells the user once
 // and the registration is deleted.
-func (e *Engine) tokenRejected(ctx context.Context, r *store.Run, s *htlSource) error {
+func (e *Engine) tokenRejected(ctx context.Context, r *store.Run, s *runSource) error {
 	cur, err := e.Store.Token(ctx, s.tok.ID)
 	if errors.Is(err, store.ErrNotFound) || (err == nil && cur.TokenHash != "" && cur.TokenHash != s.hash) {
 		e.Log.Info("token replaced during the step; retrying", "run", r.ID)

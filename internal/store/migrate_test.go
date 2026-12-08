@@ -380,7 +380,7 @@ func TestRemovePassiveStep(t *testing.T) {
 			t.Fatalf("migrate #%d: %v", i, err)
 		}
 	}
-	if v, _ := metaRow(t, s); v != SchemaVersion() || v != 4 {
+	if v, _ := metaRow(t, s); v != SchemaVersion() || v != 5 {
 		t.Errorf("version %d", v)
 	}
 	for _, id := range []string{"pr", "pr2"} {

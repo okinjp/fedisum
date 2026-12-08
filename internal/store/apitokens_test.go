@@ -18,8 +18,8 @@ func TestAPITokenLifecycle(t *testing.T) {
 	if err := s.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if v, _ := s.DatabaseVersion(ctx); v != 4 {
-		t.Errorf("schema version %d, want 4", v)
+	if v, _ := s.DatabaseVersion(ctx); v != SchemaVersion() {
+		t.Errorf("schema version %d, want %d", v, SchemaVersion())
 	}
 	exec(t, s, `INSERT INTO accounts(id,host,remote_user_id,username,token_enc,settings_json,created_ms) VALUES('a1','h.example','u1','alice','enc','{}',1)`)
 	tok, err := s.CreateAPIToken(ctx, "a1", "diary", "hash1", "fds_ab12", "read", Now()+86400000)

@@ -223,7 +223,7 @@ ssh old 'cd fedisum && docker compose exec -T fedisum /usr/local/bin/fedisum exp
 
 - **export のファイルには利用者のハンドル・まとめ・ノートの URL と抜粋・暗号化したトークン・API トークンのハッシュが入る。** `-o FILE` は 0600 で作る。秘密として保管し、運び終えたら消す。API トークンは引っ越し先でもそのまま使える(漏れた export から復旧する場合は `import -skip-api-tokens` で取り込まない)
 - 運ばないもの: ログインセッション(移行先でログインし直し)、MiAuth・OAuth の途中、保持期限を過ぎた行、freeze の印とメッセージ。実行中の run は中間データごと運んで移行先で続きから(`import -drop-active` なら失敗扱い・回数外。配信待ちの run は除く)。bot のメンション位置・処理済みメンション・DM の送信状態も運ぶので、二重返信・二重 DM はしない
-- import は既定で空の DB だけ(`-replace` で全部消してから)。ファイルが途中で切れていたり壊れていたりしたら何も書かない。新しい版の export(知らない列・表)は拒否
+- import は既定で空の DB だけ(`-replace` で全部消してから)。ファイルが途中で切れていたり壊れていたりしたら何も書かない。新しい版の export(知らない列・表)は拒否。export の形式は版 4 で、版 3(スキーマ版 5 の前)のファイルも読み込める(足りない表・列は既定値で補う)
 - 移行先の `FEDISUM_SECRET` / `FEDISUM_SECRET_PREVIOUS` に、ファイルの暗号の鍵がすべて無ければ拒否。鍵も変えるなら、旧い鍵を `FEDISUM_SECRET_PREVIOUS` に入れて import → `fedisum rekey`
 - `base_url` が旧サーバーと違うと警告(送信済み DM のまとめ URL が切れる)。同じドメインのまま移す前提
 - 移行先は `serve` を起動する前に import する(bot が起動時にメンション位置を書くと空の DB でなくなる)
@@ -309,7 +309,7 @@ Docker: `docker compose exec fedisum /usr/local/bin/fedisum status -config /etc/
 
 - MySQL / PostgreSQL のバイナリ設定での接続(どちらも `store.OpenDB` で組み込み利用する形では実 DB 確認済み: MariaDB 11.4 / MySQL 8.4 と PostgreSQL 16.2 (pgx / lib/pq) で migrate・upsert・claim の競合・export/import・rekey・freeze・登録解除まで。MySQL で組み込むときは DB を utf8mb4 で作ること(照合順序は utf8mb4_bin 推奨。`_ci` だと ID 比較が大小を区別しない)。DSN に `clientFoundRows=true` を付けないこと(claim の RowsAffected 判定が壊れる))
 - AI 学習拒否フラグでの著者除外(`preventAiLearning` は本人にしか見えず、API では判定不可)
-- Mastodon 系ログインの実サーバー確認(偽サーバーの試験のみ。kmyblue の si.okin-jp.net で確認予定)。スキーマ版 2(端末ごとのトークン)の MySQL / PostgreSQL 実 DB での確認
+- Mastodon 系ログインの実サーバー確認(偽サーバーの試験のみ。kmyblue の si.okin-jp.net で確認予定)。スキーマ版 2(端末ごとのトークン)と版 5(複数ソース run の土台、`run_notes` の主キー再構築を含む)の MySQL / PostgreSQL 実 DB での確認
 - Misskey の自己失効(`i/revoke-token`)は develop で確認した API。リリース版で 4xx になる場合は取り消しを諦め、古いトークンはサーバーの連携アプリ一覧に残る
 
 依存とサプライチェーンの方針は SUPPLY_CHAIN.md を参照。

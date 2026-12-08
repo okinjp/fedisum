@@ -23,9 +23,9 @@ func TestUpsertSQL(t *testing.T) {
 		got                  func(*Store) string
 	}{
 		{"run_notes",
-			"INSERT INTO run_notes(run_id,note_id,kind,created_ms,author_id,norm_json) VALUES(?,?,?,?,?,?) ON DUPLICATE KEY UPDATE norm_json=VALUES(norm_json), created_ms=GREATEST(run_notes.created_ms,VALUES(created_ms))",
-			"INSERT INTO run_notes(run_id,note_id,kind,created_ms,author_id,norm_json) VALUES(?,?,?,?,?,?) ON CONFLICT(run_id,note_id,kind) DO UPDATE SET norm_json=excluded.norm_json, created_ms=MAX(run_notes.created_ms,excluded.created_ms)",
-			"INSERT INTO run_notes(run_id,note_id,kind,created_ms,author_id,norm_json) VALUES(?,?,?,?,?,?) ON CONFLICT(run_id,note_id,kind) DO UPDATE SET norm_json=excluded.norm_json, created_ms=GREATEST(run_notes.created_ms,excluded.created_ms)",
+			"INSERT INTO run_notes(run_id,source_key,note_id,kind,created_ms,author_id,norm_json) VALUES(?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE norm_json=VALUES(norm_json), created_ms=GREATEST(run_notes.created_ms,VALUES(created_ms))",
+			"INSERT INTO run_notes(run_id,source_key,note_id,kind,created_ms,author_id,norm_json) VALUES(?,?,?,?,?,?,?) ON CONFLICT(run_id,source_key,note_id,kind) DO UPDATE SET norm_json=excluded.norm_json, created_ms=MAX(run_notes.created_ms,excluded.created_ms)",
+			"INSERT INTO run_notes(run_id,source_key,note_id,kind,created_ms,author_id,norm_json) VALUES(?,?,?,?,?,?,?) ON CONFLICT(run_id,source_key,note_id,kind) DO UPDATE SET norm_json=excluded.norm_json, created_ms=GREATEST(run_notes.created_ms,excluded.created_ms)",
 			(*Store).putNotesSQL},
 		{"author_cache",
 			"INSERT INTO author_cache(host,user_id,nobot,fetched_ms) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE nobot=VALUES(nobot), fetched_ms=VALUES(fetched_ms)",
@@ -43,9 +43,9 @@ func TestUpsertSQL(t *testing.T) {
 			"INSERT INTO bot_seen(note_id,created_ms,done,lease_ms) SELECT ?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM bot_state WHERE k='maintenance') ON CONFLICT(note_id) DO NOTHING",
 			(*Store).claimMentionSQL},
 		{"runs insert",
-			"INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,trigger_kind,reply_note_id,reply_user_id,reply_acct,owner_key,active_key,lang,period_kind) SELECT ?,?,?,?,?,?,0,?,?,?,?,?,?,?,?,?,? FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM bot_state WHERE k='maintenance')",
-			"INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,trigger_kind,reply_note_id,reply_user_id,reply_acct,owner_key,active_key,lang,period_kind) SELECT ?,?,?,?,?,?,0,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM bot_state WHERE k='maintenance')",
-			"INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,trigger_kind,reply_note_id,reply_user_id,reply_acct,owner_key,active_key,lang,period_kind) SELECT ?,?,?,?,?,?,0,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM bot_state WHERE k='maintenance')",
+			"INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,trigger_kind,reply_note_id,reply_user_id,reply_acct,owner_key,active_key,lang,period_kind,target,group_id) SELECT ?,?,?,?,?,?,0,?,?,?,?,?,?,?,?,?,?,?,? FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM bot_state WHERE k='maintenance')",
+			"INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,trigger_kind,reply_note_id,reply_user_id,reply_acct,owner_key,active_key,lang,period_kind,target,group_id) SELECT ?,?,?,?,?,?,0,?,?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM bot_state WHERE k='maintenance')",
+			"INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,trigger_kind,reply_note_id,reply_user_id,reply_acct,owner_key,active_key,lang,period_kind,target,group_id) SELECT ?,?,?,?,?,?,0,?,?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM bot_state WHERE k='maintenance')",
 			(*Store).insertRunSQL},
 		{"llm_state init",
 			"INSERT INTO llm_state(provider,state) VALUES(?,?) ON DUPLICATE KEY UPDATE provider=provider",
@@ -279,8 +279,8 @@ func TestSchemaTextType(t *testing.T) {
 	for _, cs := range cols {
 		n += len(cs)
 	}
-	if n != 14 {
-		t.Errorf("textColumns: %d columns, want 14 (%v)", n, cols)
+	if n != 16 {
+		t.Errorf("textColumns: %d columns, want 16 (%v)", n, cols)
 	}
 	for table, col := range map[string]string{
 		"runs": "result_json", "accounts": "settings_json",

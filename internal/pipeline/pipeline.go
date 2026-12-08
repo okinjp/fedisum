@@ -378,7 +378,7 @@ func (e *Engine) Step(ctx context.Context, r *store.Run) error {
 }
 
 // stepQueued decides the summary language, then starts fetching.
-func (e *Engine) stepQueued(ctx context.Context, src *htlSource, r *store.Run) error {
+func (e *Engine) stepQueued(ctx context.Context, src *runSource, r *store.Run) error {
 	if r.Lang == "" {
 		lang, err := src.Lang(ctx)
 		if err != nil {
@@ -407,7 +407,7 @@ type BotError struct{ Err error }
 func (e *BotError) Error() string { return "bot: " + e.Err.Error() }
 func (e *BotError) Unwrap() error { return e.Err }
 
-func (e *Engine) handleErr(ctx context.Context, r *store.Run, src *htlSource, err error) error {
+func (e *Engine) handleErr(ctx context.Context, r *store.Run, src *runSource, err error) error {
 	var bud *llm.ErrBudget
 	var be *BotError
 	wait, limited := fedi.RetryAfter(err)
@@ -484,7 +484,7 @@ func (e *Engine) notifyFailed(ctx context.Context, runID, text string) {
 
 // noticeDelayed tells the requester once that their summary is delayed by
 // a server-side problem (every LLM provider stopped by a 401/403-like reply).
-func (e *Engine) noticeDelayed(ctx context.Context, r *store.Run, src *htlSource) {
+func (e *Engine) noticeDelayed(ctx context.Context, r *store.Run, src *runSource) {
 	ok, err := e.Store.ClaimNotice(ctx, r.ID, "delayed")
 	if err != nil || !ok {
 		return
@@ -521,22 +521,70 @@ func (e *Engine) dmOnce(ctx context.Context, r *store.Run, text string) error {
 
 // ---- fetching ----
 
-func (e *Engine) stepFetch(ctx context.Context, c fedi.Reader, r *store.Run) error {
-	cursor := ""
-	if r.Cursor.Valid {
-		cursor = r.Cursor.String
-	}
-	page, err := c.Home(ctx, cursor)
+// stepFetch advances the first unfinished source by one page. Sources
+// are fetched in order, each with its own cursor and cap
+// (run_sources); when every source is done the run moves to mentions.
+// A run created before schema version 5 (or imported from an older
+// export) has no source rows: they are made here, seeded from the
+// run's old single cursor and feed_short flag.
+func (e *Engine) stepFetch(ctx context.Context, src *runSource, r *store.Run) error {
+	rows, err := e.Store.RunSources(ctx, r.ID)
 	if err != nil {
 		return err
 	}
-	have, err := e.Store.CountNotes(ctx, r.ID, "tl")
+	if len(rows) == 0 {
+		seed := make([]store.RunSource, 0, len(src.specs))
+		for i, sp := range src.specs {
+			rs := store.RunSource{RunID: r.ID, SourceKey: sp.Key, AccountID: sp.AccountID,
+				Kind: sp.Kind, State: store.SourcePending}
+			if i == 0 {
+				// the old single cursor and feed flag were the (only)
+				// source's
+				rs.Cursor, rs.FeedShort = r.Cursor, r.FeedShort
+				if rs.Cursor.Valid {
+					rs.State = store.SourceFetching
+				}
+				if n, err := e.Store.CountSourceNotes(ctx, r.ID, sp.Key); err == nil {
+					rs.Fetched = n
+				}
+			}
+			seed = append(seed, rs)
+		}
+		if err := e.Store.EnsureRunSources(ctx, seed); err != nil {
+			return err
+		}
+		rows = seed
+	}
+	var cur *store.RunSource
+	for i := range rows {
+		if rows[i].State == store.SourcePending || rows[i].State == store.SourceFetching {
+			cur = &rows[i]
+			break
+		}
+	}
+	if cur == nil { // every source done or failed
+		return e.Store.Advance(ctx, r.ID, store.StateMentions, nil, time.Now().Add(e.Opt.PageDelay).UnixMilli())
+	}
+	sp := src.spec(cur.SourceKey)
+	if sp == nil {
+		return setupErr("unknown source " + cur.SourceKey)
+	}
+	cursor := ""
+	if cur.Cursor.Valid {
+		cursor = cur.Cursor.String
+	}
+	page, err := sp.Reader.Timeline(ctx, sp.Kind, cursor)
+	if err != nil {
+		return err
+	}
+	have, err := e.Store.CountSourceNotes(ctx, r.ID, sp.Key)
 	if err != nil {
 		return err
 	}
 	var batch []tlNote
 	reachedSince := page.Last
-	stopped := false                // reached the period's start or the note cap
+	stopped := false // reached the period's start or the note cap
+	capStopped := false
 	for _, it := range page.Items { // the period is [since, until)
 		ms := it.CreatedMs
 		if ms < r.SinceMs {
@@ -546,30 +594,72 @@ func (e *Engine) stepFetch(ctx context.Context, c fedi.Reader, r *store.Run) err
 		if ms >= r.UntilMs {
 			continue
 		}
-		if have+len(batch) >= e.Opt.MaxNotes {
-			reachedSince, stopped = true, true
+		if have+len(batch) >= sp.FetchCap {
+			reachedSince, stopped, capStopped = true, true, true
 			break
 		}
 		if it.Note == nil {
 			continue
 		}
-		batch = append(batch, tlNote{*it.Note, ms})
+		nn := *it.Note
+		nn.Sources = []string{sp.Key}
+		batch = append(batch, tlNote{nn, ms})
 	}
-	if err := e.putTL(ctx, r.ID, batch); err != nil {
+	if err := e.putTL(ctx, r.ID, sp.Key, batch); err != nil {
 		return err
 	}
+	fetched, err := e.Store.CountSourceNotes(ctx, r.ID, sp.Key)
+	if err != nil {
+		return err
+	}
+	cur.Fetched = fetched
+	cur.Error = sql.NullString{}
 	if page.Last && !stopped {
 		// The timeline ended inside the period: older posts are gone from
-		// the server's home feed, and the page says from when it covers.
+		// the server's feed, and the page says from when it covers.
+		cur.FeedShort = true
 		if err := e.Store.MarkFeedShort(ctx, r.ID); err != nil {
 			return err
 		}
+		if ms, ok, err := e.Store.MinSourceNoteMs(ctx, r.ID, sp.Key); err != nil {
+			return err
+		} else if ok {
+			cur.FeedFromMs = sql.NullInt64{Int64: ms, Valid: true}
+		} else {
+			cur.FeedFromMs = sql.NullInt64{Int64: r.UntilMs, Valid: true}
+		}
 	}
+	if capStopped {
+		cur.Truncated = true
+	}
+	next := time.Now().Add(e.Opt.PageDelay).UnixMilli()
 	if reachedSince {
-		return e.Store.Advance(ctx, r.ID, store.StateMentions, nil, time.Now().Add(e.Opt.PageDelay).UnixMilli())
+		cur.State = store.SourceDone
+		cur.Cursor = sql.NullString{}
+		if err := e.Store.UpdateRunSource(ctx, *cur); err != nil {
+			return err
+		}
+		// Another source still to fetch? Stay in fetching; the run's
+		// single cursor mirrors the next source's, for older readers.
+		for i := range rows {
+			if rows[i].SourceKey != cur.SourceKey &&
+				(rows[i].State == store.SourcePending || rows[i].State == store.SourceFetching) {
+				var c *string
+				if rows[i].Cursor.Valid {
+					c = &rows[i].Cursor.String
+				}
+				return e.Store.Advance(ctx, r.ID, store.StateFetching, c, next)
+			}
+		}
+		return e.Store.Advance(ctx, r.ID, store.StateMentions, nil, next)
+	}
+	cur.State = store.SourceFetching
+	cur.Cursor = sql.NullString{String: page.Next, Valid: true}
+	if err := e.Store.UpdateRunSource(ctx, *cur); err != nil {
+		return err
 	}
 	last := page.Next
-	return e.Store.Advance(ctx, r.ID, store.StateFetching, &last, time.Now().Add(e.Opt.PageDelay).UnixMilli())
+	return e.Store.Advance(ctx, r.ID, store.StateFetching, &last, next)
 }
 
 func (e *Engine) stepMentions(ctx context.Context, c fedi.Reader, r *store.Run) error {
@@ -620,7 +710,7 @@ type tlNote struct {
 // putTL stores timeline notes, merging a note seen more than once (the post
 // and renotes of it, in this page or an earlier one) into one row whose time
 // is its latest appearance.
-func (e *Engine) putTL(ctx context.Context, runID string, batch []tlNote) error {
+func (e *Engine) putTL(ctx context.Context, runID, sourceKey string, batch []tlNote) error {
 	if len(batch) == 0 {
 		return nil
 	}
@@ -637,7 +727,7 @@ func (e *Engine) putTL(ctx context.Context, runID string, batch []tlNote) error 
 		}
 		merged[t.nn.ID] = t
 	}
-	prev, err := e.Store.NotesByID(ctx, runID, "tl", order)
+	prev, err := e.Store.NotesByID(ctx, runID, sourceKey, "tl", order)
 	if err != nil {
 		return err
 	}
@@ -651,7 +741,7 @@ func (e *Engine) putTL(ctx context.Context, runID string, batch []tlNote) error 
 			}
 		}
 		j, _ := json.Marshal(t.nn)
-		rows = append(rows, store.RunNote{NoteID: id, Kind: "tl", CreatedMs: t.atMs, AuthorID: t.nn.AuthorID, NormJSON: string(j)})
+		rows = append(rows, store.RunNote{NoteID: id, SourceKey: sourceKey, Kind: "tl", CreatedMs: t.atMs, AuthorID: t.nn.AuthorID, NormJSON: string(j)})
 	}
 	return e.Store.PutNotes(ctx, runID, rows)
 }
@@ -674,14 +764,28 @@ func (e *Engine) loadNorm(ctx context.Context, runID, kind string) ([]norm.NormN
 	return out, rows, nil
 }
 
-func (e *Engine) stepScreen(ctx context.Context, src *htlSource, r *store.Run) error {
+func (e *Engine) stepScreen(ctx context.Context, src *runSource, r *store.Run) error {
 	c := src.Reader()
 	pol := e.Opt.Policy
-	notes, rows, err := e.loadNorm(ctx, r.ID, "tl")
+	all, rows, err := e.loadNorm(ctx, r.ID, "tl")
 	if err != nil {
 		return err
 	}
+	// The same post seen through several sources is one note
+	// (canonical URI; see norm.DedupByURI). Merged-away sightings are
+	// excluded as duplicates, and the kept note carries every source
+	// it was seen through. This runs on every screening pass, so a
+	// pass that stops for author lookups re-derives the same result.
+	notes, keptIdx, _ := norm.DedupByURI(all)
+	keptRows := make([]store.RunNote, len(keptIdx))
+	isKept := make([]bool, len(all))
+	for i, j := range keptIdx {
+		keptRows[i] = rows[j]
+		isKept[j] = true
+	}
 	// Only authors whose notes could be summarized need a lookup.
+	// (One account's sources share a cache host; a group run groups
+	// the lookups by host in its own stage.)
 	idSet := map[string]bool{}
 	for _, n := range notes {
 		if norm.Decide(n, pol, false) == norm.Included {
@@ -726,23 +830,34 @@ func (e *Engine) stepScreen(ctx context.Context, src *htlSource, r *store.Run) e
 		// stay in screening; next step continues with the rest
 		return e.Store.Advance(ctx, r.ID, store.StateScreening, nil, time.Now().Add(e.Opt.PageDelay).UnixMilli())
 	}
-	ex := map[string]string{}
+	decisions := map[string]string{}
 	for _, n := range notes {
-		ex[n.ID] = norm.Decide(n, pol, known[n.AuthorID])
+		decisions[n.ID] = norm.Decide(n, pol, known[n.AuthorID])
 	}
 	// Reply chains (conversations) count as one note (their first one).
 	before := make([]norm.NormNote, len(notes))
 	copy(before, notes)
-	notes = norm.MergeThreads(notes, ex)
+	notes = norm.MergeThreads(notes, decisions)
 	var changed []store.RunNote
 	for i, n := range notes {
-		if n.ThreadText != before[i].ThreadText || n.ThreadPrivate != before[i].ThreadPrivate || n.ThreadCount != before[i].ThreadCount {
+		if n.ThreadText != before[i].ThreadText || n.ThreadPrivate != before[i].ThreadPrivate ||
+			n.ThreadCount != before[i].ThreadCount || len(n.Sources) != len(all[keptIdx[i]].Sources) {
 			j, _ := json.Marshal(n)
-			changed = append(changed, store.RunNote{NoteID: n.ID, Kind: "tl", CreatedMs: rows[i].CreatedMs, AuthorID: n.AuthorID, NormJSON: string(j)})
+			changed = append(changed, store.RunNote{NoteID: n.ID, SourceKey: keptRows[i].SourceKey,
+				Kind: "tl", CreatedMs: keptRows[i].CreatedMs, AuthorID: n.AuthorID, NormJSON: string(j)})
 		}
 	}
 	if err := e.Store.PutNotes(ctx, r.ID, changed); err != nil {
 		return err
+	}
+	ex := map[store.NoteKey]string{}
+	for i, rn := range rows {
+		if !isKept[i] {
+			ex[store.NoteKey{SourceKey: rn.SourceKey, NoteID: rn.NoteID}] = norm.ExcludedDuplicate
+		}
+	}
+	for i, n := range notes {
+		ex[store.NoteKey{SourceKey: keptRows[i].SourceKey, NoteID: n.ID}] = decisions[n.ID]
 	}
 	if err := e.Store.SetExcluded(ctx, r.ID, ex); err != nil {
 		return err
@@ -768,7 +883,7 @@ func (e *Engine) included(ctx context.Context, runID string) ([]norm.NormNote, e
 	return out, nil
 }
 
-func (e *Engine) stepChunk(ctx context.Context, src *htlSource, r *store.Run) error {
+func (e *Engine) stepChunk(ctx context.Context, src *runSource, r *store.Run) error {
 	notes, err := e.included(ctx, r.ID)
 	if err != nil {
 		return err
@@ -1005,7 +1120,7 @@ type reduceOut struct {
 	Notable  notables      `json:"notable"`
 }
 
-func (e *Engine) stepReduce(ctx context.Context, src *htlSource, r *store.Run) error {
+func (e *Engine) stepReduce(ctx context.Context, src *runSource, r *store.Run) error {
 	out, err := e.Reduce(ctx, r.ID)
 	if err != nil {
 		return err
@@ -1248,7 +1363,8 @@ type Stats struct {
 	ExcludedPrivate int  `json:"excluded_private"`
 	ExcludedBot     int  `json:"excluded_bot"`
 	ExcludedLow     int  `json:"excluded_low"`
-	MergedReplies   int  `json:"merged_replies"` // replies merged into their conversation's first note
+	MergedReplies   int  `json:"merged_replies"`    // replies merged into their conversation's first note
+	Deduped         int  `json:"deduped,omitempty"` // sightings merged into the same post from another source
 	Truncated       bool `json:"truncated"`
 	Mentions        int  `json:"mentions"`
 	MentionsHidden  int  `json:"mentions_hidden"`
@@ -1268,9 +1384,29 @@ func (s Stats) Excluded() int {
 	return 0
 }
 
+// SourceStat is one fetch source's outcome, as the result keeps it.
+type SourceStat struct {
+	Key        string `json:"key"`
+	Label      string `json:"label"`
+	Kind       string `json:"kind"`
+	Account    string `json:"account,omitempty"` // "@user@host" of the source account
+	Fetched    int    `json:"fetched"`
+	Summarized int    `json:"summarized"` // conversation units attributed to this source
+	Truncated  bool   `json:"truncated,omitempty"`
+	FeedShort  bool   `json:"feed_short,omitempty"`
+	FeedFromMs int64  `json:"feed_from_ms,omitempty"`
+	Failed     bool   `json:"failed,omitempty"`
+	Error      string `json:"error,omitempty"`
+}
+
 type Result struct {
 	Version int    `json:"version"` // ResultVersion
 	RunID   string `json:"run_id"`
+	// Target is what was summarized: "htl" / "ltl" / "both" / "group"
+	// (absent on results from before schema version 5 = htl).
+	Target string `json:"target,omitempty"`
+	// Sources is each fetch source's outcome (absent on old results).
+	Sources []SourceStat `json:"sources,omitempty"`
 	Period  struct {
 		SinceMs int64 `json:"since_ms"`
 		UntilMs int64 `json:"until_ms"`
@@ -1296,7 +1432,7 @@ type Result struct {
 	Mentions    []NoteRef `json:"mentions"`
 }
 
-func (e *Engine) finish(ctx context.Context, src *htlSource, r *store.Run, out reduceOut) error {
+func (e *Engine) finish(ctx context.Context, src *runSource, r *store.Run, out reduceOut) error {
 	notes, rows, err := e.loadNorm(ctx, r.ID, "tl")
 	if err != nil {
 		return err
@@ -1311,6 +1447,18 @@ func (e *Engine) finish(ctx context.Context, src *htlSource, r *store.Run, out r
 			st.FeedFromMs = min(st.FeedFromMs, n.CreatedMs)
 		}
 	}
+	srcRows, err := e.Store.RunSources(ctx, r.ID)
+	if err != nil {
+		return err
+	}
+	for _, rs := range srcRows {
+		if rs.Truncated {
+			st.Truncated = true
+		}
+		if rs.FeedShort && rs.FeedFromMs.Valid && (st.FeedFromMs == 0 || rs.FeedFromMs.Int64 < st.FeedFromMs) {
+			st.FeedFromMs = rs.FeedFromMs.Int64
+		}
+	}
 	private := false
 	var included []norm.NormNote
 	for i, rn := range rows {
@@ -1320,6 +1468,8 @@ func (e *Engine) finish(ctx context.Context, src *htlSource, r *store.Run, out r
 			st.Summarized++
 			private = private || notes[i].NeedsLocal() || notes[i].LoginOnly()
 			included = append(included, notes[i])
+		case norm.ExcludedDuplicate:
+			st.Deduped++
 		case norm.ExcludedThread:
 			st.MergedReplies++
 			private = private || notes[i].LoginOnly() // merged into a summarized conversation
@@ -1339,6 +1489,37 @@ func (e *Engine) finish(ctx context.Context, src *htlSource, r *store.Run, out r
 	res.Lang = r.Lang
 	res.Period.SinceMs, res.Period.UntilMs = r.SinceMs, r.UntilMs
 	res.Account = src.Owner()
+	res.Target = r.Target
+	for _, rs := range srcRows {
+		ss := SourceStat{Key: rs.SourceKey, Kind: rs.Kind, Fetched: rs.Fetched,
+			Truncated: rs.Truncated, FeedShort: rs.FeedShort,
+			Failed: rs.State == store.SourceFailed, Error: rs.Error.String}
+		if rs.FeedFromMs.Valid {
+			ss.FeedFromMs = rs.FeedFromMs.Int64
+		}
+		if sp := src.spec(rs.SourceKey); sp != nil {
+			ss.Label = sp.Label
+		}
+		if rs.AccountID == src.acc.ID {
+			ss.Account = src.Owner()
+		}
+		for i, rn := range rows {
+			if rn.Excluded.String != "" {
+				continue
+			}
+			for _, k := range notes[i].Sources {
+				if k == rs.SourceKey {
+					ss.Summarized++
+				}
+			}
+			// notes stored before sources were recorded belong to the
+			// run's only source
+			if len(notes[i].Sources) == 0 && len(srcRows) == 1 {
+				ss.Summarized++
+			}
+		}
+		res.Sources = append(res.Sources, ss)
+	}
 	// LLM text is kept as plain text with **bold** only (see mfm.CleanMarkdown);
 	// DMs defuse MFM on top of that (mfm.ForNote), pages render the bold.
 	res.Headline = mfm.CleanMarkdown(out.Headline)
@@ -1407,7 +1588,7 @@ func (e *Engine) noteRef(n norm.NormNote) NoteRef {
 // (store.ClaimDM): a worker that died mid-send, or a send whose result is
 // unknown (timeout, gateway error), is not repeated; the run still
 // finishes, and the page has the summary.
-func (e *Engine) stepDeliver(ctx context.Context, src *htlSource, r *store.Run) error {
+func (e *Engine) stepDeliver(ctx context.Context, src *runSource, r *store.Run) error {
 	var res Result
 	if err := json.Unmarshal([]byte(r.ResultJSON.String), &res); err != nil {
 		return err
@@ -1452,7 +1633,7 @@ func (e *Engine) stepDeliver(ctx context.Context, src *htlSource, r *store.Run) 
 			return err
 		}
 	}
-	if advancesLastUntil(r.PeriodKind) {
+	if r.Target == store.TargetHTL && advancesLastUntil(r.PeriodKind) {
 		if err := e.Store.SetLastUntil(ctx, r.AccountID, r.UntilMs); err != nil {
 			return err
 		}
@@ -1461,7 +1642,9 @@ func (e *Engine) stepDeliver(ctx context.Context, src *htlSource, r *store.Run) 
 }
 
 // advancesLastUntil: a run with an explicit period ("3時間") covers only
-// that window, so "since the previous summary" stays where it was.
+// that window, so "since the previous summary" stays where it was. The
+// caller also requires the home target: last_until_ms is the home
+// timeline's mark, and a local/both run must not move it.
 func advancesLastUntil(kind string) bool {
 	return kind != store.PeriodExplicit && kind != store.PeriodDaily
 }

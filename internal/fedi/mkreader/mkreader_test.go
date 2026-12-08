@@ -32,7 +32,7 @@ func TestHomePage(t *testing.T) {
 	defer srv.Close()
 	c := misskey.New(strings.TrimPrefix(srv.URL, "http://"), "tok")
 	c.Scheme = "http"
-	p, err := New(c).Home(context.Background(), "")
+	p, err := New(c).Timeline(context.Background(), "htl", "")
 	if err != nil {
 		t.Fatal(err)
 	}

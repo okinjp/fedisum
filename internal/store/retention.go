@@ -73,6 +73,9 @@ func (s *Store) DeleteRun(ctx context.Context, id string) error {
 	if err := deleteIntermediate(ctx, tx, id); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM run_sources WHERE run_id=?`, id); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM runs WHERE id=?`, id); err != nil {
 		return err
 	}
@@ -259,6 +262,10 @@ func cleanupRules(now int64, keep Retention) []cleanupRule {
 		// the run already; this catches what a crash left behind)
 		{name: "notes of ended or missing runs", table: "run_notes", where: `run_id NOT IN (SELECT id FROM runs WHERE state NOT IN ('done','failed'))`, stat: orphans},
 		{name: "chunks of ended or missing runs", table: "run_chunks", where: `run_id NOT IN (SELECT id FROM runs WHERE state NOT IN ('done','failed'))`, stat: orphans},
+		// source rows live as long as their run record (statistics)
+		{name: "sources of missing runs", table: "run_sources", where: `run_id NOT IN (SELECT id FROM runs)`, stat: orphans},
+		{name: "group members of a deleted account", table: "group_members", where: `account_id NOT IN (SELECT id FROM accounts)`, stat: orphans},
+		{name: "groups of a deleted account", table: "`groups`", where: `owner_account_id NOT IN (SELECT id FROM accounts)`, stat: orphans},
 		{name: "expired login sessions", table: "web_sessions", where: `expires_ms < ? OR account_id NOT IN (SELECT id FROM accounts)`, args: []any{now}, stat: orphans},
 		{name: "MiAuth sessions not completed", table: "miauth_sessions", where: `created_ms < ?`, args: []any{now - miauthKeep.Milliseconds()}},
 		{name: "OAuth authorizations not completed", table: "oauth_states", where: `created_ms < ?`, args: []any{now - OAuthStateTTL.Milliseconds()}},
