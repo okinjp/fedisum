@@ -89,6 +89,25 @@ func (p *Provider) flightCap() int {
 	return min(max(n, 1), maxPerProvider)
 }
 
+// throughput is the provider's estimated serving rate in requests per
+// second, for the conditional fallbacks' wait estimate: a paced provider
+// is bound by its start interval, an unpaced one by how many requests it
+// keeps in flight over its measured reply time. 0 when neither is known
+// yet (no spacing and no reply measured in this process): the estimate
+// then rests on when a provider frees up, as before.
+func (p *Provider) throughput() float64 {
+	if iv := p.interval(); iv > 0 {
+		return float64(time.Second) / float64(iv)
+	}
+	p.fl.mu.Lock()
+	ema := p.fl.ema
+	p.fl.mu.Unlock()
+	if ema <= 0 {
+		return 0
+	}
+	return float64(p.flightCap()) / ema.Seconds()
+}
+
 // acquire takes an in-flight place. When none is free it reports when one
 // is expected to be (half a reply time from now, at least a second).
 func (p *Provider) acquire(now time.Time) (bool, time.Time) {
@@ -297,7 +316,7 @@ func (c *Chain) pick(ctx context.Context, r Request, skip func(*Provider) bool, 
 	allDisabled, stopped := true, 0
 	// what the earlier unconditional providers offer (for the estimate)
 	var primFree time.Time
-	primRPM, primN, primUnpaced := 0, 0, false
+	primRate, primN := 0.0, 0
 	for _, p := range c.Providers {
 		if r.RequireLocal && !p.cfg.Local {
 			refused = append(refused, p.cfg.Name+": not local")
@@ -328,8 +347,8 @@ func (c *Chain) pick(ctx context.Context, r Request, skip func(*Provider) bool, 
 			if primFree.After(now) {
 				wait = primFree.Sub(now)
 			}
-			if !primUnpaced && primRPM > 0 {
-				wait += time.Duration(float64(r.Backlog) * float64(time.Minute) / float64(primRPM))
+			if primRate > 0 {
+				wait += time.Duration(float64(r.Backlog) / primRate * float64(time.Second))
 			}
 			if wait <= time.Duration(t)*time.Second {
 				refused = append(refused, p.cfg.Name+": fallback, queue short")
@@ -345,11 +364,7 @@ func (c *Chain) pick(ctx context.Context, r Request, skip func(*Provider) bool, 
 				return
 			}
 			primN++
-			if p.cfg.RPM > 0 {
-				primRPM += p.cfg.RPM
-			} else {
-				primUnpaced = true
-			}
+			primRate += p.throughput()
 			if primFree.IsZero() || free.Before(primFree) {
 				primFree = free
 			}
