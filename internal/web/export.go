@@ -49,20 +49,24 @@ type exportDoc struct {
 	Version int `json:"version"`
 	// ID, Zatsu and ZatsuShorts are set only by the API
 	// (GET /api/v1/summaries/{pid}); downloads leave them out.
-	ID          string          `json:"id,omitempty"`
-	Zatsu       string          `json:"zatsu,omitempty"`
-	ZatsuShorts []string        `json:"zatsu_shorts,omitempty"`
-	Account     string          `json:"account"`
-	Since       string          `json:"since"`
-	Until       string          `json:"until"`
-	Made        string          `json:"made"`
-	Expires     string          `json:"expires"`
-	Headline    string          `json:"headline"`
-	Topics      []exportTopic   `json:"topics"`
-	Notable     []exportNotable `json:"notable"`
-	Mentions    []exportNote    `json:"mentions,omitempty"`
-	Fetched     int             `json:"fetched"`
-	Summarize   int             `json:"summarized"`
+	ID          string   `json:"id,omitempty"`
+	Zatsu       string   `json:"zatsu,omitempty"`
+	ZatsuShorts []string `json:"zatsu_shorts,omitempty"`
+	Account     string   `json:"account"`
+	// Target is what was summarized ("htl" / "ltl" / "both" / "group");
+	// Sources is each fetch source's outcome.
+	Target    string                `json:"target"`
+	Sources   []pipeline.SourceStat `json:"sources,omitempty"`
+	Since     string                `json:"since"`
+	Until     string                `json:"until"`
+	Made      string                `json:"made"`
+	Expires   string                `json:"expires"`
+	Headline  string                `json:"headline"`
+	Topics    []exportTopic         `json:"topics"`
+	Notable   []exportNotable       `json:"notable"`
+	Mentions  []exportNote          `json:"mentions,omitempty"`
+	Fetched   int                   `json:"fetched"`
+	Summarize int                   `json:"summarized"`
 	// FeedFrom: the home timeline held nothing older than this (the
 	// period's earlier part is missing); absent when it reached the start.
 	FeedFrom string `json:"feed_from,omitempty"`
@@ -75,7 +79,11 @@ func exNote(n pipeline.NoteRef) exportNote {
 func rfc(ms int64) string { return time.UnixMilli(ms).In(time.Local).Format(time.RFC3339) }
 
 func buildExport(v *summaryView) exportDoc {
-	d := exportDoc{Version: ExportVersion, Account: v.Account,
+	target := v.Target
+	if target == "" {
+		target = "htl"
+	}
+	d := exportDoc{Version: ExportVersion, Account: v.Account, Target: target, Sources: v.Sources,
 		Since: rfc(v.Period.SinceMs), Until: rfc(v.Period.UntilMs), Made: rfc(v.MadeMs), Expires: rfc(v.ExpiresMs),
 		Headline: v.Headline, Topics: []exportTopic{}, Notable: []exportNotable{},
 		Fetched: v.Stats.Fetched, Summarize: v.Stats.Summarized}
@@ -141,7 +149,7 @@ func renderMarkdown(d exportDoc) string {
 	var b strings.Builder
 	short := func(s string) string { t, _ := time.Parse(time.RFC3339, s); return t.Format("2006-01-02 15:04") }
 	b.WriteString("# 不在中のまとめ\n\n")
-	fmt.Fprintf(&b, "- アカウント: %s\n- 期間: %s 〜 %s\n- 作成: %s\n- %d件中 %d件を要約\n\n", mdEscape(d.Account), short(d.Since), short(d.Until), short(d.Made), d.Fetched, d.Summarize)
+	fmt.Fprintf(&b, "- アカウント: %s\n- 対象: %s\n- 期間: %s 〜 %s\n- 作成: %s\n- %d件中 %d件を要約\n\n", mdEscape(d.Account), targetLabel(d.Target), short(d.Since), short(d.Until), short(d.Made), d.Fetched, d.Summarize)
 	if d.FeedFrom != "" {
 		fmt.Fprintf(&b, "%s より前のノートは、サーバーのホームタイムラインに残っていなかったため含まれていません。\n\n", short(d.FeedFrom))
 	}

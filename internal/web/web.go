@@ -109,7 +109,7 @@ type Server struct {
 
 func (s *Server) Handler() http.Handler {
 	funcs := template.FuncMap{
-		"ms":       func(ms int64) string { return time.UnixMilli(ms).In(time.Local).Format("2006-01-02 15:04") },
+		"ms":       formatMs,
 		"errlabel": errLabel,
 		"stars":    func(n int) string { return strings.Repeat("●", n) + strings.Repeat("○", 5-n) },
 		// md renders LLM text: Markdown reduced to plain text, **bold** kept (escaped HTML).
@@ -356,6 +356,14 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 		zst := settingsOf(a)
 		data["ZatsuOn"] = zst.Zatsu
 		data["ZatsuMode"] = zst.ZatsuMode
+		target := r.URL.Query().Get("target")
+		if target != store.TargetHTL && target != store.TargetLTL && target != store.TargetBoth {
+			target = zst.LastTarget
+		}
+		if target != store.TargetLTL && target != store.TargetBoth {
+			target = store.TargetHTL
+		}
+		data["Target"] = target
 		data["TZ"] = time.Now().Format("MST")
 		data["BotDM"] = s.Cfg.Bot != nil
 		lim := s.Limits()
@@ -394,6 +402,35 @@ type recentItem struct {
 	URL, Headline    string
 	SinceMs, UntilMs int64
 	Daily            bool // the daily summary; otherwise started by hand (page, period or mention)
+	// TargetTag is the target's tag ("ローカル" / "ホーム＋ローカル" /
+	// "グループ"); "" for the home timeline, which needs no tag.
+	TargetTag string
+}
+
+// targetTag is a run target's short label; "" for htl.
+func targetTag(target string) string {
+	switch target {
+	case store.TargetLTL:
+		return "ローカル"
+	case store.TargetBoth:
+		return "ホーム＋ローカル"
+	case store.TargetGroup:
+		return "グループ"
+	}
+	return ""
+}
+
+// targetLabel is a run target's label for the summary page's meta list.
+func targetLabel(target string) string {
+	switch target {
+	case store.TargetLTL:
+		return "ローカルタイムライン"
+	case store.TargetBoth:
+		return "ホーム＋ローカル"
+	case store.TargetGroup:
+		return "グループ"
+	}
+	return "ホームタイムライン"
 }
 
 // recentLimit is how many kept summaries the top page lists.
@@ -410,9 +447,13 @@ func (s *Server) recent(r *http.Request, a *store.Account) []recentItem {
 		if json.Unmarshal([]byte(run.ResultJSON.String), &res) != nil {
 			continue
 		}
+		target := run.Target
+		if res.Target != "" {
+			target = res.Target
+		}
 		out = append(out, recentItem{URL: "/s/" + run.PublicID.String, Headline: res.Headline,
 			SinceMs: run.SinceMs, UntilMs: run.UntilMs,
-			Daily: run.PeriodKind == store.PeriodDaily})
+			Daily: run.PeriodKind == store.PeriodDaily, TargetTag: targetTag(target)})
 	}
 	return out
 }
@@ -531,7 +572,18 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, msg, http.StatusBadRequest)
 		return
 	}
-	run, _, _, err := pipeline.StartActive(r.Context(), s.Store, a, lim, nil, d, until)
+	target := r.FormValue("target")
+	if target == store.TargetBoth {
+		http.Error(w, "ホーム＋ローカルはまだ準備中です。ホームかローカルを選んでください", http.StatusBadRequest)
+		return
+	}
+	if target != store.TargetLTL {
+		target = store.TargetHTL
+	}
+	run, _, created, err := pipeline.StartActive(r.Context(), s.Store, a, lim, nil, d, until, target)
+	if err == nil && created {
+		s.saveLastTarget(r, a, target)
+	}
 	if errors.Is(err, store.ErrFrozen) { // frozen after the middleware's check
 		s.maintenancePage(w, r)
 		return
@@ -545,6 +597,22 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/run/"+run.ID, http.StatusSeeOther)
+}
+
+// saveLastTarget remembers the target of a manual run that just
+// started, as the top page's next initial selection. Best effort: a
+// failure only loses the convenience.
+func (s *Server) saveLastTarget(r *http.Request, a *store.Account, target string) {
+	if settingsOf(a).LastTarget == target {
+		return
+	}
+	blob := map[string]json.RawMessage{}
+	_ = json.Unmarshal([]byte(a.SettingsJSON), &blob)
+	blob["last_target"], _ = json.Marshal(target)
+	out, _ := json.Marshal(blob)
+	if err := s.Store.SetSettingsJSON(r.Context(), a.ID, string(out)); err != nil {
+		s.Log.Warn("save last_target", "account", a.ID, "err", err)
+	}
 }
 
 // quotaView is the top page's line on the daily run cap.
@@ -675,11 +743,19 @@ func (s *Server) maxRun() time.Duration {
 
 type summaryView struct {
 	pipeline.Result
-	ExpiresMs   int64  // when retention deletes this result
-	MadeMs      int64  // when the summary was made (run finished; created while delivering)
-	DeleteURL   string // set when the viewer owns it and may delete it
-	DownloadURL string // "/s/{pid}": ?dl=md / ?dl=json download the page
-	CSRF        string
+	// TargetLabel is the meta list's 対象 row; MentionsOutside marks
+	// the mentions section as outside the summarized target (ltl/both).
+	TargetLabel     string
+	MentionsOutside bool
+	// FeedNote / TruncatedNote are the honest-range notes under the
+	// counts (a feed that ended early; a local timeline cut at the cap).
+	FeedNote      string
+	TruncatedNote string
+	ExpiresMs     int64  // when retention deletes this result
+	MadeMs        int64  // when the summary was made (run finished; created while delivering)
+	DeleteURL     string // set when the viewer owns it and may delete it
+	DownloadURL   string // "/s/{pid}": ?dl=md / ?dl=json download the page
+	CSRF          string
 	// 雑まとめ side card (see zatsu.go): shown only when the owner
 	// turned it on; ZatsuMode is "long" (大盛り一杯) or "short" (小鉢三つ).
 	ZatsuOn        bool
@@ -694,6 +770,40 @@ type gateView struct {
 	Host    string
 	Next    string
 	Other   string // the account logged in instead, if any
+}
+
+// formatMs is the templates' ms function: a Unix-ms time in local time.
+func formatMs(ms int64) string {
+	return time.UnixMilli(ms).In(time.Local).Format("2006-01-02 15:04")
+}
+
+// fillTargetView sets the summary page's target row and range notes
+// from the result (falling back to the run row for old results).
+func fillTargetView(view *summaryView, run *store.Run) {
+	target := view.Target
+	if target == "" && run != nil {
+		target = run.Target
+	}
+	view.TargetLabel = targetLabel(target)
+	view.MentionsOutside = target == store.TargetLTL || target == store.TargetBoth
+	// The feed ended inside the period: say from when it covers, in
+	// the target's own words.
+	if view.Stats.FeedFromMs > 0 {
+		label := "ホーム"
+		for _, ss := range view.Sources {
+			if ss.FeedShort && ss.Label != "" {
+				label = ss.Label
+			}
+		}
+		view.FeedNote = label + "タイムラインに残っていなかったため含まれていません"
+	}
+	// A local timeline cut at the cap covers only its newest part:
+	// say from when, instead of implying the whole period.
+	for _, ss := range view.Sources {
+		if ss.Truncated && ss.Kind == store.SourceLTL && ss.OldestMs > 0 {
+			view.TruncatedNote = "ローカルは流量が多いため、" + formatMs(ss.OldestMs) + " 以降のノートだけが対象になっています"
+		}
+	}
 }
 
 // summary renders /s/{public_id}. Every summary is owner-only; anyone else
@@ -742,6 +852,7 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := summaryView{Result: res}
+	fillTargetView(&view, run)
 	end := run.FinishedMs
 	if end == 0 {
 		end = store.Now() // still delivering

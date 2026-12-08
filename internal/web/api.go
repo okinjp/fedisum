@@ -266,6 +266,17 @@ func (s *Server) apiMe(w http.ResponseWriter, r *http.Request) {
 	writeAPIJSON(w, http.StatusOK, me)
 }
 
+// targetOf is a summary's target, from the result or the run row.
+func targetOf(run *store.Run, res *pipeline.Result) string {
+	if res != nil && res.Target != "" {
+		return res.Target
+	}
+	if run.Target != "" {
+		return run.Target
+	}
+	return store.TargetHTL
+}
+
 type apiSummaryItem struct {
 	ID         string `json:"id"`
 	Headline   string `json:"headline"`
@@ -274,6 +285,7 @@ type apiSummaryItem struct {
 	Made       string `json:"made"`
 	Expires    string `json:"expires"`
 	Daily      bool   `json:"daily"`
+	Target     string `json:"target"`
 	Fetched    int    `json:"fetched"`
 	Summarized int    `json:"summarized"`
 	URL        string `json:"url"`
@@ -362,6 +374,7 @@ func (s *Server) apiSummaries(w http.ResponseWriter, r *http.Request) {
 			Since: rfc(run.SinceMs), Until: rfc(run.UntilMs),
 			Made: rfc(madeMs(run)), Expires: rfc(s.expiresMs(run)),
 			Daily:      run.PeriodKind == store.PeriodDaily,
+			Target:     targetOf(run, &res),
 			Fetched:    res.Stats.Fetched,
 			Summarized: res.Stats.Summarized,
 			URL:        "/s/" + run.PublicID.String,

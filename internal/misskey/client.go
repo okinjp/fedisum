@@ -370,12 +370,23 @@ func (n Note) ReactionTotal() int {
 // Timeline fetches one page of the home timeline, newest first, older than untilID.
 // allowPartial:false: see above.
 func (c *Client) Timeline(ctx context.Context, untilID string, limit int) ([]Note, error) {
+	return c.timeline(ctx, "/api/notes/timeline", untilID, limit)
+}
+
+// LocalTimeline fetches one page of the local timeline (the server's own
+// public and home notes), newest first, older than untilID. The
+// parameters are the home timeline's; allowPartial:false as there.
+func (c *Client) LocalTimeline(ctx context.Context, untilID string, limit int) ([]Note, error) {
+	return c.timeline(ctx, "/api/notes/local-timeline", untilID, limit)
+}
+
+func (c *Client) timeline(ctx context.Context, path, untilID string, limit int) ([]Note, error) {
 	body := map[string]any{"limit": limit, "withRenotes": true, "allowPartial": false}
 	if untilID != "" {
 		body["untilId"] = untilID
 	}
 	var notes []Note
-	err := c.post(ctx, "/api/notes/timeline", body, &notes)
+	err := c.post(ctx, path, body, &notes)
 	return notes, err
 }
 

@@ -1395,8 +1395,11 @@ type SourceStat struct {
 	Truncated  bool   `json:"truncated,omitempty"`
 	FeedShort  bool   `json:"feed_short,omitempty"`
 	FeedFromMs int64  `json:"feed_from_ms,omitempty"`
-	Failed     bool   `json:"failed,omitempty"`
-	Error      string `json:"error,omitempty"`
+	// OldestMs is the oldest note this source gave (timeline-entry
+	// time): with Truncated, the effective start of the summary.
+	OldestMs int64  `json:"oldest_ms,omitempty"`
+	Failed   bool   `json:"failed,omitempty"`
+	Error    string `json:"error,omitempty"`
 }
 
 type Result struct {
@@ -1504,6 +1507,9 @@ func (e *Engine) finish(ctx context.Context, src *runSource, r *store.Run, out r
 			ss.Account = src.Owner()
 		}
 		for i, rn := range rows {
+			if rn.SourceKey == rs.SourceKey && (ss.OldestMs == 0 || rn.CreatedMs < ss.OldestMs) {
+				ss.OldestMs = rn.CreatedMs
+			}
 			if rn.Excluded.String != "" {
 				continue
 			}
@@ -1796,22 +1802,39 @@ func ActivePeriod(a *store.Account, lim Limits, d time.Duration, until int64) Pe
 	return p
 }
 
-// StartActive queues an active run over ActivePeriod(a, lim, d, until)
-// (until <= 0 means now). If the user already has an unfinished run, that
-// run is returned with created=false; at the daily cap it returns a
-// *store.LimitError (errors.Is ErrLimit).
-func StartActive(ctx context.Context, st *store.Store, a *store.Account, lim Limits, bot *BotTrigger, d time.Duration, until int64) (*store.Run, Period, bool, error) {
+// ErrTargetNotYet: the target cannot be started yet (both, until the
+// allocation stage; group, until the group stage).
+var ErrTargetNotYet = errors.New("target not supported yet")
+
+// StartActive queues an active run of target (store.TargetHTL /
+// TargetLTL; "" = htl) over ActivePeriod(a, lim, d, until)
+// (until <= 0 means now). The "since the last summary" mark belongs to
+// the home timeline, so a local run without an explicit period covers
+// the last 24 hours instead and does not move the mark. If the user
+// already has an unfinished run, that run is returned with
+// created=false; at the daily cap it returns a *store.LimitError
+// (errors.Is ErrLimit).
+func StartActive(ctx context.Context, st *store.Store, a *store.Account, lim Limits, bot *BotTrigger, d time.Duration, until int64, target string) (*store.Run, Period, bool, error) {
+	if target == "" {
+		target = store.TargetHTL
+	}
+	if target != store.TargetHTL && target != store.TargetLTL {
+		return nil, Period{}, false, ErrTargetNotYet
+	}
 	if until <= 0 {
 		until = store.Now()
 	}
+	if target != store.TargetHTL && d <= 0 {
+		d = DailyWindow
+	}
 	p := ActivePeriod(a, lim, d, until)
-	run, created, err := startRun(ctx, st, a.ID, store.OwnerKey(a.Host, a.RemoteUserID), p, lim, bot, "")
+	run, created, err := startRun(ctx, st, a.ID, store.OwnerKey(a.Host, a.RemoteUserID), p, lim, bot, "", target)
 	return run, p, created, err
 }
 
 // StartRun queues an active run "since the last summary" up to now (web).
 func StartRun(ctx context.Context, st *store.Store, a *store.Account, lim Limits, bot *BotTrigger) (*store.Run, error) {
-	run, _, _, err := StartActive(ctx, st, a, lim, bot, 0, 0)
+	run, _, _, err := StartActive(ctx, st, a, lim, bot, 0, 0, store.TargetHTL)
 	return run, err
 }
 
@@ -1824,12 +1847,12 @@ const DailyWindow = 24 * time.Hour
 // unfinished run (that run is returned and nothing is queued).
 func StartDaily(ctx context.Context, st *store.Store, a *store.Account, until int64) (*store.Run, bool, error) {
 	p := Period{Since: until - DailyWindow.Milliseconds(), Until: until, Kind: store.PeriodDaily}
-	return startRun(ctx, st, a.ID, store.OwnerKey(a.Host, a.RemoteUserID), p, Limits{}, nil, "")
+	return startRun(ctx, st, a.ID, store.OwnerKey(a.Host, a.RemoteUserID), p, Limits{}, nil, "", store.TargetHTL)
 }
 
-func startRun(ctx context.Context, st *store.Store, ownerID, ownerKey string, p Period, lim Limits, bot *BotTrigger, lang string) (*store.Run, bool, error) {
+func startRun(ctx context.Context, st *store.Store, ownerID, ownerKey string, p Period, lim Limits, bot *BotTrigger, lang, target string) (*store.Run, bool, error) {
 	run := store.Run{ID: secret.RandomID(12), AccountID: ownerID, SinceMs: p.Since, UntilMs: p.Until, TriggerKind: "web",
-		OwnerKey: ownerKey, PeriodKind: p.Kind, Lang: lang, NoQuota: p.Kind == store.PeriodDaily}
+		OwnerKey: ownerKey, PeriodKind: p.Kind, Lang: lang, NoQuota: p.Kind == store.PeriodDaily, Target: target}
 	if p.Kind == store.PeriodDaily {
 		run.TriggerKind = "daily"
 	}

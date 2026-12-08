@@ -15,6 +15,11 @@ import (
 type accountSettings struct {
 	Zatsu     bool   `json:"zatsu"`
 	ZatsuMode string `json:"zatsu_mode"`
+	// LastTarget is the target chosen for the last manual run
+	// ("htl" / "ltl" / "both"), the top page's initial selection.
+	LastTarget string `json:"last_target,omitempty"`
+	// DailyTarget is the daily summary's target (stage 2).
+	DailyTarget string `json:"daily_target,omitempty"`
 }
 
 func settingsOf(a *store.Account) accountSettings {

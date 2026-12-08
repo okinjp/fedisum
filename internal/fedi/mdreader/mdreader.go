@@ -46,10 +46,17 @@ func (r *Reader) Me(ctx context.Context) (*fedi.Me, error) {
 // keeps only the latest ~800 entries of a home feed, so the end may come
 // before the period's start.
 func (r *Reader) Timeline(ctx context.Context, kind, cursor string) (*fedi.Page, error) {
-	if kind != fedi.KindHTL {
+	var sts []mastodon.Status
+	var next string
+	var err error
+	switch kind {
+	case fedi.KindHTL:
+		sts, next, err = r.C.Home(ctx, cursor, PageSize)
+	case fedi.KindLTL:
+		sts, next, err = r.C.Local(ctx, cursor, PageSize)
+	default:
 		return nil, fedi.ErrUnsupportedKind
 	}
-	sts, next, err := r.C.Home(ctx, cursor, PageSize)
 	if err != nil {
 		return nil, err
 	}

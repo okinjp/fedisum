@@ -31,10 +31,16 @@ func (r *Reader) Me(ctx context.Context) (*fedi.Me, error) {
 }
 
 func (r *Reader) Timeline(ctx context.Context, kind, cursor string) (*fedi.Page, error) {
-	if kind != fedi.KindHTL {
+	var notes []misskey.Note
+	var err error
+	switch kind {
+	case fedi.KindHTL:
+		notes, err = r.C.Timeline(ctx, cursor, PageSize)
+	case fedi.KindLTL:
+		notes, err = r.C.LocalTimeline(ctx, cursor, PageSize)
+	default:
 		return nil, fedi.ErrUnsupportedKind
 	}
-	notes, err := r.C.Timeline(ctx, cursor, PageSize)
 	if err != nil {
 		return nil, err
 	}

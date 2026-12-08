@@ -48,7 +48,7 @@ func TestIndexImportantNotes(t *testing.T) {
 	for _, want := range []string{
 		`<ul class="muted notes">`,
 		"日で削除します。ノートの本文そのものは保存しません",
-		"要約するのは公開・ホームのノートだけです。bot と #nobot のノートは除きます",
+		"要約するのは公開・ホームのノートだけです。ローカルを選ぶと、フォローしていない同じサーバーの人の公開ノートも対象になります。bot と #nobot のノートは除きます",
 		`詳しくは <a href="/about">about</a> へ`,
 	} {
 		if !strings.Contains(body, want) {

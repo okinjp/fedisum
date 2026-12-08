@@ -1,16 +1,18 @@
 {{define "toc"}}<ol class="toc">{{range $i, $t := .Topics}}<li><a href="#t{{$i}}">{{md $t.Title}}</a> <span class="imp">{{stars $t.Importance}}</span></li>{{end}}</ol>
-<ul class="toc2">{{if .Notable}}<li><a href="#notable">見逃すと惜しいノート</a> <span class="muted">{{len .Notable}}</span></li>{{end}}<li><a href="#mentions">あなた宛てのメンション</a> <span class="muted">{{.Stats.Mentions}}</span></li></ul>{{end}}
+<ul class="toc2">{{if .Notable}}<li><a href="#notable">見逃すと惜しいノート</a> <span class="muted">{{len .Notable}}</span></li>{{end}}<li><a href="#mentions">あなた宛てのメンション{{if .MentionsOutside}}(対象外){{end}}</a> <span class="muted">{{.Stats.Mentions}}</span></li></ul>{{end}}
 {{template "head"}}<title>不在中のまとめ</title></head><body class="wide">
 <h1><span>不在中のまとめ{{if .MadeMs}}<span class="sub made">{{ms .MadeMs}} 作成</span>{{end}}</span></h1>
 <div class="row" style="justify-content:flex-end"><form method="get" action="/"><button>トップ</button></form></div>
 <div class="cols sum"><aside class="side card">
 <dl class="meta">
 <dt>アカウント</dt><dd class="left">{{.Account}}</dd>
+<dt>対象</dt><dd class="left">{{.TargetLabel}}</dd>
 <dt>期間</dt><dd class="left">{{ms .Period.SinceMs}} 〜 {{ms .Period.UntilMs}}</dd>
 <div class="sep"></div>
 <dt>要約</dt><dd>{{.Stats.Summarized}} / {{.Stats.Fetched}}件{{if .Stats.Truncated}} (上限に達したため一部を省略){{end}}</dd>
 <dt class="muted">対象外</dt><dd class="muted">{{.Stats.Excluded}}件 (非公開/短文等)</dd>
-{{if .Stats.FeedFromMs}}<dt class="muted">取得範囲</dt><dd class="muted left">{{ms .Stats.FeedFromMs}} より前のノートは、サーバーのホームタイムラインに残っていなかったため含まれていません</dd>{{end}}
+{{if .Stats.FeedFromMs}}<dt class="muted">取得範囲</dt><dd class="muted left">{{ms .Stats.FeedFromMs}} より前のノートは、サーバーの{{.FeedNote}}</dd>{{end}}
+{{with .TruncatedNote}}<dt class="muted">取得範囲</dt><dd class="muted left">{{.}}</dd>{{end}}
 <div class="sep"></div>
 <dt>削除予定</dt><dd class="left">{{ms .ExpiresMs}} ごろ</dd>
 {{with .DownloadURL}}<dt>ダウンロード</dt><dd class="left"><a href="{{.}}?dl=md" download>Markdown</a> · <a href="{{.}}?dl=json" download>JSON</a></dd>{{end}}
@@ -24,7 +26,7 @@
 <ul class="refs">{{range $t.Notes}}<li><a href="{{.URL}}" rel="noopener noreferrer" target="_blank">{{.Author}}</a>{{template "excerpt" .}}</li>{{end}}</ul>
 </div>{{end}}
 {{if .Notable}}<h2 id="notable">見逃すと惜しいノート</h2>{{range .Notable}}<div class="card"><a href="{{.Note.URL}}" rel="noopener noreferrer" target="_blank">{{.Note.Author}}</a>{{template "excerpt" .Note}} — {{md .Reason}}</div>{{end}}{{end}}
-<h2 id="mentions">あなた宛てのメンション({{.Stats.Mentions}}件{{if .Stats.MentionsHidden}}、うち非公開 {{.Stats.MentionsHidden}}件は非表示{{end}})</h2>
+<h2 id="mentions">あなた宛てのメンション{{if .MentionsOutside}}(対象外){{end}}({{.Stats.Mentions}}件{{if .Stats.MentionsHidden}}、うち非公開 {{.Stats.MentionsHidden}}件は非表示{{end}})</h2>
 {{range .Mentions}}<div class="card"><a href="{{.URL}}" rel="noopener noreferrer" target="_blank">{{.Author}}</a>{{template "excerpt" .}}</div>{{else}}<p class="muted">ありません</p>{{end}}
 </div>
 {{if .DeleteURL}}<aside class="side2"><details class="card delete"><summary>このまとめを削除</summary>

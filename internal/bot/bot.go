@@ -316,7 +316,7 @@ func (b *Bot) handle(ctx context.Context, n misskey.Note) error {
 	// summary". The period ends at the mention's time.
 	d, _ := ParsePeriod(deref(n.Text))
 	b.at("start")
-	run, p, created, err := pipeline.StartActive(ctx, b.Store, acc, b.limits(), trig, d, b.mentionTime(n).UnixMilli())
+	run, p, created, err := pipeline.StartActive(ctx, b.Store, acc, b.limits(), trig, d, b.mentionTime(n).UnixMilli(), store.TargetHTL)
 	if errors.Is(err, pipeline.ErrLimit) {
 		return b.reply(ctx, trig, pipeline.LimitMessage(err))
 	}

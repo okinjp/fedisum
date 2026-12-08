@@ -30,6 +30,7 @@ import (
 type srv struct {
 	mu       sync.Mutex
 	tl       []map[string]any // newest first (ids descending)
+	ltl      []map[string]any // local timeline, same shape
 	mentions []map[string]any // newest first
 	lang     any
 	desc     map[string]string // users/show description by id
@@ -107,6 +108,12 @@ func (f *srv) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		enc.Encode(map[string]any{"id": "me", "username": "alice", "lang": f.lang})
 	case "/api/notes/timeline":
 		enc.Encode(page(f.tl))
+	case "/api/notes/local-timeline":
+		if body["allowPartial"] != false {
+			w.WriteHeader(400)
+			return
+		}
+		enc.Encode(page(f.ltl))
 	case "/api/notes/mentions":
 		enc.Encode(page(f.mentions))
 	case "/api/users/show":

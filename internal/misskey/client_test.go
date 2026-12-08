@@ -160,6 +160,8 @@ func TestPageRequestsAllowPartialFalse(t *testing.T) {
 	steps := []func() error{
 		func() error { _, err := c.Timeline(ctx, "", 100); return err },
 		func() error { _, err := c.Timeline(ctx, "a0", 100); return err },
+		func() error { _, err := c.LocalTimeline(ctx, "", 100); return err },
+		func() error { _, err := c.LocalTimeline(ctx, "a0", 100); return err },
 		func() error { _, err := c.Mentions(ctx, "", 100); return err },
 		func() error { _, err := c.Mentions(ctx, "a0", 100); return err },
 		func() error { _, err := c.MentionsSince(ctx, "a0", 30); return err },
@@ -169,7 +171,7 @@ func TestPageRequestsAllowPartialFalse(t *testing.T) {
 			t.Fatalf("step %d: %v", i, err)
 		}
 	}
-	takes := map[string]bool{"/api/notes/timeline": true}
+	takes := map[string]bool{"/api/notes/timeline": true, "/api/notes/local-timeline": true}
 	if len(calls) != len(steps) {
 		t.Fatalf("calls %d", len(calls))
 	}

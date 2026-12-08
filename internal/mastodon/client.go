@@ -249,12 +249,27 @@ type Notification struct {
 
 // Home fetches one page of the home timeline older than maxID.
 func (c *Client) Home(ctx context.Context, maxID string, limit int) ([]Status, string, error) {
-	q := url.Values{"limit": {strconv.Itoa(limit)}}
+	return c.timeline(ctx, "/api/v1/timelines/home", nil, maxID, limit)
+}
+
+// Local fetches one page of the local timeline (the public timeline
+// restricted to the server's own statuses) older than maxID. Only
+// public statuses come back; unlisted ones are not included, unlike
+// Misskey's local timeline, which also carries home-visibility notes.
+func (c *Client) Local(ctx context.Context, maxID string, limit int) ([]Status, string, error) {
+	return c.timeline(ctx, "/api/v1/timelines/public", url.Values{"local": {"true"}}, maxID, limit)
+}
+
+func (c *Client) timeline(ctx context.Context, path string, q url.Values, maxID string, limit int) ([]Status, string, error) {
+	if q == nil {
+		q = url.Values{}
+	}
+	q.Set("limit", strconv.Itoa(limit))
 	if maxID != "" {
 		q.Set("max_id", maxID)
 	}
 	var out []Status
-	next, err := c.get(ctx, "/api/v1/timelines/home", q, &out)
+	next, err := c.get(ctx, path, q, &out)
 	return out, next, err
 }
 

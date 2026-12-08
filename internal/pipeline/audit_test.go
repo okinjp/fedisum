@@ -137,7 +137,7 @@ func TestFiveFailures(t *testing.T) {
 	}
 	// failed runs do not count: a new run is accepted with a cap of 1
 	acc, _ := e.st.GetAccount(e.ctx, e.accID)
-	if _, _, created, err := pipeline.StartActive(e.ctx, e.st, acc, pipeline.Limits{MaxPeriodDays: 7, RunsPerDay: 1}, nil, 0, 0); err != nil || !created {
+	if _, _, created, err := pipeline.StartActive(e.ctx, e.st, acc, pipeline.Limits{MaxPeriodDays: 7, RunsPerDay: 1}, nil, 0, 0, store.TargetHTL); err != nil || !created {
 		t.Errorf("after a failed run: %v %v", err, created)
 	}
 }
