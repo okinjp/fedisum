@@ -101,5 +101,5 @@ fedisum のチェーンは「並び順に試し、429・401/403・モデル消�
 
 ## 置かれた問い
 - NanoGPT と Chutes が残高切れのときに返すステータス(402 か別の値か)。未確認。
-- gpt-oss で map、DeepSeek で reduce の組み合わせ(急増時の節約案)は、この設定のあとで検討する(2026-12-08 12:03、おき)。
+- gpt-oss で map、DeepSeek で reduce の組み合わせ(急増時の節約案)→ 2026-12-08 に回答: [evals/2026-12-08-oss-map-ds-reduce.md](../evals/2026-12-08-oss-map-ds-reduce.md)。小さなチャンクなら使えるが、大きなチャンクでは粗くなる。チャンクの大きさを切り替えるには改修が必要。
 - `use_when_wait_over_sec` の値と、OpenRouter の月上限を $1 から上げるか。
