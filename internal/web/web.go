@@ -839,20 +839,13 @@ type summaryView struct {
 	// the mentions section as outside the summarized target (ltl/both).
 	TargetLabel     string
 	MentionsOutside bool
-	// FeedNote / TruncatedNote are the honest-range notes under the
-	// counts (a feed that ended early; a local timeline cut at the cap).
-	FeedNote      string
-	TruncatedNote string
-	// SourceNote is the per-source summarized counts (both/group);
-	// PartialNote says a source failed; ThinnedNote says the run
-	// was thinned by time buckets.
-	SourceNote  string
+	// FeedNote is the honest-range note under the counts (a feed
+	// that ended early).
+	FeedNote string
+	// PartialNote is the short body note when a source failed;
+	// per-source counts, allocation and thinning details stay in
+	// the result data, not on the page.
 	PartialNote string
-	ThinnedNote string
-	// GuaranteeNote says a source fell below its allocation
-	// minimum and why that can happen (the guarantee is a floor
-	// within what was fetched, not a promise to fetch deeper).
-	GuaranteeNote string
 	// GroupMembers is the member list of a group summary.
 	GroupMembers string
 	ExpiresMs    int64  // when retention deletes this result
@@ -901,23 +894,6 @@ func fillTargetView(view *summaryView, run *store.Run) {
 		}
 		view.FeedNote = label + "タイムラインに残っていなかったため含まれていません"
 	}
-	// A local timeline cut at the cap covers only its newest part:
-	// say from when, instead of implying the whole period.
-	for _, ss := range view.Sources {
-		if ss.Truncated && ss.Kind == store.SourceLTL && ss.OldestMs > 0 {
-			view.TruncatedNote = "ローカルは流量が多いため、" + formatMs(ss.OldestMs) + " 以降のノートだけが対象になっています"
-		}
-	}
-	if len(view.Sources) > 1 {
-		var parts []string
-		for _, ss := range view.Sources {
-			parts = append(parts, fmt.Sprintf("%s %d件", ss.Label, ss.Summarized))
-		}
-		view.SourceNote = strings.Join(parts, "・")
-		if view.Stats.Deduped > 0 {
-			view.SourceNote += fmt.Sprintf("、重複 %d件を除く", view.Stats.Deduped)
-		}
-	}
 	var failed []string
 	for _, ss := range view.Sources {
 		if ss.Failed {
@@ -925,8 +901,7 @@ func fillTargetView(view *summaryView, run *store.Run) {
 		}
 	}
 	if len(failed) > 0 {
-		// partial success still uses its slots; say so plainly
-		view.PartialNote = strings.Join(failed, "・") + "の取得に失敗したため、その分は含まれていません(途中まで読めた分は含まれます)。部分的に成功したまとめは、1日の実行回数を返却しません"
+		view.PartialNote = strings.Join(failed, "・") + "の取得に失敗したため、その分は含まれていません。"
 	}
 	if target == store.TargetGroup {
 		// "@a@x（ホーム＋ローカル）・@b@y（ローカル）": each
@@ -950,18 +925,6 @@ func fillTargetView(view *summaryView, run *store.Run) {
 			accts[i] = acct + "（" + strings.Join(kinds[acct], "＋") + "）"
 		}
 		view.GroupMembers = strings.Join(accts, "・")
-	}
-	if view.Stats.AllocatedOut > 0 {
-		for _, ss := range view.Sources {
-			if ss.Guarantee > 0 && !ss.Failed && ss.Summarized < ss.Guarantee {
-				view.GuaranteeNote = fmt.Sprintf("%s は最低保証の%d件に届いていません(取得%d件・要約%d件)。保証は取得できた範囲での下限で、返信の連鎖を会話に畳むことや除外で会話単位の件数が減ると届かないことがあります",
-					ss.Label, ss.Guarantee, ss.Fetched, ss.Summarized)
-				break
-			}
-		}
-	}
-	if view.Stats.Thinned > 0 {
-		view.ThinnedNote = fmt.Sprintf("流量が多いため、期間全体から時間で均して抽出したノートを対象にしています(%d件を省略)", view.Stats.Thinned)
 	}
 }
 

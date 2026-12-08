@@ -9,20 +9,15 @@
 <dt>対象</dt><dd class="left">{{.TargetLabel}}{{with .GroupMembers}}<br><span class="muted">{{.}}</span>{{end}}</dd>
 <dt>期間</dt><dd class="left">{{ms .Period.SinceMs}} 〜 {{ms .Period.UntilMs}}</dd>
 <div class="sep"></div>
-<dt>要約</dt><dd>{{.Stats.Summarized}} / {{.Stats.Fetched}}件{{if .Stats.Truncated}} (上限に達したため一部を省略){{end}}{{with .SourceNote}}<br><span class="muted">({{.}})</span>{{end}}</dd>
-{{with .PartialNote}}<dt class="muted">取得</dt><dd class="muted left">{{.}}</dd>{{end}}
-{{range .Warnings}}<dt class="muted">注意</dt><dd class="muted left">{{.}}</dd>{{end}}
-{{with .GuaranteeNote}}<dt class="muted">配分</dt><dd class="muted left">{{.}}</dd>{{end}}
-{{with .ThinnedNote}}<dt class="muted">抽出</dt><dd class="muted left">{{.}}</dd>{{end}}
+<dt>要約</dt><dd>{{.Stats.Summarized}} / {{.Stats.Fetched}}件{{if .Stats.Truncated}} (上限に達したため一部を省略){{end}}</dd>
 <dt class="muted">対象外</dt><dd class="muted">{{.Stats.Excluded}}件 (非公開/短文等)</dd>
 {{if .Stats.FeedFromMs}}<dt class="muted">取得範囲</dt><dd class="muted left">{{ms .Stats.FeedFromMs}} より前のノートは、サーバーの{{.FeedNote}}</dd>{{end}}
-{{with .TruncatedNote}}<dt class="muted">取得範囲</dt><dd class="muted left">{{.}}</dd>{{end}}
 <div class="sep"></div>
 <dt>削除予定</dt><dd class="left">{{ms .ExpiresMs}} ごろ</dd>
 {{with .DownloadURL}}<dt>ダウンロード</dt><dd class="left"><a href="{{.}}?dl=md" download>Markdown</a> · <a href="{{.}}?dl=json" download>JSON</a></dd>{{end}}
 </dl>
 </aside>
-<div class="main"><div class="card"><p>{{md .Headline}}</p></div>
+<div class="main">{{with .PartialNote}}<p class="muted">{{.}}</p>{{end}}<div class="card"><p>{{md .Headline}}</p></div>
 {{if .Topics}}<details class="card tocsp"><summary>目次({{len .Topics}}件の話題)</summary>{{template "toc" .}}</details>{{end}}
 {{range $i, $t := .Topics}}<div class="card" id="t{{$i}}">
 <h2>{{md $t.Title}} <span class="imp">{{stars $t.Importance}}</span></h2>

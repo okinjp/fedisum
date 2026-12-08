@@ -127,8 +127,8 @@ func TestTargetDisplay(t *testing.T) {
 	}
 }
 
-// A both summary shows per-source counts and the dedup count; a
-// partial one says which side failed; a thinned one says so.
+// A both summary shows the target label without per-source meta
+// notes; a partial one says which side failed in a short body note.
 func TestBothDisplay(t *testing.T) {
 	e := newWebEnv(t, nil)
 	a, c := e.login("dave")
@@ -150,19 +150,20 @@ func TestBothDisplay(t *testing.T) {
 		}
 	}
 	body := e.do("GET", "/s/pub1", nil, nil, c).Body.String()
-	for _, want := range []string{"ホーム＋ローカル", "(ホーム 5件・ローカル 5件、重複 2件を除く)"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("both summary lacks %q", want)
+	if !strings.Contains(body, "ホーム＋ローカル") {
+		t.Errorf("both summary lacks target label")
+	}
+	for _, gone := range []string{"重複 2件を除く", "最低保証", "時間で均して"} {
+		if strings.Contains(body, gone) {
+			t.Errorf("both summary still shows meta note %q", gone)
 		}
 	}
 	body = e.do("GET", "/s/pub2", nil, nil, c).Body.String()
-	for _, want := range []string{
-		"ローカルの取得に失敗したため、その分は含まれていません",
-		"期間全体から時間で均して抽出したノートを対象にしています(7件を省略)",
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("partial summary lacks %q", want)
-		}
+	if !strings.Contains(body, "ローカルの取得に失敗したため、その分は含まれていません。") {
+		t.Errorf("partial summary lacks short failure note")
+	}
+	if strings.Contains(body, "時間で均して") {
+		t.Errorf("partial summary still shows thinning note")
 	}
 	top := e.do("GET", "/", nil, nil, c).Body.String()
 	if !strings.Contains(top, `<span class="tag">ホーム＋ローカル</span>`) {
