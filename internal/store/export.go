@@ -21,8 +21,10 @@ import (
 
 // Export / import (spec §22.1): the whole database as gzip-compressed JSON
 // lines, so a server can move without stopping (ssh old 'fedisum export -o -'
-// | ssh new 'fedisum import -i -'). Format v2, shared with the PHP port
-// (v1 carried the passive-mode tables, removed with schema version 3):
+// | ssh new 'fedisum import -i -'). Format v3, shared with the PHP port
+// (v1 carried the passive-mode tables, removed with schema version 3;
+// v3 adds api_tokens, so a move does not kill users' API tokens. The file
+// then holds token hashes: it is a secret and must be kept as one):
 //
 //	{"header":{"format":"fedisum-export","version":1,"app_version":…,"created_ms":…,"dialect":…,"kids":[…],"base_url":…}}
 //	{"table":{"name":"accounts","columns":["id",…]}}
@@ -37,7 +39,7 @@ import (
 // ExportFormat and ExportVersion identify the file.
 const (
 	ExportFormat  = "fedisum-export"
-	ExportVersion = 2
+	ExportVersion = 3
 )
 
 // MaintenanceKey is the bot_state key of the freeze flag (spec §22.2). It
@@ -74,7 +76,7 @@ const ErrMoved = "moved: dropped while moving servers"
 // before what refers to them; the schema declares no foreign keys, but a
 // reader of a partial import should never see a run without its owner).
 var exportTables = []string{
-	"accounts", "account_tokens", "token_revocations", "oauth_apps",
+	"accounts", "account_tokens", "api_tokens", "token_revocations", "oauth_apps",
 	"runs", "run_quota",
 	"run_notes", "run_chunks",
 	"bot_state", "bot_seen", "author_cache", "llm_state",
@@ -207,7 +209,7 @@ func exportFilter(table string, now int64, keep Retention) (string, []any) {
 	return "", nil
 }
 
-// Export writes the database to w (format v2) from one read snapshot:
+// Export writes the database to w (format v3) from one read snapshot:
 // SQLite reads inside one transaction (WAL lets writers go on), MySQL uses
 // START TRANSACTION WITH CONSISTENT SNAPSHOT, PostgreSQL a REPEATABLE READ
 // READ ONLY transaction. Rows stream one at a time.
@@ -369,6 +371,10 @@ func (s *Store) exportTable(ctx context.Context, conn *Conn, t string, td tableD
 type ImportOptions struct {
 	Replace    bool // delete everything first (else the database must be empty)
 	DropActive bool // unfinished runs (not delivering) become failed (ErrMoved) and stop counting
+	// SkipAPITokens leaves the file's api_tokens out (recovering from a
+	// leaked export: the tokens in it must not come back to life). The
+	// default imports them, so a move keeps users' tokens working.
+	SkipAPITokens bool
 	// Check is called with the header before any row is written; an error
 	// stops the import (key ids the server lacks, for example).
 	Check func(Header) error
@@ -387,7 +393,7 @@ var ErrNotEmpty = errors.New("the database is not empty (use --replace to overwr
 // importBatch is the number of rows per multi-row INSERT.
 const importBatch = 500
 
-// Import reads an export (format v1) from r into the database in one
+// Import reads an export (format v3) from r into the database in one
 // transaction, committed only after the footer's row counts and checksum
 // match, so a cut-off stream changes nothing. Columns are matched by name:
 // a column the file lacks takes the database default, a column the
@@ -486,6 +492,10 @@ func (s *Store) Import(ctx context.Context, r io.Reader, opt ImportOptions) (Imp
 	)
 	flush := func() error {
 		if len(buf) == 0 {
+			return nil
+		}
+		if opt.SkipAPITokens && table == "api_tokens" {
+			buf = buf[:0] // counted in st.Rows, not written
 			return nil
 		}
 		qc := make([]string, len(cols))

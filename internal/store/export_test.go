@@ -271,8 +271,8 @@ func TestImportRollsBack(t *testing.T) {
 			return strings.Replace(s, `"columns":["provider","state"]`, `"columns":["provider","state2"]`, 1)
 		}),
 		"unknown table": regzip(t, file, func(s string) string { return strings.Replace(s, `"name":"llm_state"`, `"name":"llm_future"`, 1) }),
-		"newer version": regzip(t, file, func(s string) string { return strings.Replace(s, `"version":2`, `"version":3`, 1) }),
-		"older version": regzip(t, file, func(s string) string { return strings.Replace(s, `"version":2`, `"version":1`, 1) }),
+		"newer version": regzip(t, file, func(s string) string { return strings.Replace(s, `"version":3`, `"version":4`, 1) }),
+		"older version": regzip(t, file, func(s string) string { return strings.Replace(s, `"version":3`, `"version":2`, 1) }),
 		"not gzip":      []byte("hello"),
 	}
 	for name, f := range cases {

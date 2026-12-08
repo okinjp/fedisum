@@ -36,7 +36,7 @@
 //	                 snapshot; the server keeps running). FILE is created
 //	                 0600: it holds user handles, summaries, note URLs and
 //	                 excerpts, and the encrypted tokens.
-//	fedisum import   -config c.json -i FILE|- [-replace] [-drop-active]
+//	fedisum import   -config c.json -i FILE|- [-replace] [-drop-active] [-skip-api-tokens]
 //	                 load an export into an empty database (-replace: wipe
 //	                 it first); all or nothing. -drop-active fails the
 //	                 unfinished runs instead of resuming them here.
@@ -149,6 +149,7 @@ func main() {
 	wait := fs.Duration("wait", 20*time.Minute, "freeze: how long to wait for steps in progress")
 	message := fs.String("message", "", "freeze: a note from the administrator on every page's maintenance banner (up to 200 characters; \"\" deletes it)")
 	dropActive := fs.Bool("drop-active", false, "import: fail unfinished runs (not counted) instead of resuming them")
+	skipAPITokens := fs.Bool("skip-api-tokens", false, "import: do not import the file's API tokens")
 	strict := fs.Bool("strict", false, "check: exit 1 on warnings too")
 	dryRun := fs.Bool("dry-run", false, "migrate: show what would run, change nothing")
 	_ = fs.Parse(os.Args[2:])
@@ -231,7 +232,7 @@ func main() {
 		return
 	}
 	if cmd == "import" {
-		if err := importDB(ctx, st, box, cfg, *inPath, store.ImportOptions{Replace: *replace, DropActive: *dropActive}, log); err != nil {
+		if err := importDB(ctx, st, box, cfg, *inPath, store.ImportOptions{Replace: *replace, DropActive: *dropActive, SkipAPITokens: *skipAPITokens}, log); err != nil {
 			fatal(log, err)
 		}
 		return

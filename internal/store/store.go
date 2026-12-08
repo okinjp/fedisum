@@ -140,7 +140,7 @@ CREATE TABLE IF NOT EXISTS web_sessions (
   created_ms BIGINT NOT NULL,
   expires_ms BIGINT NOT NULL
 );
-` + tokensDDL
+` + tokensDDL + apiTokensDDL
 
 // migrations upgrade databases created by older versions. Each probe is a
 // query that fails while the change is missing; the statements are plain
@@ -807,6 +807,7 @@ func (s *Store) DeleteAccount(ctx context.Context, id string) error {
 	for _, q := range []string{
 		`DELETE FROM web_sessions WHERE account_id=?`,
 		`DELETE FROM account_tokens WHERE account_id=?`,
+		`DELETE FROM api_tokens WHERE account_id=?`,
 		`DELETE FROM accounts WHERE id=?`,
 	} {
 		if _, err := tx.ExecContext(ctx, q, id); err != nil {

@@ -132,7 +132,7 @@ func (d Dialect) approxRowsArgs(table string) []any {
 }
 
 // StatusTables are the tables fedisum status sizes.
-var StatusTables = []string{"accounts", "account_tokens", "runs", "run_notes", "run_chunks", "run_quota", "bot_seen", "web_sessions", "token_revocations"}
+var StatusTables = []string{"accounts", "account_tokens", "api_tokens", "runs", "run_notes", "run_chunks", "run_quota", "bot_seen", "web_sessions", "token_revocations"}
 
 func isSchemaTable(t string) bool {
 	for _, x := range exportTables {

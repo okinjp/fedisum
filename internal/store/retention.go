@@ -262,6 +262,10 @@ func cleanupRules(now int64, keep Retention) []cleanupRule {
 		// revocation first; this catches what a crash left behind), and
 		// revocations that kept failing past RevokeKeep
 		{name: "tokens of a deleted account", table: "account_tokens", where: `account_id NOT IN (SELECT id FROM accounts)`, stat: orphans},
+		// api tokens: of a deleted account, and revoked or expired ones
+		// 30 days after they stopped working
+		{name: "api tokens of a deleted account", table: "api_tokens", where: `account_id NOT IN (SELECT id FROM accounts)`, stat: orphans},
+		{name: "revoked or expired api tokens past 30 days", table: "api_tokens", where: `(revoked_ms IS NOT NULL AND revoked_ms < ?) OR (expires_ms IS NOT NULL AND expires_ms < ?)`, args: []any{now - 30*24*3600*1000, now - 30*24*3600*1000}, stat: orphans},
 		{name: "revocations still failing after a day (given up)", table: "token_revocations", where: `created_ms < ?`, args: []any{now - RevokeKeep.Milliseconds()}},
 		{name: "daily-cap records past their window", table: "run_quota", where: `created_ms < ?`, args: []any{now - quotaKeep.Milliseconds()}},
 		{name: "handled-mention records", table: "bot_seen", where: `created_ms < ?`, args: []any{now - BotSeenKeep.Milliseconds()}},

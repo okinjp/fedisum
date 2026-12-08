@@ -62,6 +62,7 @@ const BaselineVersion = 1
 var steps = []Step{
 	{Version: 2, Name: "per-device tokens and Mastodon OAuth", Up: stepTokens},
 	{Version: 3, Name: "remove passive mode", Up: stepRemovePassive},
+	{Version: 4, Name: "api tokens", Up: stepAPITokens},
 }
 
 // SchemaVersion is the newest schema version this build knows.
