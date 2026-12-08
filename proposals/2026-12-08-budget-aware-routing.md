@@ -5,6 +5,7 @@
 ## 決定(2026-12-08、おき)
 - 基本は **DeepSeek V4.1 Flash** を使う。Synthetic Go を目一杯使い、足りない分は **NanoGPT 従量の同じ DeepSeek Flash**(ZDR 固定)に回す。同じモデルなので切り替えても要約の粒度・文体が変わらない。
 - **gpt-oss-120b(Synthetic、reasoning low)はユーザーが急増したときのピンチヒッター**。枠の消費は DeepSeek の約 1/5(単発観測)だが、話題が粗くなる(A で 40 → 9)。
+- **決定(2026-12-08 11:48、おき)**: あふれた分の受け皿を **NanoGPT 従量から OpenRouter 従量の DeepSeek V4.1 Flash(Sail Research、ZDR 固定)に変更**する。根拠は [evals/2026-12-08-openrouter-deepseek.md](evals/2026-12-08-openrouter-deepseek.md)(同等の品質で約 3 分の 1 の費用、推定)。03:14 の決定のうち、受け皿の部分だけを置き換える。
 
 ## 前提(2026-12-08 時点の検証より)
 - 主の候補: Synthetic Go($9/月)の DeepSeek V4.1 Flash(reasoning none)。[evals/2026-12-08-synthetic.md](../evals/2026-12-08-synthetic.md)
