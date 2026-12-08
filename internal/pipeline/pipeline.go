@@ -1842,17 +1842,23 @@ func StartRun(ctx context.Context, st *store.Store, a *store.Account, lim Limits
 const DailyWindow = 24 * time.Hour
 
 // StartDaily queues the account's daily summary over the last DailyWindow
-// ending at until. It does not move "since the previous summary" and is not
-// counted in runs_per_day. created is false when the user already has an
-// unfinished run (that run is returned and nothing is queued).
+// ending at until, over the account's daily target (DailyTargetOf). It
+// does not move "since the previous summary". A home or local daily
+// summary is not counted in runs_per_day; a both daily summary counts
+// one extra slot, reserved when the mode was set (store/reserve.go).
+// created is false when the user already has an unfinished run (that
+// run is returned and nothing is queued, and no reservation is spent).
 func StartDaily(ctx context.Context, st *store.Store, a *store.Account, until int64) (*store.Run, bool, error) {
 	p := Period{Since: until - DailyWindow.Milliseconds(), Until: until, Kind: store.PeriodDaily}
-	return startRun(ctx, st, a.ID, store.OwnerKey(a.Host, a.RemoteUserID), p, Limits{}, nil, "", store.TargetHTL)
+	return startRun(ctx, st, a.ID, store.OwnerKey(a.Host, a.RemoteUserID), p, Limits{}, nil, "", DailyTargetOf(a))
 }
 
 func startRun(ctx context.Context, st *store.Store, ownerID, ownerKey string, p Period, lim Limits, bot *BotTrigger, lang, target string) (*store.Run, bool, error) {
 	run := store.Run{ID: secret.RandomID(12), AccountID: ownerID, SinceMs: p.Since, UntilMs: p.Until, TriggerKind: "web",
 		OwnerKey: ownerKey, PeriodKind: p.Kind, Lang: lang, NoQuota: p.Kind == store.PeriodDaily, Target: target}
+	if p.Kind == store.PeriodDaily && target == store.TargetBoth {
+		run.Weight = 1 // the free daily slot covers the other source
+	}
 	if p.Kind == store.PeriodDaily {
 		run.TriggerKind = "daily"
 	}
@@ -1869,7 +1875,7 @@ func startRun(ctx context.Context, st *store.Store, ownerID, ownerKey string, p 
 // the next run is accepted (server local time).
 func LimitMessage(err error) string {
 	var le *store.LimitError
-	if errors.As(err, &le) {
+	if errors.As(err, &le) && le.NextMs > 0 {
 		t := time.UnixMilli(le.NextMs).In(time.Local)
 		return fmt.Sprintf("実行回数の上限(24時間に%d回、失敗した回は数えません)に達しました。次は %s から使えます。", le.Limit, t.Format("1/2 15:04 MST"))
 	}

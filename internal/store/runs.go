@@ -261,7 +261,7 @@ func (s *Store) createRunOnce(ctx context.Context, r Run, limit int) (*Run, bool
 	now := Now()
 	// The first statement writes, so SQLite takes its write lock before the
 	// reads below (no stale snapshot across processes).
-	if _, err := tx.ExecContext(ctx, `DELETE FROM run_quota WHERE created_ms < ?`, now-quotaKeep.Milliseconds()); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM run_quota WHERE created_ms < ? AND kind<>?`, now-quotaKeep.Milliseconds(), QuotaReserve); err != nil {
 		return nil, false, err
 	}
 	ex, err := scanRun(tx.QueryRowContext(ctx, `SELECT `+runCols+` FROM runs WHERE active_key=?`, r.OwnerKey))
@@ -271,7 +271,7 @@ func (s *Store) createRunOnce(ctx context.Context, r Run, limit int) (*Run, bool
 	if !errors.Is(err, ErrNotFound) {
 		return nil, false, err
 	}
-	if limit > 0 && r.weight() > 0 {
+	if limit > 0 && r.weight() > 0 && r.PeriodKind != PeriodDaily { // daily both's slot was reserved at setting time
 		used, err := quotaUsed(ctx, tx, r.OwnerKey, now-QuotaWindow.Milliseconds())
 		if err != nil {
 			return nil, false, err
@@ -289,12 +289,20 @@ func (s *Store) createRunOnce(ctx context.Context, r Run, limit int) (*Run, bool
 	if err := s.insertRun(ctx, tx, r, r.OwnerKey); err != nil {
 		return nil, false, err
 	}
-	counted := 0
-	if r.weight() > 0 {
-		counted = 1
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO run_quota(run_id,owner_key,created_ms,counted,weight,kind) VALUES(?,?,?,?,?,?)`, r.ID, r.OwnerKey, now, counted, r.weight(), QuotaRun); err != nil {
-		return nil, false, err
+	if r.PeriodKind == PeriodDaily && r.Target == TargetBoth {
+		// the extra slot was reserved when the mode was set; the
+		// reservation becomes this run's quota row (reserve.go)
+		if err := consumeReserve(ctx, tx, r, now); err != nil {
+			return nil, false, err
+		}
+	} else {
+		counted := 0
+		if r.weight() > 0 {
+			counted = 1
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO run_quota(run_id,owner_key,created_ms,counted,weight,kind) VALUES(?,?,?,?,?,?)`, r.ID, r.OwnerKey, now, counted, r.weight(), QuotaRun); err != nil {
+			return nil, false, err
+		}
 	}
 	if err := s.ensureRunSources(ctx, tx, sourceRowsFor(r)); err != nil {
 		return nil, false, err
@@ -422,6 +430,11 @@ func finished(ctx context.Context, x execer, id, state string) error {
 		if _, err := x.ExecContext(ctx, `UPDATE run_quota SET counted=0, weight=0 WHERE run_id=?`, id); err != nil {
 			return err
 		}
+		// a daily both failure refunds the reserved slot and is not
+		// re-reserved that day (reserve.go)
+		if err := refundDailyBoth(ctx, x, id); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -517,6 +530,9 @@ func (s *Store) FinishRun(ctx context.Context, id, publicID, statsJSON, resultJS
 	}
 	if uncount {
 		if _, err := tx.ExecContext(ctx, `UPDATE run_quota SET counted=0, weight=0 WHERE run_id=?`, id); err != nil {
+			return err
+		}
+		if err := refundDailyBoth(ctx, tx, id); err != nil {
 			return err
 		}
 	}
@@ -734,11 +750,12 @@ type querier interface {
 	QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row
 }
 
-// quotaUsed is the owner's counted weight (runs and reservations) at or
-// after sinceMs.
+// quotaUsed is the owner's counted weight at or after sinceMs, plus
+// a held daily both reservation however old it is (a standing hold
+// until consumed or released; see reserve.go).
 func quotaUsed(ctx context.Context, q querier, ownerKey string, sinceMs int64) (int, error) {
 	var used sql.NullInt64
-	err := q.QueryRowContext(ctx, `SELECT SUM(weight) FROM run_quota WHERE owner_key=? AND weight>0 AND created_ms>=?`, ownerKey, sinceMs).Scan(&used)
+	err := q.QueryRowContext(ctx, `SELECT SUM(weight) FROM run_quota WHERE owner_key=? AND weight>0 AND (created_ms>=? OR kind=?)`, ownerKey, sinceMs, QuotaReserve).Scan(&used)
 	return int(used.Int64), err
 }
 
@@ -746,7 +763,10 @@ func quotaUsed(ctx context.Context, q querier, ownerKey string, sinceMs int64) (
 // left the window: the created_ms of the oldest row at which the
 // cumulative weight reaches need, plus the window.
 func quotaNextMs(ctx context.Context, q querier, ownerKey string, sinceMs int64, need int) (int64, error) {
-	rows, err := q.QueryContext(ctx, `SELECT created_ms, weight FROM run_quota WHERE owner_key=? AND weight>0 AND created_ms>=? ORDER BY created_ms, run_id`, ownerKey, sinceMs)
+	// reservations do not free with the window, so they are not here;
+	// when need cannot be met by run rows leaving, the answer is 0
+	// (no time at which a slot is known to free)
+	rows, err := q.QueryContext(ctx, `SELECT created_ms, weight FROM run_quota WHERE owner_key=? AND weight>0 AND kind<>? AND created_ms>=? ORDER BY created_ms, run_id`, ownerKey, QuotaReserve, sinceMs)
 	if err != nil {
 		return 0, err
 	}
@@ -766,7 +786,7 @@ func quotaNextMs(ctx context.Context, q querier, ownerKey string, sinceMs int64,
 	if err := rows.Err(); err != nil {
 		return 0, err
 	}
-	return sinceMs + QuotaWindow.Milliseconds(), nil
+	return 0, nil
 }
 
 // MarkFeedShort records that the run's home timeline ended before the

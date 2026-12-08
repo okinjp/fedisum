@@ -208,7 +208,7 @@ func exportFilter(table string, now int64, keep Retention) (string, []any) {
 		// kept with the run record (its statistics), like runs itself
 		return ` WHERE run_id IN (SELECT id FROM runs WHERE NOT (state IN ('done','failed') AND finished_ms < ?))`, []any{now - keep.RunMeta.Milliseconds()}
 	case "run_quota":
-		return ` WHERE created_ms >= ?`, []any{now - quotaKeep.Milliseconds()}
+		return ` WHERE created_ms >= ? OR kind='reserve'`, []any{now - quotaKeep.Milliseconds()}
 	case "bot_seen":
 		return ` WHERE created_ms >= ?`, []any{now - BotSeenKeep.Milliseconds()}
 	case "author_cache":

@@ -196,7 +196,9 @@ type apiMe struct {
 	Username  string `json:"username"`
 	API       string `json:"api"`
 	DailyHour *int   `json:"daily_hour"`
-	Quota     struct {
+	// DailyTarget is the daily summary's target ("htl" / "ltl" / "both").
+	DailyTarget string `json:"daily_target"`
+	Quota       struct {
 		Limit  *int    `json:"limit"`
 		Used   int     `json:"used"`
 		Left   *int    `json:"left"`
@@ -233,6 +235,7 @@ func (s *Server) apiMe(w http.ResponseWriter, r *http.Request) {
 		h := int(a.DailyHour.Int64)
 		me.DailyHour = &h
 	}
+	me.DailyTarget = pipeline.DailyTargetOf(a)
 	lim := s.Limits()
 	used, next, err := s.Store.QuotaUsage(r.Context(), store.OwnerKey(a.Host, a.RemoteUserID), lim.RunsPerDay)
 	if err != nil {

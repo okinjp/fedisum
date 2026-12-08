@@ -354,6 +354,10 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 			data["DailyHour"] = int(a.DailyHour.Int64)
 		}
 		zst := settingsOf(a)
+		data["DailyTarget"] = pipeline.DailyTargetOf(a)
+		if r.URL.Query().Get("daily_error") == "quota" {
+			data["DailyError"] = "残り回数が無いため、ホーム＋ローカルは選べません。回数が戻ってから選び直してください(今の設定のままです)。"
+		}
 		data["ZatsuOn"] = zst.Zatsu
 		data["ZatsuMode"] = zst.ZatsuMode
 		target := r.URL.Query().Get("target")
@@ -528,7 +532,12 @@ func (s *Server) Limits() pipeline.Limits {
 	return pipeline.Limits{MaxPeriodDays: s.Cfg.MaxPeriodDays, RunsPerDay: s.Cfg.RunsPerDay}
 }
 
-// setDaily turns the daily summary on at the chosen hour or off.
+// setDaily turns the daily summary on at the chosen hour or off, and
+// sets its target (home / local / both). A both daily summary takes
+// one extra slot of the daily cap, reserved here at setting time:
+// with no slot free the setting is refused and the old mode (and
+// hour) stays. Leaving both, or turning the daily summary off,
+// releases the reservation.
 func (s *Server) setDaily(w http.ResponseWriter, r *http.Request) {
 	a := s.account(r)
 	if a == nil {
@@ -549,9 +558,43 @@ func (s *Server) setDaily(w http.ResponseWriter, r *http.Request) {
 		}
 		hour = n
 	}
+	target := r.FormValue("daily_target")
+	if target != store.TargetLTL && target != store.TargetBoth {
+		target = store.TargetHTL
+	}
+	owner := store.OwnerKey(a.Host, a.RemoteUserID)
+	created := false
+	if hour >= 0 && target == store.TargetBoth {
+		var err error
+		created, err = s.Store.AcquireDailyReserve(r.Context(), a.ID, owner, s.Limits().RunsPerDay)
+		if errors.Is(err, store.ErrLimit) {
+			http.Redirect(w, r, "/?daily_error=quota", http.StatusSeeOther)
+			return
+		}
+		if err != nil {
+			http.Error(w, "internal error", 500)
+			return
+		}
+	}
+	blob := map[string]json.RawMessage{}
+	_ = json.Unmarshal([]byte(a.SettingsJSON), &blob)
+	blob["daily_target"], _ = json.Marshal(target)
+	out, _ := json.Marshal(blob)
+	if err := s.Store.SetSettingsJSON(r.Context(), a.ID, string(out)); err != nil {
+		if created {
+			_ = s.Store.ReleaseDailyReserve(r.Context(), a.ID)
+		}
+		http.Error(w, "internal error", 500)
+		return
+	}
 	if err := s.Store.SetDailyHour(r.Context(), a.ID, hour); err != nil {
 		http.Error(w, "internal error", 500)
 		return
+	}
+	if hour < 0 || target != store.TargetBoth {
+		if err := s.Store.ReleaseDailyReserve(r.Context(), a.ID); err != nil {
+			s.Log.Warn("release daily reserve", "account", a.ID, "err", err)
+		}
 	}
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }

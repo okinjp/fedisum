@@ -30,6 +30,9 @@ func settingsOf(a *store.Account) accountSettings {
 	if st.ZatsuMode != "short" {
 		st.ZatsuMode = "long"
 	}
+	if st.DailyTarget != store.TargetLTL && st.DailyTarget != store.TargetBoth {
+		st.DailyTarget = store.TargetHTL
+	}
 	return st
 }
 

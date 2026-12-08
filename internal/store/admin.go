@@ -349,7 +349,7 @@ func (s *Store) RunCounted(ctx context.Context, runID string) (counted, known bo
 // QuotaOwners counts, per owner key, the counted runs started at or after
 // sinceMs (through run_quota_created).
 func (s *Store) QuotaOwners(ctx context.Context, sinceMs int64) (map[string]int, error) {
-	return s.countBy(ctx, `SELECT owner_key, SUM(weight) FROM run_quota WHERE created_ms >= ? AND weight>0 GROUP BY owner_key`, sinceMs)
+	return s.countBy(ctx, `SELECT owner_key, SUM(weight) FROM run_quota WHERE (created_ms >= ? OR kind='reserve') AND weight>0 GROUP BY owner_key`, sinceMs)
 }
 
 // ---- owners ----
