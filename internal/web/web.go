@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"html/template"
 	"log/slog"
+	"mime"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -97,7 +98,9 @@ type Server struct {
 	// notice of a login from a new device.
 	Notify func(ctx context.Context, acc *store.Account, text string) error
 	api    *apiBuckets
-	tmpl   *template.Template
+	// loginLimit is POST /login's per-IP rate limit (loginPerMinute).
+	loginLimit *rateBucket
+	tmpl       *template.Template
 	// tmplFrozen is tmpl with "frozen" true: pages rendered while the
 	// server is frozen disable the buttons that change data.
 	tmplFrozen *template.Template
@@ -170,6 +173,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /tokens", s.issueToken)
 	mux.HandleFunc("POST /tokens/revoke", s.revokeToken)
 	s.api = &apiBuckets{read: newRateBucket(60), authFail: newRateBucket(20)}
+	s.loginLimit = newRateBucket(loginPerMinute)
 	mux.HandleFunc("GET /api/v1/me", s.apiMe)
 	mux.HandleFunc("GET /api/v1/summaries", s.apiSummaries)
 	mux.HandleFunc("GET /api/v1/summaries/{pid}", s.apiSummary)
@@ -207,9 +211,36 @@ func secure(h http.Handler, origin string) http.Handler {
 				return
 			}
 		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Body != nil && r.Body != http.NoBody {
+			// every form here is a few short fields (application/x-www-form-urlencoded);
+			// a multipart body would be parsed with 32 MiB in memory and the
+			// rest in temporary files, before any handler could refuse it
+			if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt == "multipart/form-data" {
+				http.Error(w, "multipart bodies are not accepted", http.StatusUnsupportedMediaType)
+				return
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+			if !strings.HasPrefix(r.URL.Path, "/api/") {
+				// parse here, so a body over the limit is answered 413
+				// instead of reading as an empty form in the handler
+				if err := r.ParseForm(); err != nil {
+					var mb *http.MaxBytesError
+					if errors.As(err, &mb) {
+						http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+						return
+					}
+					http.Error(w, "bad request body", http.StatusBadRequest)
+					return
+				}
+			}
+		}
 		h.ServeHTTP(w, r)
 	})
 }
+
+// maxBodyBytes caps a request body (forms; the API reads none): 64 KiB,
+// far above any form here.
+const maxBodyBytes = 64 << 10
 
 // frozen answers requests that would change data with a 503 maintenance
 // page while the server is frozen (fedisum freeze, spec §22.2): every POST

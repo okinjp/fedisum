@@ -6,9 +6,11 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -42,6 +44,15 @@ func (s *Server) logServerErr(msg, host string, err error) {
 		s.Log.Debug(msg+": server error text", "host", host, "text", d)
 	}
 }
+
+// loginPerMinute is POST /login's rate per client IP (a burst of as many,
+// then one every 3 s), taken by the same IP as the access log
+// (web.client_ip_header).
+const loginPerMinute = 20
+
+// msgLoginBusy answers a login refused by the rate limit or by the cap
+// on sign-ins in progress (store.ErrTooManyPending).
+const msgLoginBusy = "ただいまログインが混み合っています。少し待ってからもう一度お試しください。"
 
 // loginTimeout bounds POST /login's outbound work (probing the server and,
 // for the Mastodon API, registering fedisum there); loginWriteMargin is
@@ -124,6 +135,13 @@ func (s *Server) loginFormError(w http.ResponseWriter, r *http.Request, status i
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	input := strings.TrimSpace(r.FormValue("host"))
+	// each login probes the named server (and may register fedisum
+	// there and store a pending sign-in): limited per client IP
+	if ok, wait := s.loginLimit.allow(clientIP(r, s.Cfg.Web.ClientIPHeader), time.Now()); !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
+		s.loginFormError(w, r, http.StatusTooManyRequests, input, msgLoginBusy)
+		return
+	}
 	host, err := signin.LoginHost(input)
 	if err != nil {
 		s.loginFormError(w, r, http.StatusBadRequest, input, msgUnknownServer)
@@ -167,7 +185,7 @@ func (s *Server) setNextCookie(w http.ResponseWriter, r *http.Request) {
 func (s *Server) startMiAuth(w http.ResponseWriter, r *http.Request, host string) {
 	session := secret.RandomID(18)
 	if err := s.Store.PutSession(r.Context(), session, host); err != nil {
-		http.Error(w, "internal error", 500)
+		s.pendingFailed(w, r, err)
 		return
 	}
 	s.setNextCookie(w, r)
@@ -176,6 +194,18 @@ func (s *Server) startMiAuth(w http.ResponseWriter, r *http.Request, host string
 	// redirect from the Misskey server).
 	http.SetCookie(w, &http.Cookie{Name: stateCookie, Value: s.Box.Sign(session), Path: "/callback", HttpOnly: true, Secure: s.secureCookies(), SameSite: http.SameSiteLaxMode, MaxAge: 15 * 60})
 	http.Redirect(w, r, s.MiAuthURL(host, session), http.StatusSeeOther)
+}
+
+// pendingFailed answers a sign-in that could not be stored: 503 with the
+// login form's busy message when too many are in progress, else 500.
+func (s *Server) pendingFailed(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, store.ErrTooManyPending) {
+		s.Log.Warn("login: too many sign-ins in progress", "max", store.MaxPendingSignins)
+		w.Header().Set("Retry-After", "60")
+		s.loginFormError(w, r, http.StatusServiceUnavailable, strings.TrimSpace(r.FormValue("host")), msgLoginBusy)
+		return
+	}
+	http.Error(w, "internal error", 500)
 }
 
 func (s *Server) redirectURI() string {
@@ -239,7 +269,7 @@ func (s *Server) startOAuth(w http.ResponseWriter, r *http.Request, ctx context.
 		return
 	}
 	if err := s.Store.PutOAuthState(r.Context(), state, host, venc); err != nil {
-		http.Error(w, "internal error", 500)
+		s.pendingFailed(w, r, err)
 		return
 	}
 	s.setNextCookie(w, r)

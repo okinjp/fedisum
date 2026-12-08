@@ -340,8 +340,37 @@ func Now() int64 { return time.Now().UnixMilli() }
 // ---- MiAuth sessions ----
 
 func (s *Store) PutSession(ctx context.Context, session, host string) error {
+	if err := s.roomForPending(ctx, "miauth_sessions", miauthKeep); err != nil {
+		return err
+	}
 	_, err := s.DB.ExecContext(ctx, `INSERT INTO miauth_sessions(session,host,created_ms) VALUES(?,?,?)`, session, host, Now())
 	return err
+}
+
+// MaxPendingSignins caps the sign-ins in progress, per kind (MiAuth
+// sessions, OAuth authorizations): anyone can start one, and Cleanup only
+// removes them after their TTL, every 10 minutes.
+const MaxPendingSignins = 5000
+
+// ErrTooManyPending is returned by PutSession and PutOAuthState when
+// MaxPendingSignins sign-ins of that kind are in progress.
+var ErrTooManyPending = errors.New("too many sign-ins in progress")
+
+// roomForPending deletes table's rows older than ttl and reports
+// ErrTooManyPending if MaxPendingSignins remain. Concurrent callers may
+// overshoot the cap by a few; it is a bound, not a quota.
+func (s *Store) roomForPending(ctx context.Context, table string, ttl time.Duration) error {
+	if _, err := s.DB.ExecContext(ctx, `DELETE FROM `+table+` WHERE created_ms < ?`, Now()-ttl.Milliseconds()); err != nil {
+		return err
+	}
+	var n int
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+table).Scan(&n); err != nil {
+		return err
+	}
+	if n >= MaxPendingSignins {
+		return ErrTooManyPending
+	}
+	return nil
 }
 
 // TakeSession returns and deletes a session younger than 15 minutes.
