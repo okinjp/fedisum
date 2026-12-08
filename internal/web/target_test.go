@@ -17,7 +17,7 @@ func TestTargetSelection(t *testing.T) {
 	e := newWebEnv(t, nil)
 	a, c := e.login("dave")
 	body := e.do("GET", "/", nil, nil, c).Body.String()
-	for _, want := range []string{"対象:", `href="/?target=htl" class="on"`, "ホーム＋ローカル", "前回以降をまとめる"} {
+	for _, want := range []string{`class="vseg"`, `href="/?target=htl" class="on"`, "ホーム＋ローカル", "前回以降をまとめる"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("top lacks %q", want)
 		}

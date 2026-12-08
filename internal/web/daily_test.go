@@ -62,7 +62,7 @@ func TestDailyTargetSetting(t *testing.T) {
 	}
 	body = e.do("GET", "/", nil, nil, c).Body.String()
 	if !strings.Contains(body, `name="daily_target" value="both" checked`) ||
-		!strings.Contains(body, "1/3回使いました(あと2回)") {
+		!strings.Contains(body, "1/3回使いました。あと2回使えます") {
 		t.Errorf("top after both:\n%s", body)
 	}
 

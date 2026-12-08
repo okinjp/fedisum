@@ -61,7 +61,7 @@ func TestStartRunWithPeriod(t *testing.T) {
 func TestQuotaLine(t *testing.T) {
 	e := newWebEnv(t, nil) // runs_per_day 3
 	a, c := e.login("dave")
-	if body := e.do("GET", "/", nil, nil, c).Body.String(); !strings.Contains(body, "0/3回使いました(あと3回)") {
+	if body := e.do("GET", "/", nil, nil, c).Body.String(); !strings.Contains(body, "0/3回使いました。あと3回使えます") {
 		t.Errorf("fresh: %s", body)
 	}
 	for i := 0; i < 3; i++ {
@@ -74,7 +74,7 @@ func TestQuotaLine(t *testing.T) {
 		}
 	}
 	body := e.do("GET", "/", nil, nil, c).Body.String()
-	if !strings.Contains(body, "上限(3回)に達しました。次は") || !strings.Contains(body, "disabled") {
+	if !strings.Contains(body, "上限3回に達しました。次は") || !strings.Contains(body, "disabled") {
 		t.Errorf("at cap: %s", body)
 	}
 }

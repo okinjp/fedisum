@@ -9,13 +9,13 @@
 {{if .Active}}<p>実行中のまとめがあります。 <a href="/run/{{.Active.ID}}">進行状況を見る</a></p>
 <div class="row"><form method="get" action="/switch"><button{{if frozen}} disabled{{end}}>切り替え</button></form>
 <form method="post" action="/logout" class="end"><button>ログアウト</button></form></div>
-{{else}}<p>対象: <span class="seg"><a href="/?target=htl"{{if eq .Target "htl"}} class="on"{{end}}>ホーム</a><a href="/?target=ltl"{{if eq .Target "ltl"}} class="on"{{end}}>ローカル</a><a href="/?target=both"{{if eq .Target "both"}} class="on"{{end}}>ホーム＋ローカル</a>{{if .InGroup}}<a href="/?target=group"{{if eq .Target "group"}} class="on"{{end}}>グループ</a>{{end}}</span></p>
+{{else}}<p>対象</p><p class="vseg"><a href="/?target=htl"{{if eq .Target "htl"}} class="on" aria-current="true"{{end}}>ホーム</a><a href="/?target=ltl"{{if eq .Target "ltl"}} class="on" aria-current="true"{{end}}>ローカル</a><a href="/?target=both"{{if eq .Target "both"}} class="on" aria-current="true"{{end}}>ホーム＋ローカル</a>{{if .InGroup}}<a href="/?target=group"{{if eq .Target "group"}} class="on" aria-current="true"{{end}}>グループ</a>{{end}}</p>
 {{if eq .Target "both"}}<p class="muted">ホーム＋ローカルは、1日の実行回数を2回分使います。{{if .BothOneLeft}}あと1回分しか残っていないため、ホーム＋ローカルは選べません。{{end}}</p>{{end}}
-{{if eq .Target "group"}}<p class="muted">グループは{{.GroupMembers}}アカウントの対象タイムライン{{.GroupSources}}件分を合わせ、1日の実行回数を{{.GroupSources}}回分使います(対象はグループ画面でアカウントごとに選べます)。{{.GroupEstimate}}{{if .GroupBlocked}}残り回数が足りないため、グループは選べません。{{end}}</p>{{end}}
+{{if eq .Target "group"}}<p class="muted">グループは{{.GroupMembers}}アカウントの対象タイムライン{{.GroupSources}}件分を合わせ、1日の実行回数を{{.GroupSources}}回分使います。{{.GroupEstimate}}{{if .GroupBlocked}}残り回数が足りないため、グループは選べません。{{end}}</p>{{end}}
 <div class="row"><form method="post" action="/run"><input type="hidden" name="target" value="{{.Target}}"><button class="pri"{{if frozen}} disabled{{else if .BothBlocked}} disabled{{else if .GroupBlocked}} disabled{{else if .Quota}}{{if not .Quota.Left}} disabled{{end}}{{end}}>{{if or (eq .Target "htl") (eq .Target "group")}}前回以降をまとめる{{else}}直近24時間をまとめる{{end}}</button></form>
 <form method="get" action="/switch" class="end"><button{{if frozen}} disabled{{end}}>切り替え</button></form>
 <form method="post" action="/logout"><button>ログアウト</button></form></div>{{end}}
-{{with .Quota}}<p class="muted">{{if .Left}}直近24時間で {{.Used}}/{{.Limit}}回使いました(あと{{.Left}}回)。{{else}}直近24時間の上限({{.Limit}}回)に達しました。{{if .NextMs}}次は {{ms .NextMs}} から使えます。{{end}}{{end}}失敗した回は数えません。毎日のまとめは、ホーム＋ローカルの追加分を除いて数えません。</p>{{end}}
+{{with .Quota}}<p class="muted">{{if .Left}}直近24時間で {{.Used}}/{{.Limit}}回使いました。あと{{.Left}}回使えます。{{else}}直近24時間の上限{{.Limit}}回に達しました。{{if .NextMs}}次は {{ms .NextMs}} から使えます。{{end}}{{end}}失敗した回は数えません。毎日のまとめは、ホーム＋ローカルの追加分を除いて数えません。</p>{{end}}
 </div>
 {{if not .Active}}<div class="card">
 <h2>期間を指定してまとめる</h2>
@@ -25,11 +25,11 @@
 <label>終了 <input type="datetime-local" name="until"></label>
 <button class="pri end"{{if frozen}} disabled{{else if .BothBlocked}} disabled{{else if .GroupBlocked}} disabled{{else if .Quota}}{{if not .Quota.Left}} disabled{{end}}{{end}}>まとめる</button></div>
 </form>
-<p class="muted">終了を空にすると今までです({{.TZ}}{{if .MaxDays}}、最長{{.MaxDays}}日{{end}})。「前回以降」の起点は動かしませんが、1日の実行回数には数えます。</p>
+<p class="muted">終了を空にすると今までです。時刻は{{.TZ}}です{{if .MaxDays}}。最長{{.MaxDays}}日まで指定できます{{end}}。「前回以降」の起点は動かしませんが、1日の実行回数には数えます。</p>
 </div>{{end}}
 <div class="card">
 <h2>毎日のまとめ</h2>
-{{if .InGroup}}<p class="muted">グループに参加中のため、個別の毎日のまとめは発火しません(グループ側の毎日のまとめが発火します)。設定は残り、グループから離脱すると戻ります。グループの設定は<a href="/group">グループ画面</a>から。</p>{{end}}
+{{if .InGroup}}<p class="muted">グループに参加中のため、個別の毎日のまとめは発火しません。グループ側の毎日のまとめが発火します。設定は残り、グループから離脱すると戻ります。グループの設定は<a href="/group">グループ画面</a>から。</p>{{end}}
 {{with .DailyError}}<p class="err" role="alert">{{.}}</p>{{end}}
 <form method="post" action="/daily">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -37,12 +37,12 @@
 <option value="off"{{if eq .DailyHour -1}} selected{{end}}>オフ</option>
 {{$cur := .DailyHour}}{{range .Hours}}<option value="{{.}}"{{if eq . $cur}} selected{{end}}>{{.}}時台</option>{{end}}
 </select></label>
-<p>対象: <label><input type="radio" name="daily_target" value="htl"{{if eq .DailyTarget "htl"}} checked{{end}}> ホーム</label>
+<p class="radios">対象<label><input type="radio" name="daily_target" value="htl"{{if eq .DailyTarget "htl"}} checked{{end}}> ホーム</label>
 <label><input type="radio" name="daily_target" value="ltl"{{if eq .DailyTarget "ltl"}} checked{{end}}> ローカル</label>
 <label><input type="radio" name="daily_target" value="both"{{if eq .DailyTarget "both"}} checked{{end}}> ホーム＋ローカル</label></p>
 <button{{if frozen}} disabled{{end}}>保存</button>
 </form>
-<p class="muted">読んだかどうかに関わらず、毎日この時間帯に直近24時間をまとめて{{if .BotDM}}ダイレクト投稿{{else}}通知{{end}}でお送りします({{.TZ}})。混み具合や API の制限で、届くのが時間帯の終わりより遅れることがあります。「前回以降」の起点は動かしません。毎日のまとめは1日の実行回数に数えません。ただしホーム＋ローカルを選ぶと、設定時から手動1回分を確保し、実行時に使用します。残り回数が無いときはホーム＋ローカルを選べません。</p>
+<p class="muted">読んだかどうかに関わらず、毎日この時間帯に直近24時間をまとめて{{if .BotDM}}ダイレクト投稿{{else}}通知{{end}}でお送りします。時刻は{{.TZ}}です。混み具合や API の制限で、届くのが時間帯の終わりより遅れることがあります。「前回以降」の起点は動かしません。毎日のまとめは1日の実行回数に数えません。ただしホーム＋ローカルを選ぶと、設定時から手動1回分を確保し、実行時に使用します。残り回数が無いときはホーム＋ローカルを選べません。</p>
 </div>
 {{if .GroupEnabled}}<div class="card">
 <h2>グループ</h2>
