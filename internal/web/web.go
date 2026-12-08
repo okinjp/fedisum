@@ -167,6 +167,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /group/link", s.groupLinkStart)
 	mux.HandleFunc("POST /group/leave", s.groupLeave)
 	mux.HandleFunc("POST /group/zatsu-settings", s.groupZatsuSettings)
+	mux.HandleFunc("POST /group/daily", s.groupDailySettings)
+	mux.HandleFunc("POST /switch/instant", s.switchInstant)
 	mux.HandleFunc("GET /switch", s.switchPage)
 	mux.HandleFunc("POST /switch/remove", s.switchRemove)
 	mux.HandleFunc("POST /unregister", s.unregister)

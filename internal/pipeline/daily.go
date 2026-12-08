@@ -54,6 +54,12 @@ func ScheduleDaily(ctx context.Context, st *store.Store, now time.Time, allowed 
 			if DailyTargetOf(a) != store.TargetBoth {
 				continue
 			}
+			// a group member's individual daily summary does
+			// not fire (the group's does); its reservation was
+			// released at linking and is re-taken on leaving
+			if in, _ := st.InGroup(ctx, a.ID); in {
+				continue
+			}
 			if allowed != nil && !allowed(a.Host) {
 				continue
 			}
@@ -64,13 +70,85 @@ func ScheduleDaily(ctx context.Context, st *store.Store, now time.Time, allowed 
 	} else if log != nil {
 		log.Error("daily: list accounts", "err", err)
 	}
+	// Group daily reservation upkeep, same shape: the hold
+	// stands at weight N-1 on the owner's cap, adjusting as
+	// members join and leave.
+	if groups, err := st.DailyGroups(ctx); err == nil {
+		for _, g := range groups {
+			members, err := st.GroupMembers(ctx, g.ID)
+			if err != nil || len(members) == 0 {
+				continue
+			}
+			owner := members[0].Account
+			for _, m := range members {
+				if m.Account.ID == g.OwnerAccountID {
+					owner = m.Account
+				}
+			}
+			if allowed != nil && !allowed(owner.Host) {
+				continue
+			}
+			if _, err := st.EnsureGroupReserve(ctx, g.ID, store.OwnerKey(owner.Host, owner.RemoteUserID), limit, len(members)-1, now.UnixMilli()); err != nil && log != nil {
+				log.Error("daily: group reserve", "group", g.ID, "err", err)
+			}
+		}
+	} else if log != nil {
+		log.Error("daily: list groups", "err", err)
+	}
 	slot := time.Date(now.Year(), now.Month(), now.Day(), now.Hour(), 0, 0, 0, now.Location())
 	due, err := st.DueDaily(ctx, now.Hour(), slot.UnixMilli())
 	if err != nil {
 		return 0, err
 	}
 	n := 0
+	// Group daily summaries due this hour fire instead of their
+	// members' individual ones.
+	if groups, err := st.DueGroupDaily(ctx, now.Hour(), slot.UnixMilli()); err == nil {
+		for _, g := range groups {
+			members, err := st.GroupMembers(ctx, g.ID)
+			if err != nil || len(members) == 0 {
+				continue
+			}
+			owner := members[0].Account
+			for _, m := range members {
+				if m.Account.ID == g.OwnerAccountID {
+					owner = m.Account
+				}
+			}
+			if allowed != nil && !allowed(owner.Host) {
+				if err := st.MarkGroupDaily(ctx, g.ID, now.UnixMilli()); err != nil {
+					return n, err
+				}
+				_ = st.ReleaseGroupReserve(ctx, g.ID)
+				continue
+			}
+			_, created, err := StartGroupDaily(ctx, st, g, members, now.UnixMilli())
+			if errors.Is(err, store.ErrFrozen) {
+				return n, nil
+			}
+			if err != nil {
+				if log != nil {
+					log.Error("daily: group start", "group", g.ID, "err", err)
+				}
+				continue
+			}
+			if !created {
+				continue // a run is still going: try again later this hour
+			}
+			if err := st.MarkGroupDaily(ctx, g.ID, now.UnixMilli()); err != nil {
+				return n, err
+			}
+			n++
+		}
+	} else if log != nil {
+		log.Error("daily: due groups", "err", err)
+	}
 	for _, a := range due {
+		// in a group, the group's daily summary fires instead;
+		// the individual setting is kept and returns on leaving
+		if in, _ := st.InGroup(ctx, a.ID); in {
+			continue
+		}
 		if allowed != nil && !allowed(a.Host) {
 			if err := st.MarkDaily(ctx, a.ID, now.UnixMilli()); err != nil {
 				return n, err

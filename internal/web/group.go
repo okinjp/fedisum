@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 
 	"gitlab.com/okin-jp-group/fedisum/internal/pipeline"
 	"gitlab.com/okin-jp-group/fedisum/internal/secret"
@@ -74,6 +75,10 @@ type groupView struct {
 	ZatsuSet  bool
 	ZatsuOn   bool
 	ZatsuMode string
+	// DailyHour is the group daily summary's hour (-1 = off);
+	// Hours is the select's choices.
+	DailyHour int
+	Hours     []int
 	Notice    string
 	Error     string
 }
@@ -96,7 +101,7 @@ func (s *Server) groupPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.attachSession(w, r, a)
-	view := groupView{AppName: s.Cfg.AppName, Account: a, CSRF: s.csrfToken(r), ZatsuMode: "long"}
+	view := groupView{AppName: s.Cfg.AppName, Account: a, CSRF: s.csrfToken(r), ZatsuMode: "long", DailyHour: -1, Hours: hours}
 	switch r.URL.Query().Get("notice") {
 	case "linked":
 		view.Notice = "アカウントを紐付けました。"
@@ -114,6 +119,8 @@ func (s *Server) groupPage(w http.ResponseWriter, r *http.Request) {
 		view.Error = "同じアカウントは紐付けられません。別のアカウントで認可してください。"
 	case "failed":
 		view.Error = "紐付けを完了できませんでした。もう一度お試しください。"
+	case "daily_quota":
+		view.Error = "残り回数が足りないため、グループの毎日のまとめを設定できませんでした(今の設定のままです)。"
 	}
 	if cap := s.groupMaxMembers(); cap > 0 {
 		view.CapNote = fmt.Sprintf("1グループは最大%dアカウントまでです(運用設定)。", cap)
@@ -122,6 +129,9 @@ func (s *Server) groupPage(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		view.InGroup = true
 		view.Owner = g.OwnerAccountID == a.ID
+		if g.DailyHour.Valid {
+			view.DailyHour = int(g.DailyHour.Int64)
+		}
 		view.Estimate = groupEstimate(len(members))
 		view.Full = s.groupMaxMembers() > 0 && len(members) >= s.groupMaxMembers()
 		for _, m := range members {
@@ -292,9 +302,66 @@ func (s *Server) finishGroupLogin(w http.ResponseWriter, r *http.Request, initia
 			dest = "/group?error=failed"
 		}
 	}
+	// both accounts' individual daily summaries stop firing
+	// while in the group, so their daily both reservations are
+	// released (re-taken by the scheduler if they leave)
+	_ = s.Store.ReleaseDailyReserve(ctx, initiator.ID)
+	_ = s.Store.ReleaseDailyReserve(ctx, acc.ID)
 	// stay logged in as the initiator: their session was never
 	// replaced, and the new account's device token is stored
 	// (it becomes a switching candidate on this device)
 	http.Redirect(w, r, dest, http.StatusSeeOther)
 	return true
+}
+
+// groupDailySettings sets the group daily summary's hour (owner
+// only). Turning it on reserves N-1 slots of the owner's cap at
+// once, like daily both; with no room the setting is refused
+// and the old one stays. Turning it off releases the hold.
+func (s *Server) groupDailySettings(w http.ResponseWriter, r *http.Request) {
+	a := s.groupCSRF(w, r)
+	if a == nil {
+		return
+	}
+	g, members, err := s.Store.GroupOf(r.Context(), a.ID)
+	if err != nil || g.OwnerAccountID != a.ID {
+		http.Error(w, "グループの主アカウントだけが変更できます", http.StatusForbidden)
+		return
+	}
+	hour := -1
+	if h := r.FormValue("hour"); h != "off" {
+		n, err := strconv.Atoi(h)
+		if err != nil || n < 0 || n > 23 {
+			http.Error(w, "時間帯が不正です", http.StatusBadRequest)
+			return
+		}
+		hour = n
+	}
+	ownerKey := store.OwnerKey(a.Host, a.RemoteUserID)
+	created := false
+	if hour >= 0 && len(members) > 1 {
+		var err error
+		created, err = s.Store.AcquireGroupReserve(r.Context(), g.ID, ownerKey, s.Limits().RunsPerDay, len(members)-1)
+		if errors.Is(err, store.ErrLimit) {
+			http.Redirect(w, r, "/group?error=daily_quota", http.StatusSeeOther)
+			return
+		}
+		if err != nil {
+			http.Error(w, "internal error", 500)
+			return
+		}
+	}
+	if err := s.Store.SetGroupDailyHour(r.Context(), g.ID, hour); err != nil {
+		if created {
+			_ = s.Store.ReleaseGroupReserve(r.Context(), g.ID)
+		}
+		http.Error(w, "internal error", 500)
+		return
+	}
+	if hour < 0 {
+		if err := s.Store.ReleaseGroupReserve(r.Context(), g.ID); err != nil {
+			s.Log.Warn("release group reserve", "group", g.ID, "err", err)
+		}
+	}
+	http.Redirect(w, r, "/group", http.StatusSeeOther)
 }

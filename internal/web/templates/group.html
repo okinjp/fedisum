@@ -27,6 +27,18 @@
 <p class="muted">認可画面では、通常のログインの読み取り権限に加えて「ミュート一覧の読み取り」を求めます。グループのまとめでは、どのアカウントでミュートした人も全アカウント分から除くためです。ミュート一覧はまとめのたびに読み、保存しません。ワードミュートは対象外です。認可が終わると、今のアカウントでログインしたままこの画面に戻ります。</p>
 </div>
 {{if .InGroup}}
+<div class="card">
+<h2>グループの毎日のまとめ</h2>
+{{if .Owner}}<form method="post" action="/group/daily">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>時間帯 <select name="hour">
+<option value="off"{{if eq .DailyHour -1}} selected{{end}}>オフ</option>
+{{$cur := .DailyHour}}{{range .Hours}}<option value="{{.}}"{{if eq . $cur}} selected{{end}}>{{.}}時台</option>{{end}}
+</select></label>
+<button{{if frozen}} disabled{{end}}>保存</button>
+</form>{{else}}<p>{{if eq .DailyHour -1}}オフ{{else}}{{.DailyHour}}時台{{end}}(主アカウントだけが変更できます)</p>{{end}}
+<p class="muted">設定すると、毎日その時間帯に全アカウントの直近24時間をまとめて主アカウントへお送りします。メンバー個別の毎日のまとめは、グループ参加中は発火しません(設定は残り、離脱すると戻ります)。無料分に加えてメンバー数−1回分を使い、その分は設定した時点で主アカウントの回数から確保します。残り回数が無いときは設定できません。</p>
+</div>
 {{if .Owner}}<div class="card">
 <h2>グループの雑まとめ</h2>
 <form method="post" action="/group/zatsu-settings">

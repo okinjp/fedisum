@@ -309,7 +309,7 @@ func (s *Store) createRunOnce(ctx context.Context, r Run, limit int) (*Run, bool
 	if err := s.insertRun(ctx, tx, r, r.OwnerKey); err != nil {
 		return nil, false, err
 	}
-	if r.PeriodKind == PeriodDaily && r.Target == TargetBoth {
+	if r.PeriodKind == PeriodDaily && (r.Target == TargetBoth || (r.Target == TargetGroup && r.weight() > 0)) {
 		// the extra slot was reserved when the mode was set; the
 		// reservation becomes this run's quota row (reserve.go)
 		if err := consumeReserve(ctx, tx, r, now); err != nil {

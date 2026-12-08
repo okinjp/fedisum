@@ -29,6 +29,7 @@
 </div>{{end}}
 <div class="card">
 <h2>毎日のまとめ</h2>
+{{if .InGroup}}<p class="muted">グループに参加中のため、個別の毎日のまとめは発火しません(グループ側の毎日のまとめが発火します)。設定は残り、グループから離脱すると戻ります。グループの設定は<a href="/group">グループ画面</a>から。</p>{{end}}
 {{with .DailyError}}<p class="err" role="alert">{{.}}</p>{{end}}
 <form method="post" action="/daily">
 <input type="hidden" name="csrf" value="{{.CSRF}}">

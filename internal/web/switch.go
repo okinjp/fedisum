@@ -3,7 +3,9 @@ package web
 import (
 	"errors"
 	"net/http"
+	"time"
 
+	"gitlab.com/okin-jp-group/fedisum/internal/secret"
 	"gitlab.com/okin-jp-group/fedisum/internal/store"
 )
 
@@ -32,7 +34,27 @@ func (s *Server) switchData(w http.ResponseWriter, r *http.Request, a *store.Acc
 			s.Log.Warn("switch: candidates", "account", a.ID, "err", err)
 		}
 	}
-	return map[string]any{"AppName": s.Cfg.AppName, "Account": a, "Candidates": cands,
+	// linked accounts switch at once, without authorization;
+	// they are not repeated among the device candidates
+	var linked []map[string]string
+	linkedIDs := map[string]bool{}
+	if _, members, err := s.Store.GroupOf(r.Context(), a.ID); err == nil {
+		for _, m := range members {
+			if m.Account.ID == a.ID {
+				continue
+			}
+			linkedIDs[m.Account.ID] = true
+			linked = append(linked, map[string]string{"AccountID": m.Account.ID,
+				"Acct": "@" + m.Account.Username + "@" + m.Account.Host})
+		}
+	}
+	kept := cands[:0]
+	for _, c := range cands {
+		if !linkedIDs[c.AccountID] {
+			kept = append(kept, c)
+		}
+	}
+	return map[string]any{"AppName": s.Cfg.AppName, "Account": a, "Candidates": kept, "Linked": linked,
 		"CSRF": s.csrfToken(r), "Host": "", "LoginError": "", "Removed": r.URL.Query().Get("removed") == "1"}
 }
 
@@ -75,4 +97,45 @@ func (s *Server) switchRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/switch?removed=1", http.StatusSeeOther)
+}
+
+// switchInstant switches to a group-linked account without
+// authorization: the linking already proved both accounts are
+// the same person's. The new session binds to the target's best
+// existing token (no new token is minted); the current session
+// stays, so switching back is the same one tap. Anyone outside
+// the group is refused — they keep the authorization path.
+func (s *Server) switchInstant(w http.ResponseWriter, r *http.Request) {
+	a := s.account(r)
+	if a == nil {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	if v, ok := s.Box.Verify(r.FormValue("csrf")); !ok || v != "unregister:"+s.sessionID(r) {
+		http.Error(w, "フォームが古いか不正です。切り替え画面から操作し直してください", http.StatusForbidden)
+		return
+	}
+	target := r.FormValue("account")
+	if target == "" || target == a.ID {
+		http.Error(w, "切り替え先が不正です", http.StatusBadRequest)
+		return
+	}
+	if same, err := s.Store.SameGroup(r.Context(), a.ID, target); err != nil || !same {
+		http.Error(w, "グループに紐付けられたアカウント同士でだけ、再認可なしに切り替えられます", http.StatusForbidden)
+		return
+	}
+	tok, err := s.Store.BestToken(r.Context(), target)
+	if err != nil {
+		// no usable token: fall back to the authorization path
+		http.Redirect(w, r, "/switch", http.StatusSeeOther)
+		return
+	}
+	sid := secret.RandomID(24)
+	if err := s.Store.CreateTokenSession(r.Context(), sid, target, tok.ID, s.sessionTTL()); err != nil {
+		http.Error(w, "internal error", 500)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: s.Box.Sign(sid), Path: "/", HttpOnly: true,
+		Secure: s.secureCookies(), SameSite: http.SameSiteLaxMode, MaxAge: int(s.sessionTTL() / time.Second)})
+	http.Redirect(w, r, "/", http.StatusSeeOther)
 }

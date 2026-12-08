@@ -371,3 +371,48 @@ func (s *Store) IsGroupMember(ctx context.Context, groupID, accountID string) bo
 		`SELECT COUNT(*) FROM group_members WHERE group_id=? AND account_id=?`, groupID, accountID).Scan(&n)
 	return err == nil && n > 0
 }
+
+// SetGroupDailyHour sets the group daily summary's hour (-1 = off).
+func (s *Store) SetGroupDailyHour(ctx context.Context, groupID string, hour int) error {
+	var v any
+	if hour >= 0 {
+		v = hour
+	}
+	_, err := s.DB.ExecContext(ctx, "UPDATE `groups` SET daily_hour=? WHERE id=?", v, groupID)
+	return err
+}
+
+// MarkGroupDaily records when the group's daily summary last started.
+func (s *Store) MarkGroupDaily(ctx context.Context, groupID string, ms int64) error {
+	_, err := s.DB.ExecContext(ctx, "UPDATE `groups` SET daily_last_ms=? WHERE id=?", ms, groupID)
+	return err
+}
+
+// DailyGroups lists the groups with the daily summary on, for the
+// scheduler's reservation upkeep.
+func (s *Store) DailyGroups(ctx context.Context) ([]*Group, error) {
+	return s.queryGroups(ctx, "SELECT "+groupCols+" FROM `groups` WHERE daily_hour IS NOT NULL ORDER BY id")
+}
+
+// DueGroupDaily lists the groups whose daily hour is hour and
+// that have not had one started since the slot began.
+func (s *Store) DueGroupDaily(ctx context.Context, hour int, slotStartMs int64) ([]*Group, error) {
+	return s.queryGroups(ctx, "SELECT "+groupCols+" FROM `groups` WHERE daily_hour=? AND (daily_last_ms IS NULL OR daily_last_ms < ?) ORDER BY id", hour, slotStartMs)
+}
+
+func (s *Store) queryGroups(ctx context.Context, q string, args ...any) ([]*Group, error) {
+	rows, err := s.DB.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Group
+	for rows.Next() {
+		g, err := scanGroup(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}

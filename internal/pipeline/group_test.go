@@ -186,3 +186,53 @@ func TestGroupPartialAndTotalFailure(t *testing.T) {
 		t.Errorf("total failure used %d, want 0 (refunded)", u)
 	}
 }
+
+// The group daily summary fires instead of the members'
+// individual ones, spends the reserved N-1 slots, and the
+// individual settings return when a member leaves.
+func TestGroupDaily(t *testing.T) {
+	e, f2, _ := groupEnv(t, envOpt{})
+	e.f.tl = []map[string]any{note("a0001", time.Minute, "dave", "アリス側の話題です", "public")}
+	f2.tl = []map[string]any{note("b0001", time.Minute, "erin", "ボブ側の話題です", "public")}
+	now := base.Add(20 * time.Minute)
+	// both members have individual daily this hour; the group too
+	_ = e.st.SetDailyHour(e.ctx, e.accID, now.Hour())
+	_ = e.st.SetDailyHour(e.ctx, "acc2", now.Hour())
+	_ = e.st.SetGroupDailyHour(e.ctx, "grp1", now.Hour())
+	acc, _ := e.st.GetAccount(e.ctx, e.accID)
+	owner := store.OwnerKey(e.host, acc.RemoteUserID)
+	if _, err := e.st.AcquireGroupReserve(e.ctx, "grp1", owner, 3, 1); err != nil {
+		t.Fatal(err)
+	}
+	if u, _, _ := e.st.QuotaUsage(e.ctx, owner, 3); u != 1 {
+		t.Fatalf("reserved used %d, want 1 standing hold", u)
+	}
+	n, err := pipeline.ScheduleDaily(e.ctx, e.st, now, nil, 3, nil)
+	if err != nil || n != 1 {
+		t.Fatalf("queued %d (%v), want only the group daily", n, err)
+	}
+	r, err := e.st.UnfinishedRun(e.ctx, owner)
+	if err != nil || r.Target != store.TargetGroup || r.PeriodKind != store.PeriodDaily {
+		t.Fatalf("run %+v err %v", r, err)
+	}
+	if r.UntilMs-r.SinceMs != (24 * time.Hour).Milliseconds() {
+		t.Errorf("period %d ms, want 24h", r.UntilMs-r.SinceMs)
+	}
+	e.drive(r.ID, true)
+	// the consumed slot stays counted for the window; no second fire
+	if u, _, _ := e.st.QuotaUsage(e.ctx, owner, 3); u != 1 {
+		t.Errorf("after daily used %d, want 1", u)
+	}
+	if n, _ := pipeline.ScheduleDaily(e.ctx, e.st, now.Add(30*time.Minute), nil, 3, nil); n != 0 {
+		t.Errorf("second fire in the hour: %d", n)
+	}
+	// bob leaves: his individual daily returns the next day
+	if err := e.st.LeaveGroup(e.ctx, "acc2"); err != nil {
+		t.Fatal(err)
+	}
+	next := now.AddDate(0, 0, 1)
+	n, err = pipeline.ScheduleDaily(e.ctx, e.st, next, nil, 3, nil)
+	if err != nil || n != 2 {
+		t.Fatalf("next day queued %d (%v), want group (alice alone) + bob individual", n, err)
+	}
+}

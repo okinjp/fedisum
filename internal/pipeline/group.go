@@ -336,3 +336,12 @@ func GroupLabel(members []store.GroupMember) string {
 	}
 	return out
 }
+
+// StartGroupDaily queues the group's daily summary over the last
+// DailyWindow. The weight is N-1 (the free daily slot covers one
+// member), reserved at setting time on the owner's cap. The
+// group's last_until does not move, as with any daily summary.
+func StartGroupDaily(ctx context.Context, st *store.Store, g *store.Group, members []store.GroupMember, until int64) (*store.Run, bool, error) {
+	p := Period{Since: until - DailyWindow.Milliseconds(), Until: until, Kind: store.PeriodDaily}
+	return startGroupRunOf(ctx, st, g, members, Limits{}, p)
+}

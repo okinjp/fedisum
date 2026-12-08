@@ -94,3 +94,65 @@ func TestGroupLinkAndView(t *testing.T) {
 		t.Error("group runs should be deleted on dissolution")
 	}
 }
+
+// Instant switching: group-linked accounts switch without
+// authorization; anyone else is refused and keeps the
+// authorization path. The group daily setting reserves its
+// slots at setting time and is refused without room.
+func TestGroupInstantSwitchAndDaily(t *testing.T) {
+	e := newWebEnv(t, nil)
+	dave, dc := e.login("dave")
+	erin, _ := e.login("erin")
+	eve, _ := e.login("eve")
+	g, err := e.st.LinkAccount(e.ctx, "g1", dave.ID, erin.ID, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	csrf := e.box.Sign("unregister:sess-dave")
+	// outside the group: refused
+	if rec := e.do("POST", "/switch/instant", url.Values{"csrf": {csrf}, "account": {eve.ID}}, nil, dc); rec.Code != 403 {
+		t.Errorf("instant switch to outsider: %d", rec.Code)
+	}
+	// no CSRF: refused
+	if rec := e.do("POST", "/switch/instant", url.Values{"account": {erin.ID}}, nil, dc); rec.Code != 403 {
+		t.Errorf("instant switch without csrf: %d", rec.Code)
+	}
+	// the switch page lists erin as linked
+	if rec := e.do("GET", "/switch", nil, nil, dc); !strings.Contains(rec.Body.String(), "再認可なしに切り替えられます") {
+		t.Errorf("switch page lacks the linked section:\n%s", rec.Body)
+	}
+	rec := e.do("POST", "/switch/instant", url.Values{"csrf": {csrf}, "account": {erin.ID}}, nil, dc)
+	if rec.Code != 303 {
+		t.Fatalf("instant switch: %d %s", rec.Code, rec.Body)
+	}
+	nc := cookie(rec, cookieName)
+	if nc == nil {
+		t.Fatal("no session cookie after instant switch")
+	}
+	if rec := e.do("GET", "/", nil, nil, nc); !strings.Contains(rec.Body.String(), "@erin@") {
+		t.Error("top page should show erin after instant switch")
+	}
+	// group daily: setting reserves 1 slot of dave's cap
+	if rec := e.do("POST", "/group/daily", url.Values{"csrf": {csrf}, "hour": {"7"}}, nil, dc); rec.Code != 303 {
+		t.Fatalf("group daily set: %d", rec.Code)
+	}
+	owner := store.OwnerKey(dave.Host, dave.RemoteUserID)
+	if u, _, _ := e.st.QuotaUsage(e.ctx, owner, 3); u != 1 {
+		t.Errorf("used %d, want 1 reserved", u)
+	}
+	// off releases it
+	if rec := e.do("POST", "/group/daily", url.Values{"csrf": {csrf}, "hour": {"off"}}, nil, dc); rec.Code != 303 {
+		t.Fatalf("group daily off: %d", rec.Code)
+	}
+	if u, _, _ := e.st.QuotaUsage(e.ctx, owner, 3); u != 0 {
+		t.Errorf("used %d after off, want 0", u)
+	}
+	_ = g
+	// a non-owner cannot change it
+	ecsrf := e.box.Sign("unregister:sess-erin")
+	_ = e.st.CreateWebSession(e.ctx, "sess-erin", erin.ID, time.Hour)
+	ec := &http.Cookie{Name: cookieName, Value: e.box.Sign("sess-erin")}
+	if rec := e.do("POST", "/group/daily", url.Values{"csrf": {ecsrf}, "hour": {"7"}}, nil, ec); rec.Code != 403 {
+		t.Errorf("non-owner group daily: %d", rec.Code)
+	}
+}
