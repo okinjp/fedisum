@@ -110,7 +110,7 @@ func TestWorkLoopHeartbeat(t *testing.T) {
 	eng := &pipeline.Engine{Store: st, LLM: &llm.Chain{}, Log: log}
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
-	workLoop(ctx, eng, st, cfg, log, "work")
+	workLoop(ctx, eng, st, cfg, func() pipeline.Limits { return pipeline.Limits{RunsPerDay: 3} }, log, "work")
 	hb, err := st.Heartbeats(context.Background())
 	if err != nil {
 		t.Fatal(err)

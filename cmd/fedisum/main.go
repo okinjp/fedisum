@@ -318,7 +318,7 @@ func main() {
 				log.Warn("bot poll", "err", err)
 			}
 		}
-		workLoop(wctx, eng, st, cfg, log, cmd)
+		workLoop(wctx, eng, st, cfg, limits, log, cmd)
 		return
 	}
 
@@ -339,7 +339,7 @@ func main() {
 	signal.Notify(hup, syscall.SIGHUP)
 	go reloadOnSignal(ctx, hup, live, *cfgPath, log)
 	hs := web.NewHTTPServer(cfg.Listen, srv.Handler())
-	go workLoop(ctx, eng, st, cfg, log, cmd)
+	go workLoop(ctx, eng, st, cfg, limits, log, cmd)
 	if b != nil {
 		go b.Run(ctx, time.Duration(cfg.Bot.PollSec)*time.Second)
 		log.Info("bot mode on", "host", cfg.Bot.Host)
@@ -384,7 +384,7 @@ func Retention(cfg *config.Config) store.Retention {
 // (bot_state hb_work, read by fedisum status).
 const heartbeatEvery = 30 * time.Second
 
-func workLoop(ctx context.Context, eng *pipeline.Engine, st *store.Store, cfg *config.Config, log *slog.Logger, cmd string) {
+func workLoop(ctx context.Context, eng *pipeline.Engine, st *store.Store, cfg *config.Config, limits func() pipeline.Limits, log *slog.Logger, cmd string) {
 	t := time.NewTicker(500 * time.Millisecond)
 	defer t.Stop()
 	lastClean, lastDaily, lastModels, lastRevoke, lastBeat := time.Time{}, time.Time{}, time.Time{}, time.Time{}, time.Time{}
@@ -429,7 +429,7 @@ func workLoop(ctx context.Context, eng *pipeline.Engine, st *store.Store, cfg *c
 			lastRevoke = time.Now()
 		}
 		if time.Since(lastDaily) > dailyEvery {
-			if n, err := pipeline.ScheduleDaily(ctx, st, time.Now(), allowed, cfg.RunsPerDay, log); err != nil {
+			if n, err := pipeline.ScheduleDaily(ctx, st, time.Now(), allowed, limits().RunsPerDay, log); err != nil {
 				log.Error("daily", "err", err)
 			} else if n > 0 {
 				log.Info("daily: queued", "runs", n)
