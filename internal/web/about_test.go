@@ -34,7 +34,7 @@ func TestAboutPage(t *testing.T) {
 		{"default with bot", &config.Config{IncludeHome: &home, Bot: &config.BotConfig{Host: "mi.example"}, Retention: config.Retention{ResultDays: 5},
 			Providers: []llm.ProviderConfig{{Name: "m"}}}, name,
 			[]string{"公開・ホームのノートだけ", "外部の AI サービスに送ります", "5日で削除", "最長7日", "1日3回", `<a href="https://mi.example/@fedisum" rel="noopener">@fedisum@mi.example</a>`, "「@fedisum まとめ」",
-				"フォロー一覧が公開設定の場合だけ", "サーバーが一覧を返しても使いません", "一覧は実行中だけ保存し、終了時に削除します", "まとめは本人だけが見られます"},
+				"Misskey 系と Mastodon 系のアカウントで使えます", "毎日のまとめ", "雑まとめには、ホーム可視性のノートの文も混ざります", "preventAiLearning", "フォロー一覧が公開設定の場合だけ", "サーバーが一覧を返しても使いません", "一覧は実行中だけ保存し、終了時に削除します", "まとめは本人だけが見られます"},
 			[]string{"運営者"}},
 		{"passive off", &config.Config{Bot: &config.BotConfig{Host: "mi.example", Passive: &no}}, name,
 			[]string{"「@fedisum まとめ」"}, []string{"簡易モード"}},
@@ -44,9 +44,16 @@ func TestAboutPage(t *testing.T) {
 			Links: []config.Link{{Name: "Misskey", URL: "https://mi.example/@okin", Description: "連絡はこちら"}}}}}, name,
 			[]string{"<h2>運営者</h2>", "<p>おきん&lt;b&gt;</p>", `<a href="https://mi.example/@okin" rel="noopener">Misskey</a> <span class="muted">連絡はこちら</span>`}, []string{"<h2>bot</h2>"}},
 		{"custom text", &config.Config{Web: config.Web{About: config.About{Text: []string{"一行目\n二行目 https://x.example/a", "  ", "<script>"}}}}, nil,
-			[]string{"<p>一行目<br>二行目 <a href=\"https://x.example/a\" rel=\"noopener nofollow\">https://x.example/a</a></p>", "<p>&lt;script&gt;</p>"},
-			[]string{"外部の AI", "<p></p>"}},
-		{"empty text", &config.Config{Web: config.Web{About: config.About{Text: []string{}}}}, nil, nil, []string{"外部の AI", `<div class="card"><p>`}},
+			[]string{"<p>一行目<br>二行目 <a href=\"https://x.example/a\" rel=\"noopener nofollow\">https://x.example/a</a></p>", "<p>&lt;script&gt;</p>",
+				// The mandatory card stays even with custom text.
+				"<h2>データの扱いと、使わないノート</h2>", "外部の AI サービスに送ります", "#nobot", "preventAiLearning"},
+			[]string{"<p></p>", "Misskey 系と Mastodon 系"}},
+		{"empty text", &config.Config{Web: config.Web{About: config.About{Text: []string{}}}}, nil,
+			[]string{"<h2>これは何か</h2>", "<h2>データの扱いと、使わないノート</h2>"}, []string{"Misskey 系と Mastodon 系"}},
+		{"no training", &config.Config{Providers: []llm.ProviderConfig{{Name: "a", NoTraining: true}, {Name: "b", NoTraining: true}}}, nil,
+			[]string{"#nobot がある人のノートも使いません"}, []string{"preventAiLearning"}},
+		{"one provider may train", &config.Config{Providers: []llm.ProviderConfig{{Name: "a", NoTraining: true}, {Name: "b"}}}, nil,
+			[]string{"preventAiLearning"}, nil},
 	} {
 		body := aboutBody(t, c.cfg, c.bot)
 		for _, w := range c.want {

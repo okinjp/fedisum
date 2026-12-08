@@ -261,6 +261,7 @@ Docker では `fedisum.env` を書き換えて `docker compose up -d --force-rec
 | `name` / `base_url` / `model` | 名前(DB の状態のキー)、OpenAI 互換のベース URL、モデル |
 | `api_key_env` | API キーを入れた環境変数名(キーは設定ファイルに書かない) |
 | `local` / `json_mode` | このホストで完結するか / `response_format: json_object` を送るか |
+| `no_training` | 送った内容を学習に使わないことが保証されるプロバイダか(運営者の自己申告)。全プロバイダに付けると、about の AI 学習拒否設定 (preventAiLearning) に関する項目を出さない。既定は `false` で項目を出す |
 | `reasoning_effort` | 推論量(`reasoning_effort`)の送信: `auto`(既定。既知のホストとモデルの組だけ自動で送る。現在は `api.groq.com` の `gpt-oss` 系に `low`。それ以外には何も送らない)/ `off`(送らない)/ `none` / `minimal` / `low` / `medium` / `high`(書いたとおり送る)。モデル名だけでは判定しない(パラメータを知らないサーバーは 400 を返しうる)。gpt-oss に `none` は送れない(400。`fedisum check` が警告)。自動で送るものは `fedisum check` の表に `low (auto)` と出て、起動時ログ `llm reasoning_effort preset` にも出る |
 | `max_input_tokens` / `max_output_tokens` / `timeout_sec` | 1リクエストの入力上限(既定 6000)・出力上限(既定 1500)・タイムアウト(既定 180)。`tpm` があるときの入力上限は `min(max_input_tokens, tpm − max_output_tokens)`(先頭のプロバイダではチャンクの大きさもこれで決まる) |
 | `rpm` | 1プロセス内で次の送信まで 60/rpm 秒あける(0 = あけない) |

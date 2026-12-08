@@ -23,6 +23,11 @@ type ProviderConfig struct {
 	Model     string `json:"model"`
 	APIKeyEnv string `json:"api_key_env,omitempty"` // env var holding the key; never put keys in config
 	Local     bool   `json:"local"`                 // data stays on this host
+	// NoTraining is the operator's declaration that this provider does
+	// not train on what it is sent. When every provider declares it,
+	// /about drops the preventAiLearning caveat (there is no training
+	// to refuse). Default false keeps the caveat.
+	NoTraining bool `json:"no_training,omitempty"`
 	JSONMode  bool   `json:"json_mode"`             // send response_format json_object
 
 	// RPM / TPM space requests within one process (in memory): after a
