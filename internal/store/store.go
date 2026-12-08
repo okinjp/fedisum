@@ -14,6 +14,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -215,8 +216,15 @@ type Store struct {
 }
 
 // Open opens (creating if needed) the SQLite database at path.
+// WALSizeLimit is SQLite's journal_size_limit (bytes): 64 MiB.
+const WALSizeLimit = 64 << 20
+
 func Open(path string) (*Store, error) {
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
+	// journal_size_limit: after a checkpoint the -wal file is cut back to
+	// at most this size instead of staying at its high-water mark (leak
+	// audit 2026-12-08: 79 MiB left after one large run and its delete)
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"+
+		"&_pragma=journal_size_limit("+strconv.FormatInt(WALSizeLimit, 10)+")")
 	if err != nil {
 		return nil, err
 	}
@@ -912,4 +920,17 @@ func (s *Store) claimMentionSQL() string {
 func (s *Store) insertRunSQL() string {
 	return s.Dialect.InsertWhere("runs", []string{"id", "account_id", "since_ms", "until_ms", "state", "next_ms", "attempts=0", "created_ms", "updated_ms",
 		"trigger_kind", "reply_note_id", "reply_user_id", "reply_acct", "owner_key", "active_key", "lang", "period_kind"}, notFrozenCond)
+}
+
+// CheckpointWAL runs PRAGMA wal_checkpoint(TRUNCATE) on SQLite (nothing on
+// MySQL or PostgreSQL): the work loop calls it after Cleanup, so the -wal
+// file goes back to zero once what Cleanup deleted is checkpointed. A
+// checkpoint that a reader keeps from finishing (a long export) is not an
+// error; it is tried again at the next cleanup.
+func (s *Store) CheckpointWAL(ctx context.Context) error {
+	if s.Dialect != SQLite {
+		return nil
+	}
+	var busy, logFrames, done int
+	return s.DB.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logFrames, &done)
 }

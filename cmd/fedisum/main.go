@@ -446,6 +446,11 @@ func workLoop(ctx context.Context, eng *pipeline.Engine, st *store.Store, cfg *c
 			if n := eng.PruneUsage(ctx); n > 0 {
 				log.Debug("usage entries dropped", "runs", n)
 			}
+			// SQLite: give the space of what was deleted back to the -wal
+			// file's zero size (not fatal: tried again next time)
+			if err := st.CheckpointWAL(ctx); err != nil && ctx.Err() == nil {
+				log.Warn("wal checkpoint", "err", err)
+			}
 			lastClean = time.Now()
 		}
 		if time.Since(lastBeat) > heartbeatEvery {
