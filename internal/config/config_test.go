@@ -182,6 +182,7 @@ func TestLogLevel(t *testing.T) {
 func TestExampleConfig(t *testing.T) {
 	setSecret(t)
 	t.Setenv("FEDISUM_BOT_TOKEN", "x")
+	t.Setenv("CLOUDFLARE_ACCOUNT_ID", "acct123")
 	c, err := Load("../../fedisum.example.json")
 	if err != nil {
 		t.Fatal(err)
@@ -281,5 +282,60 @@ func TestAboutValidate(t *testing.T) {
 		if err := c.a.validate(); (err == nil) != c.ok {
 			t.Errorf("%+v: err=%v", c.a, err)
 		}
+	}
+}
+
+// providers[].base_url ${VAR} expansion: the Cloudflare account id
+// case, several placeholders, and a base_url without placeholders
+// staying exactly as written.
+func TestLoadBaseURLEnvExpand(t *testing.T) {
+	setSecret(t)
+	t.Setenv("CLOUDFLARE_ACCOUNT_ID", "acct123")
+	t.Setenv("REGION", "eu")
+	c, err := Load(write(t, `{"base_url":"https://s","providers":[
+	 {"name":"cf-gemma","base_url":"https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/ai/v1","model":"m"},
+	 {"name":"two","base_url":"https://${REGION}.example/${REGION}/v1","model":"m"},
+	 {"name":"plain","base_url":"https://api.example/v1","model":"m"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"https://api.cloudflare.com/client/v4/accounts/acct123/ai/v1",
+		"https://eu.example/eu/v1",
+		"https://api.example/v1",
+	}
+	for i, w := range want {
+		if c.Providers[i].BaseURL != w {
+			t.Errorf("provider %d base_url = %q, want %q", i, c.Providers[i].BaseURL, w)
+		}
+	}
+	if got := c.DisplayBaseURL(0); !strings.Contains(got, "${CLOUDFLARE_ACCOUNT_ID}") || strings.Contains(got, "acct123") {
+		t.Errorf("DisplayBaseURL must show the template, not the value: %q", got)
+	}
+	if got := c.DisplayBaseURL(2); got != want[2] {
+		t.Errorf("DisplayBaseURL plain = %q", got)
+	}
+}
+
+// An unset or empty variable refuses the start; a malformed
+// placeholder is an error either way.
+func TestLoadBaseURLEnvExpandErrors(t *testing.T) {
+	setSecret(t)
+	t.Setenv("EMPTY_VAR", "")
+	for name, body := range map[string]string{
+		"unset":       `{"base_url":"https://s","providers":[{"name":"cf","base_url":"https://x.example/${NO_SUCH_ACCOUNT_ID}/v1","model":"m"}]}`,
+		"empty":       `{"base_url":"https://s","providers":[{"name":"cf","base_url":"https://x.example/${EMPTY_VAR}/v1","model":"m"}]}`,
+		"empty name":  `{"base_url":"https://s","providers":[{"name":"cf","base_url":"https://x.example/${}/v1","model":"m"}]}`,
+		"unclosed":    `{"base_url":"https://s","providers":[{"name":"cf","base_url":"https://x.example/${ACCT/v1","model":"m"}]}`,
+		"digit first": `{"base_url":"https://s","providers":[{"name":"cf","base_url":"https://x.example/${1ACCT}/v1","model":"m"}]}`,
+		"space":       `{"base_url":"https://s","providers":[{"name":"cf","base_url":"https://x.example/${ ACCT}/v1","model":"m"}]}`,
+		"dash":        `{"base_url":"https://s","providers":[{"name":"cf","base_url":"https://x.example/${ACCT-ID}/v1","model":"m"}]}`,
+	} {
+		if _, err := Load(write(t, body)); err == nil || !strings.Contains(err.Error(), "base_url") {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	if _, err := Load(write(t, `{"base_url":"https://s","providers":[{"name":"cf","base_url":"https://x.example/${NO_SUCH_ACCOUNT_ID}/v1","model":"m"}]}`)); err == nil || !strings.Contains(err.Error(), "NO_SUCH_ACCOUNT_ID") {
+		t.Errorf("unset must name the variable: %v", err)
 	}
 }

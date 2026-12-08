@@ -80,6 +80,19 @@ type Config struct {
 	// base64), keys being rotated out: they still decrypt and verify, but
 	// nothing new is sealed or signed with them (spec §22.3).
 	PreviousKeys [][]byte `json:"-"`
+
+	// baseURLVars records the ${VAR} placeholders expanded in each
+	// provider's base_url (see expandBaseURL), and baseURLRaw the
+	// template as written, so check can name the variables and show
+	// the unexpanded form instead of a value that might be secret.
+	baseURLVars []baseURLVar
+	baseURLRaw  map[int]string
+}
+
+// baseURLVar is one ${VAR} in a provider's base_url.
+type baseURLVar struct {
+	provider string
+	name     string
 }
 
 // IsGroupEnabled is group_enabled with its default (true when
@@ -119,6 +132,9 @@ func load(path string, getenv func(string) string, requireEnv bool) (*Config, er
 	var c Config
 	if err := json.Unmarshal(b, &c); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := c.expandBaseURLs(getenv, requireEnv); err != nil {
+		return nil, err
 	}
 	if c.Listen == "" {
 		c.Listen = "127.0.0.1:8080"
@@ -240,6 +256,90 @@ func load(path string, getenv func(string) string, requireEnv bool) (*Config, er
 		c.Bot.MentionAge = d
 	}
 	return &c, nil
+}
+
+// expandBaseURLs expands ${VAR} placeholders in each provider's
+// base_url from the environment, so an account id that belongs in the
+// URL path (Cloudflare Workers AI:
+// https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/ai/v1)
+// can live in the environment file next to the API key instead of in
+// the config. Only providers[].base_url is expanded; every other
+// string is taken as written, and a base_url without ${ is unchanged.
+//
+// A placeholder is ${NAME} with NAME a shell-style name
+// ([A-Za-z_][A-Za-z0-9_]*); anything else after ${ is an error, so a
+// typo cannot silently become part of the URL. A variable that is
+// unset or empty is an error when requireEnv (serve / work refuse to
+// start rather than call a URL with a hole in it); check loads with
+// requireEnv=false and leaves the placeholder in place, reporting the
+// variable as unset like the other environment variables.
+func (c *Config) expandBaseURLs(getenv func(string) string, requireEnv bool) error {
+	for i := range c.Providers {
+		p := &c.Providers[i]
+		if !strings.Contains(p.BaseURL, "${") {
+			continue
+		}
+		who := p.Name
+		if who == "" {
+			who = fmt.Sprintf("providers[%d]", i)
+		}
+		var sb strings.Builder
+		rest := p.BaseURL
+		for {
+			j := strings.Index(rest, "${")
+			if j < 0 {
+				sb.WriteString(rest)
+				break
+			}
+			sb.WriteString(rest[:j])
+			rest = rest[j+2:]
+			k := strings.IndexByte(rest, '}')
+			if k < 0 || !validEnvName(rest[:k]) {
+				return fmt.Errorf("config: provider %s: base_url: malformed ${...} placeholder (want ${NAME})", who)
+			}
+			name := rest[:k]
+			rest = rest[k+1:]
+			c.baseURLVars = append(c.baseURLVars, baseURLVar{provider: who, name: name})
+			if v := getenv(name); v != "" {
+				sb.WriteString(v)
+			} else if requireEnv {
+				return fmt.Errorf("config: provider %s: base_url: env %s is not set", who, name)
+			} else {
+				sb.WriteString("${" + name + "}")
+			}
+		}
+		if c.baseURLRaw == nil {
+			c.baseURLRaw = map[int]string{}
+		}
+		c.baseURLRaw[i] = p.BaseURL
+		p.BaseURL = sb.String()
+	}
+	return nil
+}
+
+func validEnvName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if ch == '_' || 'A' <= ch && ch <= 'Z' || 'a' <= ch && ch <= 'z' || i > 0 && '0' <= ch && ch <= '9' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// DisplayBaseURL is provider i's base_url as check may print it: the
+// template as written when it had ${VAR} placeholders (the expanded
+// value is never shown; it could be a secret), the URL itself
+// otherwise.
+func (c *Config) DisplayBaseURL(i int) string {
+	if raw, ok := c.baseURLRaw[i]; ok {
+		return raw
+	}
+	return c.Providers[i].BaseURL
 }
 
 // LocalWarnings lists providers marked local whose base_url host is not a

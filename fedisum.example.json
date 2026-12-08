@@ -107,6 +107,19 @@
       "stages": [
         "map"
       ]
+    },
+    {
+      "name": "cf-gemma",
+      "base_url": "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/ai/v1",
+      "model": "@cf/google/gemma-4-26b-a4b-it",
+      "api_key_env": "CF_API_TOKEN",
+      "json_mode": true,
+      "no_training": true,
+      "reasoning_effort": "off",
+      "use_when_wait_over_sec": 600,
+      "max_input_tokens": 12000,
+      "max_output_tokens": 3000,
+      "timeout_sec": 180
     }
   ],
   "bot": {

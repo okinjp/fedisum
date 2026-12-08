@@ -338,7 +338,7 @@ Docker: `docker compose exec fedisum /usr/local/bin/fedisum status -config /etc/
 
 | キー | 意味 |
 |---|---|
-| `name` / `base_url` / `model` | 名前(DB の状態のキー)、OpenAI 互換のベース URL、モデル |
+| `name` / `base_url` / `model` | 名前(DB の状態のキー)、OpenAI 互換のベース URL、モデル。`base_url` の中の `${VAR}` は環境変数で展開されます(例: Cloudflare Workers AI の `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/ai/v1`)。展開されるのは `providers[].base_url` だけです。未設定・空の変数があると起動しません。`fedisum check` では未設定は警告で、展開した値は表示しません(未展開の形で出します) |
 | `api_key_env` | API キーを入れた環境変数名(キーは設定ファイルに書かない) |
 | `local` / `json_mode` | このホストで完結するか / `response_format: json_object` を送るか |
 | `no_training` | 送った内容を学習に使わないことが保証されるプロバイダか(運営者の自己申告)。全プロバイダに付けると、about の AI 学習拒否設定 (preventAiLearning) に関する項目を出さない。既定は `false` で項目を出す |
@@ -352,6 +352,8 @@ Docker: `docker compose exec fedisum /usr/local/bin/fedisum status -config /etc/
 | `backoff_base_sec` | 理由の分からない 429 の最初の待ち(既定 60)。続くたびに倍、最大 1日、ただし次のリセット時刻まで |
 | `stages` | 担当する段階: `["map"]`(チャンクごとの要約だけ)/ `["reduce"]`(話題の統合だけ)。省略で両方。どちらの段階にも最低1つのプロバイダが必要 |
 | `use_when_wait_over_sec` | 控えの門。前の無条件プロバイダの予想待ち(空くまでの時間 + 待ち行列 ÷ 処理率。処理率は `rpm` / `tpm` の間隔、無ければ同時実行数 ÷ 応答時間の移動平均)がこの秒数を超えたときだけ使う。控え全部に付けると、本命が実行中の間は待って、本命が止まったときだけ控えへ回る真のフォールバック順になる。待ち件数は未処理チャンクを含むので、しきい値は1 run 分の列の予想待ち(例: 1000ノート・応答10秒・同時実行1なら約60秒)より大きく取る(例 120)。さらに大きな値(例 600)は列が長いときだけ開く急増用の門で、控えごとに段階を付けられる。0(既定)= 常に順番どおり使う |
+
+`fedisum.example.json` の最後の `cf-gemma` は、`${CLOUDFLARE_ACCOUNT_ID}` の展開の例を兼ねた控えです。使わない場合は providers から消してください(残すと `CLOUDFLARE_ACCOUNT_ID` と `CF_API_TOKEN` の両方が必要になります)。
 
 ### 並行と分割(2026-12)
 

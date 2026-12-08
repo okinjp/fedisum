@@ -303,6 +303,9 @@ func (r *CheckReport) checkEnv(getenv func(string) string) {
 			add(p.APIKeyEnv, "provider "+p.Name+" api key")
 		}
 	}
+	for _, v := range r.Config.baseURLVars {
+		add(v.name, "provider "+v.provider+" base_url")
+	}
 	if b := r.Config.Bot; b != nil {
 		add(b.TokenEnv, "bot token")
 	}
@@ -327,7 +330,9 @@ func (r *CheckReport) checkProviders() {
 		// Per-provider warnings.
 		u, err := url.Parse(p.BaseURL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			r.Errors = append(r.Errors, fmt.Sprintf("provider %s: base_url %q must be an http(s) URL with a host", p.Name, p.BaseURL))
+			// DisplayBaseURL, not BaseURL: the expanded value of a
+			// ${VAR} placeholder is never printed.
+			r.Errors = append(r.Errors, fmt.Sprintf("provider %s: base_url %q must be an http(s) URL with a host", p.Name, cfg.DisplayBaseURL(i)))
 			u = nil
 		}
 		hosted := !p.Local && (u == nil || !privateHost(u.Hostname(), nil))

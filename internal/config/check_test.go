@@ -145,18 +145,20 @@ func TestCheckExampleConfig(t *testing.T) {
 	env := fullEnv()
 	env["MISTRAL_API_KEY"] = "x"
 	env["CF_API_TOKEN"] = "x"
+	env["CLOUDFLARE_ACCOUNT_ID"] = "acct123"
 	env["GROQ_API_KEY"] = "x"
 	env["FEDISUM_BOT_TOKEN"] = "x"
 	r := Check(filepath.Join("..", "..", "fedisum.example.json"), checkEnv(env))
 	if !r.OK() {
 		t.Fatalf("example config errors: %v", r.Errors)
 	}
-	if len(r.Providers) != 5 { // Mistral 14b / 8b + Groq 3 (open-mistral-nemo shares 8b's quota: left out)
+	if len(r.Providers) != 6 { // Mistral 14b / 8b + Groq 3 + cf-gemma (the ${CLOUDFLARE_ACCOUNT_ID} expansion example, gated fallback)
 		t.Fatalf("providers: %d", len(r.Providers))
 	}
 	// The example is the free-tier set (MODEL_ASSIGNMENT_DESIGN.md 2.3,
-	// Mistral + Groq): the only warning is the empty allowed_hosts.
-	if len(r.Warnings) != 1 || !hasLine(r.Warnings, "allowed_hosts is empty") {
+	// Mistral + Groq) plus the gated cf-gemma: warnings are the empty
+	// allowed_hosts and cf-gemma's missing rpm / tpm spacing.
+	if len(r.Warnings) != 2 || !hasLine(r.Warnings, "allowed_hosts is empty") || !hasLine(r.Warnings, "provider cf-gemma: no rpm / tpm") {
 		t.Errorf("example warnings: %v", r.Warnings)
 	}
 	// sizes come from the first provider (Mistral), not Groq's 5500
@@ -172,7 +174,7 @@ func TestCheckExampleConfig(t *testing.T) {
 	for _, p := range r.Providers {
 		order = append(order, p.Config.Name+":"+p.Stages)
 	}
-	if got := strings.Join(order, " "); got != "mistral-14b:map+reduce groq-120b:reduce mistral-8b:map+reduce groq-qwen:map+reduce groq-20b:map" {
+	if got := strings.Join(order, " "); got != "mistral-14b:map+reduce groq-120b:reduce mistral-8b:map+reduce groq-qwen:map+reduce groq-20b:map cf-gemma:map+reduce" {
 		t.Errorf("example order: %s", got)
 	}
 	byName := map[string]ProviderCheck{}
@@ -211,5 +213,50 @@ func TestCheckReasoningEffort(t *testing.T) {
 	r := Check(write(t, auto), checkEnv(fullEnv()))
 	if hasLine(r.Warnings, "reasoning_effort") || len(r.Providers) != 1 || r.Providers[0].Config.EffectiveReasoningEffort() != "low" {
 		t.Errorf("auto: warnings %v providers %+v", r.Warnings, r.Providers)
+	}
+}
+
+// check expands base_url ${VAR} like Load, lists the variable among
+// the environment variables (value never shown), and treats an unset
+// one as a warning, not an error.
+func TestCheckBaseURLEnvExpand(t *testing.T) {
+	body := `{"base_url":"https://sum.example","allowed_hosts":["misskey.example"],` +
+		`"providers":[{"name":"cf-gemma","base_url":"https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/ai/v1","model":"m","api_key_env":"KEY","rpm":2}]}`
+	env := fullEnv()
+	env["CLOUDFLARE_ACCOUNT_ID"] = "acct123"
+	r := Check(write(t, body), checkEnv(env))
+	if !r.OK() {
+		t.Fatalf("errors %v", r.Errors)
+	}
+	if got := r.Config.Providers[0].BaseURL; !strings.Contains(got, "/accounts/acct123/") {
+		t.Errorf("expanded base_url = %q", got)
+	}
+	found := false
+	for _, e := range r.Env {
+		if e.Name == "CLOUDFLARE_ACCOUNT_ID" {
+			found = e.Set && strings.Contains(e.Role, "cf-gemma")
+		}
+	}
+	if !found {
+		t.Errorf("env list: %+v", r.Env)
+	}
+	for _, l := range append(r.Errors, r.Warnings...) {
+		if strings.Contains(l, "acct123") {
+			t.Errorf("expanded value leaked into check output: %q", l)
+		}
+	}
+	// Unset: warning, effective config still shown, placeholder kept.
+	r = Check(write(t, body), checkEnv(fullEnv()))
+	if !r.OK() || !hasLine(r.Warnings, "env CLOUDFLARE_ACCOUNT_ID") {
+		t.Errorf("unset: errors %v warnings %v", r.Errors, r.Warnings)
+	}
+	if got := r.Config.Providers[0].BaseURL; !strings.Contains(got, "${CLOUDFLARE_ACCOUNT_ID}") {
+		t.Errorf("unset placeholder must stay: %q", got)
+	}
+	// Malformed placeholder is an error even in check.
+	bad := strings.Replace(body, "${CLOUDFLARE_ACCOUNT_ID}", "${}", 1)
+	r = Check(write(t, bad), checkEnv(env))
+	if r.OK() || !hasLine(r.Errors, "malformed") {
+		t.Errorf("malformed: errors %v", r.Errors)
 	}
 }
