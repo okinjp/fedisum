@@ -131,7 +131,7 @@ fedisum 側で実装する(おき承認済み、2026-12-08)。あわせて、設
 ### 改修の進捗(2026-12-08、てんぷろん)
 
 必要な改修 1(`extra_body`)と 2(402 の長期停止)は実装済み。
-ブランチ `tenpu/extra-body-402`(`d04f8c6`、push 済み、main 合流待ち)。
+ブランチ `tenpu/extra-body-402`(`d04f8c6`)で実装し、2026-12-08 に main へ合流済み(マージ `c3406e6`、push 済み)。
 `extra_body` は fedisum 自身のキー(model / messages / temperature /
 max_tokens / response_format / reasoning_effort / stream)を検証で弾き、
 合成でも fedisum 側が勝つ。`fedisum check` の表に extra_body のキー一覧が
