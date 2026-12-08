@@ -32,6 +32,14 @@ const (
 	deviceDays       = 400              // browsers cap cookie lifetimes at 400 days
 )
 
+// loginTimeout bounds POST /login's outbound work (probing the server and,
+// for the Mastodon API, registering fedisum there); loginWriteMargin is
+// what extendWrite adds for rendering the answer.
+const (
+	loginTimeout     = 30 * time.Second
+	loginWriteMargin = 30 * time.Second
+)
+
 // The login form's two error messages (the only ones it shows).
 const (
 	msgUnknownServer = "入力内容からあなたのサーバーを判別できませんでした"
@@ -114,7 +122,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		s.loginFormError(w, r, http.StatusBadRequest, input, msgUnsupported)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	// the body is read by now (FormValue above); the probe and the
+	// registration below get their own window, so a slow body plus a slow
+	// server cannot run past the server's WriteTimeout
+	extendWrite(w, loginTimeout+loginWriteMargin)
+	ctx, cancel := context.WithTimeout(r.Context(), loginTimeout)
 	defer cancel()
 	res, err := s.detect(ctx, host)
 	switch {

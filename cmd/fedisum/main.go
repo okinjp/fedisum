@@ -338,7 +338,7 @@ func main() {
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
 	go reloadOnSignal(ctx, hup, live, *cfgPath, log)
-	hs := &http.Server{Addr: cfg.Listen, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	hs := web.NewHTTPServer(cfg.Listen, srv.Handler())
 	go workLoop(ctx, eng, st, cfg, log, cmd)
 	if b != nil {
 		go b.Run(ctx, time.Duration(cfg.Bot.PollSec)*time.Second)
