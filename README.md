@@ -30,6 +30,7 @@ fedisum の要約(map / reduce)に使う LLM とプロバイダの検証結果�
 | [evals/2026-12-08-synthetic.md](evals/2026-12-08-synthetic.md) | 同条件で Synthetic Go。DeepSeek V4.1 Flash が網羅 99〜100% で最良、gpt-oss low も動く。Qwen は推論が切れず枠を食う。Infinite は Go では不可 |
 | [evals/2026-12-08-nanogpt-payg.md](evals/2026-12-08-nanogpt-payg.md) | 同条件で NanoGPT 従量(ZDR 固定: qwen@tokenwatt、DeepSeek Flash@cloudflare、gpt-oss@coreweave、gemma@deepinfra)。qwen と DeepSeek Flash が良好、gpt-oss と gemma はこのプロバイダでは不可 |
 | [proposals/2026-12-08-budget-aware-routing.md](proposals/2026-12-08-budget-aware-routing.md) | 提案: 残量(Synthetic の週枠 %、NanoGPT 残高)を見てプロバイダを切り替える |
+| [proposals/2026-12-08-provider-chain-config.md](proposals/2026-12-08-provider-chain-config.md) | 提案: 現行チェーン(並び順 + `use_when_wait_over_sec`)での設定案。Synthetic → NanoGPT/Chutes 使い切り → OpenRouter → 無料。`extra_body` の改修が前提 |
 | [providers-and-pricing.md](providers-and-pricing.md) | 無料枠・定額・従量のプロバイダ比較と費用試算、データの扱い |
 
 ## 評価の共通条件(12/6 以降)
