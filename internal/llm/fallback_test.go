@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -88,5 +89,72 @@ func TestModelGone(t *testing.T) {
 			t.Errorf("%d %s: stopped=%v", tc.status, tc.body, stopped)
 		}
 		gone.Close()
+	}
+}
+
+// With no rpm / tpm on the head (a flat-rate hosted provider), the wait
+// estimate rests on its measured reply time: a reserve gated at 30 s
+// stays shut while the head is merely busy with a short queue, opens
+// when the queue is long, and opens when the head is stopped. Gating
+// every reserve this way makes the chain order a true fallback order
+// under parallel map dispatch, instead of spreading chunks over the
+// reserves (2026-12-08, model-eval provider chain proposal).
+func TestConditionalFallbackUnpacedHead(t *testing.T) {
+	ctx := context.Background()
+	var headCalls, fbCalls int32
+	head := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&headCalls, 1)
+		time.Sleep(200 * time.Millisecond)
+		_, _ = w.Write([]byte(okBody))
+	}))
+	defer head.Close()
+	fbSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&fbCalls, 1)
+		_, _ = w.Write([]byte(okBody))
+	}))
+	defer fbSrv.Close()
+	mk := func(headURL string) *Chain {
+		return &Chain{Providers: []*Provider{
+			NewProvider(ProviderConfig{Name: "syn-ds", BaseURL: headURL, Model: "m", MaxInputTokens: 12000, MaxOutputTokens: 3000}, ""),
+			NewProvider(ProviderConfig{Name: "ng-ds", BaseURL: fbSrv.URL, Model: "m", MaxInputTokens: 12000, MaxOutputTokens: 3000, UseWhenWaitOverSec: 30}, ""),
+		}}
+	}
+	req := func(backlog int) Request {
+		return Request{Messages: []Message{{Role: "user", Content: "x"}}, EstInputTokens: 100, Stage: StageMap, Backlog: backlog}
+	}
+	ch := mk(head.URL)
+	// one reply through the head, so its reply time is measured (~200 ms,
+	// throughput ~5 requests/s)
+	if r, err := ch.Complete(ctx, req(1)); err != nil || r.Provider != "syn-ds" {
+		t.Fatalf("warm-up: %v %+v", err, r)
+	}
+	slot, err := ch.Reserve(ctx, req(1), nil)
+	if err != nil || slot.Provider() != "syn-ds" {
+		t.Fatalf("reserve head: %v %v", slot, err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := slot.Send(ctx, req(1).Messages); done <- err }()
+	time.Sleep(50 * time.Millisecond) // head in flight: busy, not stopped
+	var b *ErrBudget
+	if _, err := ch.Reserve(ctx, req(1), nil); !errors.As(err, &b) {
+		t.Fatalf("short queue while head busy: want ErrBudget, got %v", err)
+	}
+	if atomic.LoadInt32(&fbCalls) != 0 {
+		t.Fatalf("reserve used on a short queue: %d calls", fbCalls)
+	}
+	// a long queue: 1000 queued at ~5/s is ~200 s of wait, over the gate
+	slot2, err := ch.Reserve(ctx, req(1000), nil)
+	if err != nil || slot2.Provider() != "ng-ds" {
+		t.Fatalf("long queue: want ng-ds, got %v %v", slot2, err)
+	}
+	slot2.Release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	// head stopped (429, first backoff 60 s > gate): the reserve opens
+	rl := server(429, `{}`, &headCalls)
+	defer rl.Close()
+	if r, err := mk(rl.URL).Complete(ctx, req(1)); err != nil || r.Provider != "ng-ds" {
+		t.Fatalf("head stopped: want ng-ds, got %+v err %v", r, err)
 	}
 }
