@@ -42,8 +42,8 @@ func TestExpiredResult410(t *testing.T) {
 }
 
 // Unregistering on the web: POST with the session-bound token deletes the
-// account, its sessions, runs (unfinished included) and the passive runs of
-// the same account; a missing / foreign token, a cross-site POST or no login
+// account, its sessions and runs (unfinished included); a missing /
+// foreign token, a cross-site POST or no login
 // deletes nothing.
 func TestWebUnregister(t *testing.T) {
 	e := newWebEnv(t, nil)
@@ -53,8 +53,6 @@ func TestWebUnregister(t *testing.T) {
 	_ = e.st.Advance(e.ctx, "done", store.StateDone, nil, 0)
 	_ = e.st.CreateRun(e.ctx, store.Run{ID: "running", AccountID: a.ID})
 	_ = e.st.PutNotes(e.ctx, "running", []store.RunNote{{NoteID: "n", Kind: "tl", CreatedMs: 1, AuthorID: "x", NormJSON: "{}"}})
-	pu, _ := e.st.UpsertPassiveUser(e.ctx, store.PassiveUser{ID: "p1", Host: e.host, Username: "Dave", BotUserID: "b1"})
-	_ = e.st.CreateRun(e.ctx, store.Run{ID: "prun", AccountID: pu.ID, Mode: store.ModePassive})
 
 	idx := e.do("GET", "/", nil, nil, ck)
 	body := idx.Body.String()
@@ -96,7 +94,7 @@ func TestWebUnregister(t *testing.T) {
 	if _, err := e.st.GetAccount(e.ctx, a.ID); err == nil {
 		t.Error("account kept")
 	}
-	for _, id := range []string{"done", "running", "prun"} {
+	for _, id := range []string{"done", "running"} {
 		if _, err := e.st.GetRun(e.ctx, id); err == nil {
 			t.Errorf("run %s kept", id)
 		}
@@ -105,9 +103,6 @@ func TestWebUnregister(t *testing.T) {
 	_ = e.st.DB.QueryRow(`SELECT COUNT(*) FROM run_notes`).Scan(&n)
 	if n != 0 {
 		t.Errorf("notes left: %d", n)
-	}
-	if _, err := e.st.GetPassiveUser(e.ctx, "p1"); err == nil {
-		t.Error("passive user kept")
 	}
 	if rec := e.do("GET", "/s/pubD", nil, nil); rec.Code != http.StatusNotFound {
 		t.Errorf("deleted page: %d", rec.Code)
@@ -118,33 +113,5 @@ func TestWebUnregister(t *testing.T) {
 	}
 	if !strings.Contains(e.do("GET", "/", nil, nil, ck2).Body.String(), "@erin@") {
 		t.Error("other user logged out")
-	}
-}
-
-// A passive page whose viewer's token is revoked (401 while reading the
-// filters) deletes that registration and asks to log in again; the
-// passive result itself (the requester's, not the account's) stays.
-func TestRevokedTokenOnPageDeletesAccount(t *testing.T) {
-	e := newWebEnv(t, nil)
-	a, ck := e.login("dave")
-	enc, _ := e.box.Seal("revoked")
-	_, _ = e.st.DB.Exec(`UPDATE accounts SET token_enc=? WHERE id=?`, enc, a.ID)
-	pu, _ := e.st.UpsertPassiveUser(e.ctx, store.PassiveUser{ID: "p1", Host: e.host, Username: "dave", BotUserID: "b1"})
-	_ = e.st.CreateRun(e.ctx, store.Run{ID: "pr", AccountID: pu.ID, Mode: store.ModePassive})
-	_ = e.st.Finish(e.ctx, "pr", "pubP", "{}", `{"version":2,"mode":"passive","topics":[]}`)
-	e.finishedRun("own", a.ID, "pubO", pipeline.Result{Version: 2})
-
-	rec := e.do("GET", "/s/pubP", nil, nil, ck)
-	if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "登録と保存していたデータを削除しました") {
-		t.Fatalf("revoked: %d %s", rec.Code, rec.Body.String())
-	}
-	if _, err := e.st.GetAccount(e.ctx, a.ID); err == nil {
-		t.Error("account kept")
-	}
-	if _, err := e.st.GetRun(e.ctx, "own"); err == nil {
-		t.Error("account's own result kept")
-	}
-	if _, err := e.st.GetRun(e.ctx, "pr"); err != nil {
-		t.Error("passive result deleted")
 	}
 }

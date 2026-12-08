@@ -52,8 +52,6 @@ CREATE TABLE IF NOT EXISTS accounts (
   token_enc {text} NOT NULL,
   settings_json {text} NOT NULL,
   last_until_ms BIGINT,
-  filters_json {text},
-  filters_ms BIGINT,
   daily_hour SMALLINT,
   daily_last_ms BIGINT,
   api VARCHAR(16) NOT NULL DEFAULT 'misskey',
@@ -77,7 +75,6 @@ CREATE TABLE IF NOT EXISTS runs (
   reply_note_id VARCHAR(32),
   reply_user_id VARCHAR(32),
   reply_acct VARCHAR(300),
-  mode VARCHAR(8) NOT NULL DEFAULT 'active',
   owner_key VARCHAR(300),
   active_key VARCHAR(300),
   lease_until BIGINT,
@@ -126,27 +123,6 @@ CREATE TABLE IF NOT EXISTS author_cache (
   fetched_ms BIGINT NOT NULL,
   PRIMARY KEY (host, user_id)
 );
-CREATE TABLE IF NOT EXISTS passive_users (
-  id VARCHAR(32) PRIMARY KEY,
-  host VARCHAR(255) NOT NULL,
-  username VARCHAR(128) NOT NULL,
-  bot_user_id VARCHAR(32) NOT NULL,
-  following_count INT,
-  created_ms BIGINT NOT NULL,
-  UNIQUE (bot_user_id)
-);
-CREATE TABLE IF NOT EXISTS run_followees (
-  run_id VARCHAR(32) NOT NULL,
-  user_id VARCHAR(32) NOT NULL,
-  acct VARCHAR(300) NOT NULL,
-  is_local SMALLINT NOT NULL,
-  skip VARCHAR(16),
-  state VARCHAR(8) NOT NULL,
-  {cursor} VARCHAR(64),
-  notes INT NOT NULL,
-  frontier_ms BIGINT,
-  PRIMARY KEY (run_id, user_id)
-);
 CREATE TABLE IF NOT EXISTS llm_state (
   provider VARCHAR(64) PRIMARY KEY,
   state {text} NOT NULL
@@ -181,10 +157,6 @@ func (d Dialect) schema() string {
 }
 
 var migrations = []struct{ probe, alter string }{
-	{`SELECT mode FROM runs WHERE 1=0`, `ALTER TABLE runs ADD COLUMN mode VARCHAR(8) NOT NULL DEFAULT 'active'`},
-	{`SELECT filters_json FROM accounts WHERE 1=0`, `ALTER TABLE accounts ADD COLUMN filters_json {text}`},
-	{`SELECT filters_ms FROM accounts WHERE 1=0`, `ALTER TABLE accounts ADD COLUMN filters_ms BIGINT`},
-	{`SELECT frontier_ms FROM run_followees WHERE 1=0`, `ALTER TABLE run_followees ADD COLUMN frontier_ms BIGINT`},
 	// 2026-11-28 (audit): run exclusivity, one unfinished run per user,
 	// delivery once, notices once, output language, period kind.
 	{`SELECT owner_key FROM runs WHERE 1=0`, `ALTER TABLE runs ADD COLUMN owner_key VARCHAR(300)`},
@@ -220,19 +192,16 @@ var dropped = []string{"llm_usage", "llm_blocks"}
 
 // Run states.
 const (
-	StateQueued   = "queued"
-	StateFetching = "fetching"
-	// passive (follow-graph) runs
-	StateFollowing     = "following"
-	StateFolloweeNotes = "followee_notes"
-	StateMentions      = "mentions"
-	StateScreening     = "screening"
-	StateChunking      = "chunking"
-	StateMapping       = "mapping"
-	StateReducing      = "reducing"
-	StateDelivering    = "delivering"
-	StateDone          = "done"
-	StateFailed        = "failed"
+	StateQueued     = "queued"
+	StateFetching   = "fetching"
+	StateMentions   = "mentions"
+	StateScreening  = "screening"
+	StateChunking   = "chunking"
+	StateMapping    = "mapping"
+	StateReducing   = "reducing"
+	StateDelivering = "delivering"
+	StateDone       = "done"
+	StateFailed     = "failed"
 )
 
 var ErrNotFound = errors.New("not found")
@@ -272,12 +241,6 @@ func Open(path string) (*Store, error) {
 // set clientFoundRows=true in the DSN: claim statements read RowsAffected
 // as "this call changed the row", and found-rows counting breaks them.
 func OpenDB(db *sql.DB, d Dialect) *Store { return &Store{DB: wrapDB(db, d), Dialect: d} }
-
-// Run modes.
-const (
-	ModeActive  = "active"  // the user's own token, notes/timeline
-	ModePassive = "passive" // no user token; the bot rebuilds a timeline from the follow graph
-)
 
 // baseline is schema version 1: everything Migrate did before the
 // schema had a version. It brings a database written by any earlier
@@ -409,9 +372,6 @@ type Account struct {
 	TokenEnc     string
 	SettingsJSON string
 	LastUntilMs  sql.NullInt64
-	// Mute/block filters read with the user's token (see internal/mute).
-	FiltersJSON sql.NullString
-	FiltersMs   sql.NullInt64
 	// DailyHour is the hour (0-23, server local time) of the daily
 	// summary, NULL when off; DailyLastMs when the last one was started.
 	DailyHour   sql.NullInt64
@@ -426,11 +386,11 @@ const (
 	APIMastodon = "mastodon"
 )
 
-const accountCols = `id,host,remote_user_id,username,token_enc,settings_json,last_until_ms,filters_json,filters_ms,daily_hour,daily_last_ms,api`
+const accountCols = `id,host,remote_user_id,username,token_enc,settings_json,last_until_ms,daily_hour,daily_last_ms,api`
 
 func scanAccount(sc interface{ Scan(...any) error }) (*Account, error) {
 	var a Account
-	err := sc.Scan(&a.ID, &a.Host, &a.RemoteUserID, &a.Username, &a.TokenEnc, &a.SettingsJSON, &a.LastUntilMs, &a.FiltersJSON, &a.FiltersMs, &a.DailyHour, &a.DailyLastMs, &a.API)
+	err := sc.Scan(&a.ID, &a.Host, &a.RemoteUserID, &a.Username, &a.TokenEnc, &a.SettingsJSON, &a.LastUntilMs, &a.DailyHour, &a.DailyLastMs, &a.API)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -438,20 +398,6 @@ func scanAccount(sc interface{ Scan(...any) error }) (*Account, error) {
 		return nil, err
 	}
 	return &a, nil
-}
-
-// SetFilters stores the user's mute/block filters with the fetch time. The
-// value is opaque here: the web layer stores it encrypted (secret.Box).
-func (s *Store) SetFilters(ctx context.Context, accountID, filters string) error {
-	return s.SetFiltersAt(ctx, accountID, filters, Now())
-}
-
-// SetFiltersAt is SetFilters with an explicit fetch time (used to rewrite a
-// stored value, e.g. encrypting an old plaintext copy, without making it
-// look fresh).
-func (s *Store) SetFiltersAt(ctx context.Context, accountID, filters string, ms int64) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE accounts SET filters_json=?, filters_ms=? WHERE id=?`, filters, ms, accountID)
-	return err
 }
 
 // UpsertAccount inserts or refreshes the token; returns the account id.
@@ -839,7 +785,7 @@ func (s *Store) FindAccountByAcct(ctx context.Context, host, username string) (*
 }
 
 // DeleteAccount removes a registered account at once (unregistering, or
-// its token revoked): the account with its token and filters, its login
+// its token revoked): the account with its token, its login
 // sessions, and all its runs with their results and intermediate data. An
 // unfinished run is deleted too; a worker holding its lease stops at its
 // next write (ErrRunGone). The daily-cap records (run_quota) stay.
@@ -870,15 +816,14 @@ func (s *Store) DeleteAccount(ctx context.Context, id string) error {
 	return tx.Commit()
 }
 
-// deleteRunsOf deletes every run of the owner id (accounts.id or
-// passive_users.id) with its intermediate rows. The runs row goes last, in
+// deleteRunsOf deletes every run of the account with its intermediate
+// rows. The runs row goes last, in
 // the same transaction, so a worker never sees intermediate rows without
 // their run once this commits.
 func deleteRunsOf(ctx context.Context, x execer, ownerID string) error {
 	for _, q := range []string{
 		`DELETE FROM run_notes WHERE run_id IN (SELECT id FROM runs WHERE account_id=?)`,
 		`DELETE FROM run_chunks WHERE run_id IN (SELECT id FROM runs WHERE account_id=?)`,
-		`DELETE FROM run_followees WHERE run_id IN (SELECT id FROM runs WHERE account_id=?)`,
 		`DELETE FROM runs WHERE account_id=?`,
 	} {
 		if _, err := x.ExecContext(ctx, q, ownerID); err != nil {
@@ -936,5 +881,5 @@ func (s *Store) claimMentionSQL() string {
 // insertRunSQL inserts a queued run only while the server is not frozen.
 func (s *Store) insertRunSQL() string {
 	return s.Dialect.InsertWhere("runs", []string{"id", "account_id", "since_ms", "until_ms", "state", "next_ms", "attempts=0", "created_ms", "updated_ms",
-		"trigger_kind", "reply_note_id", "reply_user_id", "reply_acct", "mode", "owner_key", "active_key", "lang", "period_kind"}, notFrozenCond)
+		"trigger_kind", "reply_note_id", "reply_user_id", "reply_acct", "owner_key", "active_key", "lang", "period_kind"}, notFrozenCond)
 }

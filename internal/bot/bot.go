@@ -1,9 +1,7 @@
 // Package bot runs Bot mode: it polls the bot account's mentions and starts
-// summary runs. For registered users the summary is computed from their own
-// home timeline with the token they registered via MiAuth (active mode). For
-// unregistered users it is computed without any user token (passive mode):
-// the bot reads, on its own server only, whom the requester follows and those
-// accounts' public/home notes. The subject is always the mention's sender.
+// summary runs. The summary is computed from the registered user's own home
+// timeline with the token they registered via MiAuth; unregistered users are
+// sent the registration link. The subject is always the mention's sender.
 package bot
 
 import (
@@ -21,7 +19,6 @@ import (
 	"gitlab.com/okin-jp-group/fedisum/internal/mfm"
 	"gitlab.com/okin-jp-group/fedisum/internal/misskey"
 	"gitlab.com/okin-jp-group/fedisum/internal/pipeline"
-	"gitlab.com/okin-jp-group/fedisum/internal/secret"
 	"gitlab.com/okin-jp-group/fedisum/internal/store"
 )
 
@@ -40,10 +37,6 @@ type Bot struct {
 	BaseURL    string
 	// AllowedHosts limits which home servers may use the bot (empty = any).
 	AllowedHosts []string
-	// Passive enables passive runs for unregistered requesters.
-	Passive bool
-	// PassiveLang is the summary language of passive runs (default "ja").
-	PassiveLang string
 	// MaxMentionAge: mentions older than this (by their createdAt) are
 	// skipped and logged, e.g. after a long stop. 0 = no limit.
 	MaxMentionAge time.Duration
@@ -291,11 +284,6 @@ func (b *Bot) handle(ctx context.Context, n misskey.Note) error {
 	trig := &pipeline.BotTrigger{NoteID: n.ID, UserID: n.UserID, Acct: acct}
 
 	if cmd == cmdHelp {
-		if b.Passive {
-			return b.reply(ctx, trig, "「まとめ」(または「要約」「summary」)とだけメンションすると、あなたのタイムラインをまとめて返信します(公開・ホームのノートのみ)。\n"+
-				"このサーバーのアカウントで未登録なら簡易モード: フォロー一覧が公開されている場合に、その一覧と各フォロー先のノートから作ります(他のサーバーのアカウントは登録が必要です)。期間は「3時間」「2日」などで指定でき、無ければあなたの直前の投稿以降です。\n"+
-				"登録すると、あなた自身のホームタイムラインの前回以降(期間の指定も可)をまとめます(ミュート・ブロックも反映): "+b.registerURL(home)+"\n「登録解除」で登録とトークン・まとめを削除します。まとめは作ってから"+b.days()+"日で削除します。")
-		}
 		return b.reply(ctx, trig, "「まとめ」(または「要約」「summary」)とだけメンションすると、前回以降のあなたのホームタイムラインをまとめて返信します(公開・ホームのノートのみ)。「3時間」「2日」などで期間も指定できます。初回は登録が必要です: "+b.registerURL(home)+"\n「登録解除」で登録とトークン・まとめを削除します。まとめは作ってから"+b.days()+"日で削除します。")
 	}
 	if !b.allowed(home) {
@@ -304,22 +292,7 @@ func (b *Bot) handle(ctx context.Context, n misskey.Note) error {
 	acc, err := b.Store.FindAccountByAcct(ctx, home, n.User.Username)
 	if errors.Is(err, store.ErrNotFound) {
 		if cmd == cmdForget {
-			had, err := b.Store.DeletePassiveUser(ctx, n.UserID)
-			if err != nil {
-				return err
-			}
-			if had {
-				return b.reply(ctx, trig, "登録はありません。簡易モードのまとめ(実行中のものを含む)を削除しました。bot からのダイレクト投稿は残るので、不要ならご自身で削除してください。")
-			}
 			return b.reply(ctx, trig, "登録はありません。")
-		}
-		if b.Passive && strings.EqualFold(home, b.Host) {
-			return b.startPassive(ctx, n, home, trig)
-		}
-		if b.Passive {
-			// The bot's server only knows a remote user's follows of its own
-			// users, so a follow-graph summary would be mostly empty.
-			return b.reply(ctx, trig, "他のサーバーのアカウントは登録が必要です(このサーバーからはあなたのフォローの大半が見えないため)。こちらから一度ログインしてください(求める権限は「アカウントの情報を見る」「ミュート・ブロック・チャンネルを見る」のみ): "+b.registerURL(home))
 		}
 		return b.reply(ctx, trig, "まだ登録されていません。こちらから一度ログインしてください(求める権限は「アカウントの情報を見る」のみ): "+b.registerURL(home))
 	}
@@ -330,10 +303,7 @@ func (b *Bot) handle(ctx context.Context, n misskey.Note) error {
 		if err := b.Store.DeleteAccount(ctx, acc.ID); err != nil {
 			return err
 		}
-		if _, err := b.Store.DeletePassiveUser(ctx, n.UserID); err != nil {
-			return err
-		}
-		return b.reply(ctx, trig, "登録を解除し、トークン・ミュート設定・まとめ(実行中のものを含む)を削除しました。bot からのダイレクト投稿は残るので、不要ならご自身で削除してください。アクセストークンはサーバーの設定(Misskey は「設定 → API」、Mastodon 系は「認証済みアプリ」)からも取り消せます。")
+		return b.reply(ctx, trig, "登録を解除し、トークン・まとめ(実行中のものを含む)を削除しました。bot からのダイレクト投稿は残るので、不要ならご自身で削除してください。アクセストークンはサーバーの設定(Misskey は「設定 → API」、Mastodon 系は「認証済みアプリ」)からも取り消せます。")
 	}
 	if prev, err := b.Store.RunByTrigger(ctx, n.ID); err == nil {
 		// this mention already started a run (an earlier attempt failed
@@ -343,7 +313,7 @@ func (b *Bot) handle(ctx context.Context, n misskey.Note) error {
 		return err
 	}
 	// An explicit period in the mention ("3時間") overrides "since the last
-	// summary", as in passive mode. The period ends at the mention's time.
+	// summary". The period ends at the mention's time.
 	d, _ := ParsePeriod(deref(n.Text))
 	b.at("start")
 	run, p, created, err := pipeline.StartActive(ctx, b.Store, acc, b.limits(), trig, d, b.mentionTime(n).UnixMilli())
@@ -390,86 +360,6 @@ func (b *Bot) now() time.Time {
 		return b.Now()
 	}
 	return time.Now()
-}
-
-// Period defaults for passive runs.
-const (
-	defaultPassivePeriod = 24 * time.Hour
-	minDerivedPeriod     = time.Hour // floor when derived from the requester's last note
-)
-
-// startPassive queues a passive run for an unregistered requester.
-// Lookups here are best effort: a failure only loses the following count or
-// falls back to the default period, so the mention is never dropped. One
-// exception: when the requester's followingVisibility says the follow
-// list is not public, the mention is refused on the spot (no run), even
-// if the server would return the list; the setting is honored over the
-// server's enforcement. A failed lookup cannot judge the setting, so the
-// run is queued and pipeline.stepFollowing re-checks before reading.
-func (b *Bot) startPassive(ctx context.Context, n misskey.Note, home string, trig *pipeline.BotTrigger) error {
-	if prev, err := b.Store.RunByTrigger(ctx, n.ID); err == nil {
-		return b.reply(ctx, trig, ackAgain(prev))
-	} else if !errors.Is(err, store.ErrNotFound) {
-		return err
-	}
-	lim := b.limits() // one snapshot: the cap here and in StartPassiveRun agree
-	now := b.mentionTime(n)
-	d, how := b.period(ctx, n, now)
-	if max := time.Duration(lim.MaxPeriodDays) * 24 * time.Hour; max > 0 && d > max {
-		d, how = max, "上限"
-	}
-	pu := store.PassiveUser{ID: "p" + secret.RandomID(12), Host: home, Username: n.User.Username, BotUserID: n.UserID}
-	if us, err := b.Client.UsersShow(ctx, []string{n.UserID}); err == nil && len(us) == 1 {
-		if us[0].FollowingHidden() {
-			return b.reply(ctx, trig, "フォロー一覧が公開されていないため、登録なしの簡易モードではまとめを作れません。登録すると、あなた自身のホームタイムラインからまとめを作れます: "+b.registerURL(home))
-		}
-		if us[0].FollowingCount != nil {
-			pu.FollowingCount.Int64, pu.FollowingCount.Valid = int64(*us[0].FollowingCount), true
-		}
-	} else if err != nil {
-		b.Log.Warn("bot: requester lookup failed; continuing without it", "user", n.UserID, "err", err)
-	}
-	u, err := b.Store.UpsertPassiveUser(ctx, pu)
-	if err != nil {
-		return err
-	}
-	lang := b.PassiveLang
-	if lang == "" {
-		lang = "ja"
-	}
-	b.at("start")
-	_, created, err := pipeline.StartPassiveRun(ctx, b.Store, u, lim, trig, now.Add(-d).UnixMilli(), now.UnixMilli(), lang)
-	if errors.Is(err, pipeline.ErrLimit) {
-		return b.reply(ctx, trig, pipeline.LimitMessage(err))
-	}
-	if err != nil {
-		return err
-	}
-	if !created {
-		return b.reply(ctx, trig, msgBusy)
-	}
-	return b.reply(ctx, trig, "登録なしの簡易モードで、直近"+pipeline.PeriodLabel(d)+"("+how+")のまとめを作り始めました。"+
-		"あなたのフォロー一覧と、各フォロー先の公開・ホームのノートから作るので、数分〜十数分かかることがあります。")
-}
-
-// period picks a passive run's length: explicit in the mention, else since
-// the requester's previous note (as seen on the bot's server), else 24h.
-func (b *Bot) period(ctx context.Context, n misskey.Note, now time.Time) (time.Duration, string) {
-	if d, ok := ParsePeriod(deref(n.Text)); ok {
-		return d, "指定"
-	}
-	last, err := b.Client.LatestNoteBefore(ctx, n.UserID, n.ID)
-	if err != nil {
-		b.Log.Warn("bot: requester's last note lookup failed; using the default period", "user", n.UserID, "err", err)
-	}
-	if err != nil || last == nil || last.CreatedAt.IsZero() {
-		return defaultPassivePeriod, "既定"
-	}
-	d := now.Sub(last.CreatedAt)
-	if d < minDerivedPeriod {
-		d = minDerivedPeriod
-	}
-	return d, "前回の投稿以降"
 }
 
 // reply answers the mention with a specified note to its author (without

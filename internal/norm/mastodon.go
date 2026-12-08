@@ -68,10 +68,6 @@ func FromStatus(s mastodon.Status) (NormNote, bool) {
 		}
 	}
 	body := htmltext.Text(src.Content)
-	raw := cw
-	if body != "" {
-		raw += "\n" + body
-	}
 	var alts []string
 	for _, m := range src.Media {
 		if m.Description != nil && *m.Description != "" {
@@ -89,21 +85,19 @@ func FromStatus(s mastodon.Status) (NormNote, bool) {
 		url = *src.URL
 	}
 	nn := NormNote{
-		ID:         src.ID,
-		CreatedMs:  src.CreatedAt.UnixMilli(),
-		AuthorID:   src.Account.ID,
-		Author:     "@" + src.Account.Acct,
-		IsBot:      src.Account.Bot,
-		Text:       mfm.Truncate(mfm.Strip(body), MaxTextRunes),
-		Vis:        MastodonVis(src.Visibility),
-		FilesAlt:   strings.Join(alts, " / "),
-		Reactions:  reactions,
-		Renotes:    src.ReblogsCount,
-		Replies:    src.RepliesCount,
-		RenotedBy:  renotedBy,
-		OnlyRenote: renotedBy != nil,
-		URL:        url,
-		Raw:        truncRunes(strings.TrimSpace(raw), MaxRawRunes),
+		ID:        src.ID,
+		CreatedMs: src.CreatedAt.UnixMilli(),
+		AuthorID:  src.Account.ID,
+		Author:    "@" + src.Account.Acct,
+		IsBot:     src.Account.Bot,
+		Text:      mfm.Truncate(mfm.Strip(body), MaxTextRunes),
+		Vis:       MastodonVis(src.Visibility),
+		FilesAlt:  strings.Join(alts, " / "),
+		Reactions: reactions,
+		Renotes:   src.ReblogsCount,
+		Replies:   src.RepliesCount,
+		RenotedBy: renotedBy,
+		URL:       url,
 	}
 	if src.InReplyToID != nil {
 		nn.ReplyID = *src.InReplyToID

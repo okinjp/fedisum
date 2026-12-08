@@ -18,13 +18,13 @@ func TestHosts(t *testing.T) {
 		t.Fatalf("hosts:\n%s", tb)
 	}
 	mi, ms, nw := h.Hosts[0], h.Hosts[1], h.Hosts[2]
-	if mi.Host != "mi.example" || mi.Misskey != 1 || mi.Passive != 1 || mi.Done != 1 || mi.Failed != 0 || !*mi.Allowed || *mi.ErrorRate != 0 {
+	if mi.Host != "mi.example" || mi.Misskey != 1 || mi.Done != 1 || mi.Failed != 0 || !*mi.Allowed || *mi.ErrorRate != 0 {
 		t.Errorf("mi: %+v", mi)
 	}
 	if ms.Host != "mstdn.example" || ms.Mastodon != 1 || ms.OAuthApp == nil || ms.Failed != 1 || *ms.ErrorRate != 1 || ms.TopError != "server_5xx" || *ms.Allowed {
 		t.Errorf("mstdn: %+v", ms)
 	}
-	if nw.Host != "new.example" || nw.Misskey+nw.Mastodon+nw.Passive != 0 || nw.ErrorRate != nil {
+	if nw.Host != "new.example" || nw.Misskey+nw.Mastodon != 0 || nw.ErrorRate != nil {
 		t.Errorf("new: %+v", nw)
 	}
 	e.Cfg.AllowedHosts = nil

@@ -13,7 +13,7 @@ import (
 )
 
 // rekey moves every sealed value (prefixed with an old kid, legacy
-// unprefixed, plaintext filters) onto the current key across several
+// unprefixed) onto the current key across several
 // batches, leaves unreadable values alone, and is idempotent.
 func TestRekey(t *testing.T) {
 	ctx := context.Background()
@@ -36,15 +36,7 @@ func TestRekey(t *testing.T) {
 		case 2:
 			enc, _ = box.Seal(fmt.Sprintf("tok%d", i))
 		}
-		id, err := st.UpsertAccount(ctx, store.Account{ID: fmt.Sprintf("a%03d", i), Host: "h", RemoteUserID: fmt.Sprint(i), Username: "u", TokenEnc: enc})
-		if err != nil {
-			t.Fatal(err)
-		}
-		f := `{"users":[]}`
-		if i%2 == 0 {
-			f, _ = old.Seal(f)
-		}
-		if err := st.SetFilters(ctx, id, f); err != nil {
+		if _, err := st.UpsertAccount(ctx, store.Account{ID: fmt.Sprintf("a%03d", i), Host: "h", RemoteUserID: fmt.Sprint(i), Username: "u", TokenEnc: enc}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -56,7 +48,7 @@ func TestRekey(t *testing.T) {
 	}
 	var out bytes.Buffer
 	left, err := rekey(ctx, st, box, &out, true, false)
-	if err != nil || left != n-n/3+n+1 {
+	if err != nil || left != n-n/3+1 {
 		t.Fatalf("check before: %d %v\n%s", left, err, out.String())
 	}
 	out.Reset()
@@ -72,14 +64,11 @@ func TestRekey(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if secret.KIDOf(a.TokenEnc) != box.KID() || secret.KIDOf(a.FiltersJSON.String) != box.KID() {
-			t.Fatalf("a%03d not rekeyed: %q %q", i, a.TokenEnc, a.FiltersJSON.String)
+		if secret.KIDOf(a.TokenEnc) != box.KID() {
+			t.Fatalf("a%03d not rekeyed: %q", i, a.TokenEnc)
 		}
 		if p, _ := box.Open(a.TokenEnc); p != fmt.Sprintf("tok%d", i) {
 			t.Fatalf("a%03d token %q", i, p)
-		}
-		if p, _ := box.Open(a.FiltersJSON.String); p != `{"users":[]}` {
-			t.Fatalf("a%03d filters %q", i, p)
 		}
 	}
 	// again: nothing to do; the new key alone now opens everything

@@ -217,12 +217,6 @@ func TestHelpDisallowedForget(t *testing.T) {
 		got[2] != "@alice@"+strings.ToLower(e.host)+" 登録はありません。" || !strings.Contains(got[3], "まだ登録されていません") {
 		t.Errorf("replies: %q", got)
 	}
-	e.b.Passive = true
-	e.f.mention("m104", "alice", "alice", nil, "@sum help", false)
-	_, _ = e.b.Poll(ctx)
-	if got := e.texts(); !strings.Contains(got[len(got)-1], "簡易モード") || !strings.Contains(got[len(got)-1], "フォロー一覧が公開されている場合") {
-		t.Errorf("passive help: %q", got[len(got)-1])
-	}
 }
 
 // The period of a mention handled late ends at the mention's time; the cap
@@ -277,72 +271,4 @@ func (c *codeTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	b, _ := json.Marshal(map[string]any{"error": map[string]any{"code": c.code}})
 	res.Body = io.NopCloser(bytes.NewReader(b))
 	return res, nil
-}
-
-// Passive: a followee's users/notes answering 5xx is retried, not dropped.
-func TestPassiveUsersNotes5xxRetried(t *testing.T) {
-	ctx := context.Background()
-	p := newPassiveEnv(t)
-	p.f.fail5xx = map[string]int{"f050": 1}
-	p.f.mention("m300", "dave", "dave", "@sum 3時間 まとめ")
-	if _, err := p.b.Poll(ctx); err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 3000; i++ {
-		if _, err := p.eng.Tick(ctx); err != nil {
-			t.Fatal(err)
-		}
-		_, _ = p.st.DB.Exec(`UPDATE runs SET next_ms=0 WHERE state NOT IN ('done','failed')`)
-		var n int
-		_ = p.st.DB.QueryRow(`SELECT COUNT(*) FROM runs WHERE state NOT IN ('done','failed')`).Scan(&n)
-		if n == 0 {
-			break
-		}
-	}
-	var id string
-	_ = p.st.DB.QueryRow(`SELECT id FROM runs`).Scan(&id)
-	run, _ := p.st.GetRun(ctx, id)
-	var res pipeline.Result
-	_ = json.Unmarshal([]byte(run.ResultJSON.String), &res)
-	if run.State != store.StateDone || res.Coverage.Errors != 0 || p.f.notesCall["f050"] != 2 {
-		t.Errorf("state=%s coverage=%+v calls=%d", run.State, res.Coverage, p.f.notesCall["f050"])
-	}
-}
-
-// Passive: re-running followee steps from stale snapshots stores no
-// duplicates.
-func TestPassiveResumeNoDuplicates(t *testing.T) {
-	ctx := context.Background()
-	p := newPassiveEnv(t)
-	p.f.mention("m400", "dave", "dave", "@sum 3時間 まとめ")
-	if _, err := p.b.Poll(ctx); err != nil {
-		t.Fatal(err)
-	}
-	var id string
-	_ = p.st.DB.QueryRow(`SELECT id FROM runs`).Scan(&id)
-	for i := 0; i < 3000; i++ {
-		r, _ := p.st.GetRun(ctx, id)
-		if r.State == store.StateDone || r.State == store.StateFailed {
-			break
-		}
-		if r.NextMs > store.Now() {
-			_, _ = p.st.DB.Exec(`UPDATE runs SET next_ms=0 WHERE id=?`, id)
-			continue
-		}
-		a, b := *r, *r
-		if err := p.eng.Step(ctx, &a); err != nil {
-			t.Fatal(err)
-		}
-		if r.State == store.StateFollowing || r.State == store.StateFolloweeNotes {
-			if err := p.eng.Step(ctx, &b); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	run, _ := p.st.GetRun(ctx, id)
-	var res pipeline.Result
-	_ = json.Unmarshal([]byte(run.ResultJSON.String), &res)
-	if run.State != store.StateDone || res.Stats.Fetched != 360 || res.Coverage.Followees != 120 {
-		t.Errorf("state=%s stats=%+v coverage=%+v", run.State, res.Stats, res.Coverage)
-	}
 }

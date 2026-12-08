@@ -141,7 +141,7 @@ func TestNormalizeHostAndNoteURL(t *testing.T) {
 // (Misskey 2026.10.1: with true, FanoutTimelineEndpointService may return a
 // partial page from Redis), so every request to an endpoint that takes
 // allowPartial must carry allowPartial:false explicitly, and endpoints that
-// do not take it (notes/mentions, users/following) get nothing.
+// do not take it (notes/mentions) get nothing.
 func TestPageRequestsAllowPartialFalse(t *testing.T) {
 	type call struct {
 		path string
@@ -160,20 +160,16 @@ func TestPageRequestsAllowPartialFalse(t *testing.T) {
 	steps := []func() error{
 		func() error { _, err := c.Timeline(ctx, "", 100); return err },
 		func() error { _, err := c.Timeline(ctx, "a0", 100); return err },
-		func() error { _, err := c.UserNotes(ctx, "u1", 1, 2, "", 100); return err },
-		func() error { _, err := c.UserNotes(ctx, "u1", 1, 2, "a0", 100); return err },
-		func() error { _, err := c.LatestNoteBefore(ctx, "u1", "a0"); return err },
 		func() error { _, err := c.Mentions(ctx, "", 100); return err },
 		func() error { _, err := c.Mentions(ctx, "a0", 100); return err },
 		func() error { _, err := c.MentionsSince(ctx, "a0", 30); return err },
-		func() error { _, err := c.UsersFollowing(ctx, "u1", "a0", 100); return err },
 	}
 	for i, f := range steps {
 		if err := f(); err != nil {
 			t.Fatalf("step %d: %v", i, err)
 		}
 	}
-	takes := map[string]bool{"/api/notes/timeline": true, "/api/users/notes": true}
+	takes := map[string]bool{"/api/notes/timeline": true}
 	if len(calls) != len(steps) {
 		t.Fatalf("calls %d", len(calls))
 	}

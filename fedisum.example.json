@@ -111,9 +111,6 @@
     "host": "sum.example.org",
     "token_env": "FEDISUM_BOT_TOKEN",
     "poll_sec": 30,
-    "passive": true,
-    "max_following": 500,
-    "max_mention_age": "24h",
-    "passive_lang": "ja"
+    "max_mention_age": "24h"
   }
 }

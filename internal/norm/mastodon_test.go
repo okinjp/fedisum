@@ -29,7 +29,7 @@ func TestFromStatusBasic(t *testing.T) {
 	}
 	if nn.ID != "110" || nn.Author != "@bob@other.example" || nn.AuthorID != "7" || nn.Vis != "home" ||
 		nn.Text != "今日は\n晴れ & 暖かい" || nn.FilesAlt != "空の写真" || nn.Reactions != 6 || nn.Renotes != 1 ||
-		nn.Replies != 3 || nn.ReplyID != "100" || nn.URL != "https://other.example/@bob/110" || nn.HasCW || nn.OnlyRenote {
+		nn.Replies != 3 || nn.ReplyID != "100" || nn.URL != "https://other.example/@bob/110" || nn.HasCW {
 		t.Errorf("%+v", nn)
 	}
 }
@@ -39,7 +39,7 @@ func TestFromStatusReblogAndCW(t *testing.T) {
 		"account":{"id":"1","username":"alice","acct":"alice"},
 		"reblog":{"id":"150","created_at":"2026-12-05T23:00:00Z","visibility":"public","spoiler_text":"ネタバレ","content":"<p>犯人は…</p>","uri":"https://x/1",`+acc+`}}`)
 	nn, ok := FromStatus(s)
-	if !ok || nn.ID != "150" || !nn.OnlyRenote || len(nn.RenotedBy) != 1 || nn.RenotedBy[0] != "@alice" ||
+	if !ok || nn.ID != "150" || len(nn.RenotedBy) != 1 || nn.RenotedBy[0] != "@alice" ||
 		!nn.HasCW || nn.CW != "ネタバレ" || nn.URL != "https://x/1" || nn.AuthorID != "7" {
 		t.Errorf("%v %+v", ok, nn)
 	}

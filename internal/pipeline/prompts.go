@@ -3,10 +3,9 @@ package pipeline
 import "strings"
 
 // prompts is one language's LLM instructions and canned headlines. The
-// summary language is decided per run (store.Run.Lang): active runs follow
-// the user's own language setting (i.lang: "ja…" → ja, unset → ja, other →
-// en); passive runs use Options.PassiveLang (default ja). Languages other
-// than ja use the English prompts.
+// summary language is decided per run (store.Run.Lang) from the user's own
+// language setting (i.lang: "ja…" → ja, unset → ja, other → en). Languages
+// other than ja use the English prompts.
 type prompts struct {
 	mapSystem, reduceSystem string
 	empty, noTopics         string // headlines when there is nothing to summarize

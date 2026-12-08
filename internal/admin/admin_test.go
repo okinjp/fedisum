@@ -65,7 +65,6 @@ func fakeDB(t *testing.T, now time.Time) (string, *store.Store) {
 	}
 	exec(`INSERT INTO accounts(id,host,remote_user_id,username,token_enc,settings_json,api,created_ms,daily_hour) VALUES('acc1','mi.example','u1','alice',?,'{}','misskey',?,7)`, fakeToken, ms(20*24*time.Hour))
 	exec(`INSERT INTO accounts(id,host,remote_user_id,username,token_enc,settings_json,api,created_ms) VALUES('acc2','mstdn.example','109','bob',?,'{}','mastodon',?)`, fakeToken, ms(3*24*time.Hour))
-	exec(`INSERT INTO passive_users(id,host,username,bot_user_id,following_count,created_ms) VALUES('pas1','mi.example','carol','b9',120,?)`, ms(2*time.Hour))
 	for _, tk := range []struct {
 		id, acc, dev, label string
 		used                time.Duration
@@ -76,33 +75,31 @@ func fakeDB(t *testing.T, now time.Time) (string, *store.Store) {
 	exec(`INSERT INTO web_sessions(id,account_id,token_id,created_ms,expires_ms) VALUES('s1','acc1','t1',?,?)`, ms(time.Hour), now.Add(29*24*time.Hour).UnixMilli())
 	exec(`INSERT INTO oauth_apps(host,client_id,client_secret_enc,redirect_uri,scopes,auth_endpoint,token_endpoint,revoke_endpoint,created_ms) VALUES('mstdn.example','cid',?,'https://sum.example/oauth/callback','read','a','t','r',?)`, fakeSecret, ms(3*24*time.Hour))
 
-	run := func(id, acc, mode, trig, state, owner string, created, finished time.Duration, errS any, extra string) {
+	run := func(id, acc, trig, state, owner string, created, finished time.Duration, errS any, extra string) {
 		t.Helper()
 		var fin any
 		if finished > 0 {
 			fin = ms(finished)
 		}
-		exec(`INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,error,stats_json,result_json,trigger_kind,mode,owner_key,created_ms,updated_ms,finished_ms,lang,period_kind)
-			VALUES(?,?,?,?,?,?,0,?,?,?,?,?,?,?,?,?, 'ja','since_last')`,
-			id, acc, ms(created+8*time.Hour), ms(created), state, ms(created), errS, `{"fetched":420,"summarized":380,"excluded_private":12}`, nil, trig, mode, owner, ms(created), ms(created), fin)
+		exec(`INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,error,stats_json,result_json,trigger_kind,owner_key,created_ms,updated_ms,finished_ms,lang,period_kind)
+			VALUES(?,?,?,?,?,?,0,?,?,?,?,?,?,?,?, 'ja','since_last')`,
+			id, acc, ms(created+8*time.Hour), ms(created), state, ms(created), errS, `{"fetched":420,"summarized":380,"excluded_private":12}`, nil, trig, owner, ms(created), ms(created), fin)
 		if extra != "" {
 			exec(`UPDATE runs SET `+extra+` WHERE id=?`, id)
 		}
 	}
-	run("r-done", "acc1", "active", "web", "done", "mi.example/u1", 3*time.Hour, 170*time.Minute, nil, "public_id='pub1', dm_state='sent'")
+	run("r-done", "acc1", "web", "done", "mi.example/u1", 3*time.Hour, 170*time.Minute, nil, "public_id='pub1', dm_state='sent'")
 	exec(`UPDATE runs SET result_json=? WHERE id='r-done'`, `{"summary":"`+fakeSummary+`"}`)
-	run("r-fail", "acc2", "active", "bot", "failed", "mstdn.example/109", 5*time.Hour, 4*time.Hour, "mastodon api 503 GET /api/v1/timelines/home: (body: "+fakeBodyQuote+")", "attempts=5, dm_state='unresolved'")
-	run("r-old", "acc1", "active", "web", "failed", "mi.example/u1", 40*24*time.Hour, 40*24*time.Hour, "http 500", "")
-	run("r-map", "acc1", "active", "daily", "mapping", "mi.example/u1", 20*time.Minute, 0, nil, "")
+	run("r-fail", "acc2", "bot", "failed", "mstdn.example/109", 5*time.Hour, 4*time.Hour, "mastodon api 503 GET /api/v1/timelines/home: (body: "+fakeBodyQuote+")", "attempts=5, dm_state='unresolved'")
+	run("r-old", "acc1", "web", "failed", "mi.example/u1", 40*24*time.Hour, 40*24*time.Hour, "http 500", "")
+	run("r-map", "acc1", "daily", "mapping", "mi.example/u1", 20*time.Minute, 0, nil, "")
 	exec(`UPDATE runs SET lease_until=?, lease_owner='w1', active_key='mi.example/u1' WHERE id='r-map'`, now.Add(time.Minute).UnixMilli())
-	run("r-pas", "pas1", "passive", "bot", "followee_notes", "mi.example/b9", 90*time.Minute, 0, "waiting for LLM budget", "")
-	exec(`UPDATE runs SET next_ms=?, active_key='mi.example/b9' WHERE id='r-pas'`, now.Add(10*time.Minute).UnixMilli())
+	run("r-wait", "acc2", "bot", "queued", "mstdn.example/109", 90*time.Minute, 0, "waiting for LLM budget", "")
+	exec(`UPDATE runs SET next_ms=?, active_key='mstdn.example/109' WHERE id='r-wait'`, now.Add(10*time.Minute).UnixMilli())
 	exec(`INSERT INTO run_chunks(run_id,idx,note_ids,state,result_json) VALUES('r-map',0,'["n1","n2","n3"]','done','{"t":"` + fakeSummary + `"}')`)
 	exec(`INSERT INTO run_chunks(run_id,idx,note_ids,state) VALUES('r-map',1,'["n4","n5"]','pending')`)
 	exec(`INSERT INTO run_notes(run_id,note_id,kind,created_ms,author_id,norm_json) VALUES('r-map','n1','tl',?,'a1',?)`, ms(time.Hour), `{"text":"`+fakeNoteText+`"}`)
 	exec(`INSERT INTO run_notes(run_id,note_id,kind,created_ms,author_id,norm_json,excluded) VALUES('r-map','n9','mention',?,'a2',?,'private')`, ms(time.Hour), `{"text":"`+fakeNoteText+`"}`)
-	exec(`INSERT INTO run_followees(run_id,user_id,acct,is_local,state,notes) VALUES('r-pas','f1','dave',1,'done',12)`)
-	exec(`INSERT INTO run_followees(run_id,user_id,acct,is_local,state,notes) VALUES('r-pas','f2','eve@far.example',0,'pending',0)`)
 	for i, q := range []struct {
 		run, owner string
 		ago        time.Duration

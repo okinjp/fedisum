@@ -18,7 +18,6 @@ type HostRow struct {
 	Allowed   *bool      `json:"allowed,omitempty"` // nil: allowed_hosts is empty (any server)
 	Misskey   int        `json:"misskey_accounts"`
 	Mastodon  int        `json:"mastodon_accounts"`
-	Passive   int        `json:"passive_requesters"`
 	OAuthApp  *time.Time `json:"oauth_app_registered,omitempty"`
 	Done      int        `json:"runs_done"`
 	Failed    int        `json:"runs_failed"`
@@ -56,13 +55,6 @@ func BuildHosts(ctx context.Context, e *Env, since time.Duration) (*Hosts, error
 		} else {
 			get(c.Host).Misskey += c.N
 		}
-	}
-	pas, err := e.Store.PassivePerHost(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, c := range pas {
-		get(c.Host).Passive += c.N
 	}
 	apps, err := e.Store.OAuthAppHosts(ctx)
 	if err != nil {
@@ -113,7 +105,7 @@ func BuildHosts(ctx context.Context, e *Env, since time.Duration) (*Hosts, error
 		out.Hosts = append(out.Hosts, *r)
 	}
 	slices.SortFunc(out.Hosts, func(a, b HostRow) int {
-		na, nb := a.Misskey+a.Mastodon+a.Passive, b.Misskey+b.Mastodon+b.Passive
+		na, nb := a.Misskey+a.Mastodon, b.Misskey+b.Mastodon
 		if na != nb {
 			return nb - na
 		}
@@ -130,7 +122,7 @@ func (h *Hosts) Text(w io.Writer) error {
 	}
 	fmt.Fprintf(w, "servers (runs ended in the last %s; %s)\n", Dur(time.Duration(h.WindowSec)*time.Second), allowed)
 	tw := table(w)
-	fmt.Fprintln(tw, "host\tallowed\tmisskey\tmastodon\tpassive\toauth app\tdone\tfailed\terror rate\ttop error")
+	fmt.Fprintln(tw, "host\tallowed\tmisskey\tmastodon\toauth app\tdone\tfailed\terror rate\ttop error")
 	for _, r := range h.Hosts {
 		al := "-"
 		if r.Allowed != nil {
@@ -144,7 +136,7 @@ func (h *Hosts) Text(w io.Writer) error {
 		if r.OAuthApp != nil {
 			app = r.OAuthApp.Format("2006-01-02")
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%d\t%d\t%d\t%s\t%d\t%d\t%s\t%s\n", r.Host, al, r.Misskey, r.Mastodon, r.Passive, app, r.Done, r.Failed, rate, dash(r.TopError))
+		fmt.Fprintf(tw, "%s\t%s\t%d\t%d\t%s\t%d\t%d\t%s\t%s\n", r.Host, al, r.Misskey, r.Mastodon, app, r.Done, r.Failed, rate, dash(r.TopError))
 	}
 	return tw.Flush()
 }

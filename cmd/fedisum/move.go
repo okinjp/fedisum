@@ -95,7 +95,7 @@ func importDB(ctx context.Context, st *store.Store, box *secret.Box, cfg *config
 		return fmt.Errorf("imported, but cleanup failed (it runs again on start): %w", err)
 	}
 	if cs != (store.CleanupStats{}) {
-		log.Info("cleanup", "runs_cancelled", cs.RunsExpired, "results_expired", cs.ResultsExpired, "runs_deleted", cs.RunsDeleted, "passive_users", cs.PassiveUsers, "orphans", cs.Orphans)
+		log.Info("cleanup", "runs_cancelled", cs.RunsExpired, "results_expired", cs.ResultsExpired, "runs_deleted", cs.RunsDeleted, "orphans", cs.Orphans)
 	}
 	return nil
 }

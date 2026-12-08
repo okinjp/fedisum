@@ -11,12 +11,11 @@ import (
 	"gitlab.com/okin-jp-group/fedisum/internal/store"
 )
 
-// AccountRow is one requester: a registered account (kind "token") or a
-// passive requester of the bot (kind "passive").
+// AccountRow is one requester: a registered account (kind "token").
 type AccountRow struct {
 	Acct       string     `json:"acct"`
-	Kind       string     `json:"kind"` // token, passive
-	API        string     `json:"api"`  // misskey, mastodon (passive: misskey)
+	Kind       string     `json:"kind"` // token
+	API        string     `json:"api"`  // misskey, mastodon
 	Since      *time.Time `json:"since"`
 	Tokens     int        `json:"tokens"`
 	Devices    int        `json:"devices"`
@@ -43,7 +42,7 @@ type AccountsOptions struct {
 	Limit int
 }
 
-// BuildAccounts lists the registered accounts and the passive requesters.
+// BuildAccounts lists the registered accounts.
 func BuildAccounts(ctx context.Context, e *Env, o AccountsOptions) (*Accounts, error) {
 	if o.Limit <= 0 {
 		o.Limit = 100
@@ -68,19 +67,6 @@ func BuildAccounts(ctx context.Context, e *Env, o AccountsOptions) (*Accounts, e
 		}
 		out.Accounts = append(out.Accounts, row)
 	}
-	if left := o.Limit + 1 - len(out.Accounts); left > 0 {
-		ps, err := e.Store.PassiveInfos(ctx, o.Host, left)
-		if err != nil {
-			return nil, err
-		}
-		for _, p := range ps {
-			row, err := e.passiveRow(ctx, p)
-			if err != nil {
-				return nil, err
-			}
-			out.Accounts = append(out.Accounts, row)
-		}
-	}
 	if len(out.Accounts) > o.Limit {
 		out.Accounts, out.Truncated = out.Accounts[:o.Limit], true
 	}
@@ -100,22 +86,6 @@ func (e *Env) accountRow(ctx context.Context, a *store.AccountInfo, tc store.Tok
 	used, _, err := e.Store.QuotaUsageAt(ctx, store.OwnerKey(a.Host, a.RemoteUserID), 0, e.nowMs())
 	row.QuotaUsed = used
 	return row, err
-}
-
-func (e *Env) passiveRow(ctx context.Context, p *store.PassiveInfo) (AccountRow, error) {
-	row := AccountRow{Acct: e.Acct(p.Host, p.Username), Kind: "passive", API: store.APIMisskey, Since: e.T(p.CreatedMs), QuotaLimit: e.Cfg.RunsPerDay}
-	rs, err := e.Store.RunsOf(ctx, p.ID, 1)
-	if err != nil {
-		return row, err
-	}
-	if len(rs) > 0 {
-		row.LastRun, row.LastState = e.T(rs[0].CreatedMs), rs[0].State
-		// a passive run's owner key is on the bot's server
-		if row.QuotaUsed, _, err = e.Store.QuotaUsageAt(ctx, rs[0].OwnerKey, 0, e.nowMs()); err != nil {
-			return row, err
-		}
-	}
-	return row, nil
 }
 
 func (e *Env) lastRun(ctx context.Context, ownerID string, row *AccountRow) error {
@@ -205,45 +175,33 @@ func BuildAccountDetail(ctx context.Context, e *Env, acct string) (*AccountDetai
 		return nil, err
 	}
 	d := &AccountDetail{e: e}
-	var ownerID, ownerKey string
 	a, err := e.Store.AccountInfoByAcct(ctx, host, user)
-	switch {
-	case err == nil:
-		toks, err := e.Store.AccountTokenCounts(ctx)
-		if err != nil {
-			return nil, err
-		}
-		sess, err := e.Store.LiveSessionCounts(ctx, e.nowMs())
-		if err != nil {
-			return nil, err
-		}
-		if d.AccountRow, err = e.accountRow(ctx, a, toks[a.ID], sess[a.ID]); err != nil {
-			return nil, err
-		}
-		d.LastUntil, d.DailyLast = e.T(a.LastUntilMs.Int64), e.T(a.DailyLastMs.Int64)
-		ownerID, ownerKey = a.ID, store.OwnerKey(a.Host, a.RemoteUserID)
-		ts, err := e.Store.AccountTokenInfos(ctx, a.ID)
-		if err != nil {
-			return nil, err
-		}
-		for _, t := range ts {
-			d.TokenList = append(d.TokenList, TokenRow{Label: t.Label, Device: t.HasDevice, Ended: t.Ended, Hashed: t.Hashed,
-				Created: e.T(t.CreatedMs), LastUsed: e.T(t.LastUsedMs), LastOK: e.T(t.LastOKMs)})
-		}
-	case errors.Is(err, store.ErrNotFound):
-		p, perr := e.Store.PassiveInfoByAcct(ctx, host, user)
-		if perr != nil {
-			if errors.Is(perr, store.ErrNotFound) {
-				return nil, fmt.Errorf("no account or passive requester %s", e.Acct(host, user))
-			}
-			return nil, perr
-		}
-		if d.AccountRow, err = e.passiveRow(ctx, p); err != nil {
-			return nil, err
-		}
-		ownerID = p.ID
-	default:
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, fmt.Errorf("no account %s", e.Acct(host, user))
+	}
+	if err != nil {
 		return nil, err
+	}
+	toks, err := e.Store.AccountTokenCounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	sess, err := e.Store.LiveSessionCounts(ctx, e.nowMs())
+	if err != nil {
+		return nil, err
+	}
+	if d.AccountRow, err = e.accountRow(ctx, a, toks[a.ID], sess[a.ID]); err != nil {
+		return nil, err
+	}
+	d.LastUntil, d.DailyLast = e.T(a.LastUntilMs.Int64), e.T(a.DailyLastMs.Int64)
+	ownerID, ownerKey := a.ID, store.OwnerKey(a.Host, a.RemoteUserID)
+	ts, err := e.Store.AccountTokenInfos(ctx, a.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range ts {
+		d.TokenList = append(d.TokenList, TokenRow{Label: t.Label, Device: t.HasDevice, Ended: t.Ended, Hashed: t.Hashed,
+			Created: e.T(t.CreatedMs), LastUsed: e.T(t.LastUsedMs), LastOK: e.T(t.LastOKMs)})
 	}
 	rs, err := e.Store.RunsOf(ctx, ownerID, 10)
 	if err != nil {
@@ -253,11 +211,8 @@ func BuildAccountDetail(ctx context.Context, e *Env, acct string) (*AccountDetai
 	d.Runs = []RunRow{}
 	for _, r := range rs {
 		d.Runs = append(d.Runs, e.runRow(ow, r))
-		if ownerKey == "" {
-			ownerKey = r.OwnerKey
-		}
 	}
-	if ownerKey != "" && e.Cfg.RunsPerDay > 0 {
+	if e.Cfg.RunsPerDay > 0 {
 		_, next, err := e.Store.QuotaUsageAt(ctx, ownerKey, e.Cfg.RunsPerDay, e.nowMs())
 		if err != nil {
 			return nil, err
@@ -274,15 +229,13 @@ func (d *AccountDetail) Text(w io.Writer) error {
 	line("acct", d.Acct)
 	line("kind", d.Kind+" ("+d.API+")")
 	line("since", fmtT(d.Since))
-	if d.Kind == "token" {
-		line("tokens", fmt.Sprintf("%d (%d on devices), %d login sessions", d.Tokens, d.Devices, d.Sessions))
-		daily := "off"
-		if d.DailyHour != nil {
-			daily = fmt.Sprintf("%02d:00 (last started %s)", *d.DailyHour, fmtT(d.DailyLast))
-		}
-		line("daily summary", daily)
-		line("previous summary until", fmtT(d.LastUntil))
+	line("tokens", fmt.Sprintf("%d (%d on devices), %d login sessions", d.Tokens, d.Devices, d.Sessions))
+	daily := "off"
+	if d.DailyHour != nil {
+		daily = fmt.Sprintf("%02d:00 (last started %s)", *d.DailyHour, fmtT(d.DailyLast))
 	}
+	line("daily summary", daily)
+	line("previous summary until", fmtT(d.LastUntil))
 	q := fmt.Sprintf("%d of %d in the last 24h", d.QuotaUsed, d.QuotaLimit)
 	if d.QuotaNext != nil {
 		q += "; next allowed " + fmtT(d.QuotaNext)

@@ -43,7 +43,7 @@ func TestRunMigrate(t *testing.T) {
 	if code := runMigrate(ctx, path, 0, true, &out); code != 0 {
 		t.Fatalf("dry run: %d\n%s", code, out.String())
 	}
-	for _, want := range []string{"schema version: none recorded", "target version: 2", "baseline: yes", "steps: 2 per-device tokens and Mastodon OAuth", "dry run: nothing written"} {
+	for _, want := range []string{"schema version: none recorded", "target version: 3", "baseline: yes", "steps: 2 per-device tokens and Mastodon OAuth, 3 remove passive mode", "dry run: nothing written"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("dry run lacks %q:\n%s", want, out.String())
 		}
@@ -55,11 +55,11 @@ func TestRunMigrate(t *testing.T) {
 	st.DB.Close()
 
 	out.Reset()
-	if code := runMigrate(ctx, path, 0, false, &out); code != 0 || !strings.Contains(out.String(), "migrate: ok, schema version 2") {
+	if code := runMigrate(ctx, path, 0, false, &out); code != 0 || !strings.Contains(out.String(), "migrate: ok, schema version 3") {
 		t.Fatalf("migrate: %d\n%s", code, out.String())
 	}
 	out.Reset()
-	if code := runMigrate(ctx, path, 0, true, &out); code != 0 || !strings.Contains(out.String(), "schema version: 2\n") || !strings.Contains(out.String(), "baseline: no") {
+	if code := runMigrate(ctx, path, 0, true, &out); code != 0 || !strings.Contains(out.String(), "schema version: 3\n") || !strings.Contains(out.String(), "baseline: no") {
 		t.Errorf("dry run after: %d\n%s", code, out.String())
 	}
 

@@ -1,7 +1,7 @@
 {{define "toc"}}<ol class="toc">{{range $i, $t := .Topics}}<li><a href="#t{{$i}}">{{md $t.Title}}</a> <span class="imp">{{stars $t.Importance}}</span></li>{{end}}</ol>
-{{if or .Notable (not .Passive)}}<ul class="toc2">{{if .Notable}}<li><a href="#notable">見逃すと惜しいノート</a> <span class="muted">{{len .Notable}}</span></li>{{end}}{{if not .Passive}}<li><a href="#mentions">あなた宛てのメンション</a> <span class="muted">{{.Stats.Mentions}}</span></li>{{end}}</ul>{{end}}{{end}}
+<ul class="toc2">{{if .Notable}}<li><a href="#notable">見逃すと惜しいノート</a> <span class="muted">{{len .Notable}}</span></li>{{end}}<li><a href="#mentions">あなた宛てのメンション</a> <span class="muted">{{.Stats.Mentions}}</span></li></ul>{{end}}
 {{template "head"}}<title>不在中のまとめ</title></head><body class="wide">
-<h1><span>不在中のまとめ{{if .Passive}}(簡易モード){{end}}{{if .MadeMs}}<span class="sub made">{{ms .MadeMs}} 作成</span>{{end}}</span></h1>
+<h1><span>不在中のまとめ{{if .MadeMs}}<span class="sub made">{{ms .MadeMs}} 作成</span>{{end}}</span></h1>
 <div class="row" style="justify-content:flex-end"><form method="get" action="/"><button>トップ</button></form></div>
 <div class="cols sum"><aside class="side card">
 <dl class="meta">
@@ -15,14 +15,6 @@
 <dt>削除予定</dt><dd class="left">{{ms .ExpiresMs}} ごろ</dd>
 {{with .DownloadURL}}<dt>ダウンロード</dt><dd class="left"><a href="{{.}}?dl=md" download>Markdown</a> · <a href="{{.}}?dl=json" download>JSON</a></dd>{{end}}
 </dl>
-{{if .Passive}}<p class="muted">{{.CoverageLine}}</p>
-<p class="muted">簡易モードについて</p>
-<ul class="muted notes">
-<li>フォロー一覧と各フォロー先のノートから作った擬似タイムラインです</li>
-<li>チャンネル・リスト・自分の投稿・メンションは含みません</li>
-<li>要約文はミュート設定を読む前に作るため、ミュート対象の話題に触れていることがあります</li>
-{{if .NoChannels}}<li>チャンネルミュートは、登録時に「チャンネルを見る」権限がなかったため反映していません(ログインし直すと反映されます)</li>{{end}}
-</ul>{{end}}
 </aside>
 <div class="main"><div class="card"><p>{{md .Headline}}</p></div>
 {{if .Topics}}<details class="card tocsp"><summary>目次({{len .Topics}}件の話題)</summary>{{template "toc" .}}</details>{{end}}
@@ -32,8 +24,8 @@
 <ul class="refs">{{range $t.Notes}}<li><a href="{{.URL}}" rel="noopener noreferrer" target="_blank">{{.Author}}</a>{{template "excerpt" .}}</li>{{end}}</ul>
 </div>{{end}}
 {{if .Notable}}<h2 id="notable">見逃すと惜しいノート</h2>{{range .Notable}}<div class="card"><a href="{{.Note.URL}}" rel="noopener noreferrer" target="_blank">{{.Note.Author}}</a>{{template "excerpt" .Note}} — {{md .Reason}}</div>{{end}}{{end}}
-{{if not .Passive}}<h2 id="mentions">あなた宛てのメンション({{.Stats.Mentions}}件{{if .Stats.MentionsHidden}}、うち非公開 {{.Stats.MentionsHidden}}件は非表示{{end}})</h2>
-{{range .Mentions}}<div class="card"><a href="{{.URL}}" rel="noopener noreferrer" target="_blank">{{.Author}}</a>{{template "excerpt" .}}</div>{{else}}<p class="muted">ありません</p>{{end}}{{end}}
+<h2 id="mentions">あなた宛てのメンション({{.Stats.Mentions}}件{{if .Stats.MentionsHidden}}、うち非公開 {{.Stats.MentionsHidden}}件は非表示{{end}})</h2>
+{{range .Mentions}}<div class="card"><a href="{{.URL}}" rel="noopener noreferrer" target="_blank">{{.Author}}</a>{{template "excerpt" .}}</div>{{else}}<p class="muted">ありません</p>{{end}}
 </div>
 {{if .DeleteURL}}<aside class="side2"><details class="card delete"><summary>このまとめを削除</summary>
 <form method="post" action="{{.DeleteURL}}"><input type="hidden" name="csrf" value="{{.CSRF}}">

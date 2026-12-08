@@ -21,7 +21,8 @@ import (
 
 // Export / import (spec §22.1): the whole database as gzip-compressed JSON
 // lines, so a server can move without stopping (ssh old 'fedisum export -o -'
-// | ssh new 'fedisum import -i -'). Format v1, shared with the PHP port:
+// | ssh new 'fedisum import -i -'). Format v2, shared with the PHP port
+// (v1 carried the passive-mode tables, removed with schema version 3):
 //
 //	{"header":{"format":"fedisum-export","version":1,"app_version":…,"created_ms":…,"dialect":…,"kids":[…],"base_url":…}}
 //	{"table":{"name":"accounts","columns":["id",…]}}
@@ -36,7 +37,7 @@ import (
 // ExportFormat and ExportVersion identify the file.
 const (
 	ExportFormat  = "fedisum-export"
-	ExportVersion = 1
+	ExportVersion = 2
 )
 
 // MaintenanceKey is the bot_state key of the freeze flag (spec §22.2). It
@@ -74,8 +75,8 @@ const ErrMoved = "moved: dropped while moving servers"
 // reader of a partial import should never see a run without its owner).
 var exportTables = []string{
 	"accounts", "account_tokens", "token_revocations", "oauth_apps",
-	"passive_users", "runs", "run_quota",
-	"run_notes", "run_chunks", "run_followees",
+	"runs", "run_quota",
+	"run_notes", "run_chunks",
 	"bot_state", "bot_seen", "author_cache", "llm_state",
 }
 
@@ -192,7 +193,7 @@ func exportFilter(table string, now int64, keep Retention) (string, []any) {
 	switch table {
 	case "runs":
 		return ` WHERE NOT (state IN ('done','failed') AND finished_ms < ?)`, []any{now - keep.RunMeta.Milliseconds()}
-	case "run_notes", "run_chunks", "run_followees":
+	case "run_notes", "run_chunks":
 		return ` WHERE run_id IN (SELECT id FROM runs WHERE state NOT IN ('done','failed'))`, nil
 	case "run_quota":
 		return ` WHERE created_ms >= ?`, []any{now - quotaKeep.Milliseconds()}
@@ -206,7 +207,7 @@ func exportFilter(table string, now int64, keep Retention) (string, []any) {
 	return "", nil
 }
 
-// Export writes the database to w (format v1) from one read snapshot:
+// Export writes the database to w (format v2) from one read snapshot:
 // SQLite reads inside one transaction (WAL lets writers go on), MySQL uses
 // START TRANSACTION WITH CONSISTENT SNAPSHOT, PostgreSQL a REPEATABLE READ
 // READ ONLY transaction. Rows stream one at a time.
@@ -283,9 +284,6 @@ func (s *Store) exportKIDs(ctx context.Context, conn *Conn, kid func(SealedColum
 			if err := rows.Scan(&v); err != nil {
 				rows.Close()
 				return nil, 0, err
-			}
-			if c.IsPlain(v) {
-				continue
 			}
 			k := ""
 			if kid != nil {

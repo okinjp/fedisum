@@ -71,6 +71,6 @@ func (g *GC) Text(w io.Writer) error {
 	if err := tw.Flush(); err != nil {
 		return err
 	}
-	fmt.Fprintf(w, "total: %d rows (counted now: rows an earlier step would make eligible, such as a passive requester whose last run goes, are not included)\n", g.Total)
+	fmt.Fprintf(w, "total: %d rows (counted now: rows an earlier step would make eligible are not included)\n", g.Total)
 	return nil
 }

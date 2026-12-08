@@ -10,11 +10,11 @@ import (
 	"gitlab.com/okin-jp-group/fedisum/internal/store"
 )
 
-// Registered (active) requesters can name the period in the mention too;
+// Registered requesters can name the period in the mention too;
 // without one the run covers "since the last summary".
 func TestActiveMentionPeriod(t *testing.T) {
 	ctx := context.Background()
-	p := newPassiveEnv(t)
+	p := newBotTestEnv(t)
 	box, _ := secret.New([]byte(strings.Repeat("s", 32)))
 	enc, _ := box.Seal("tok")
 	lastUntil := p.f.now.Add(-time.Hour).UnixMilli()
@@ -42,13 +42,13 @@ func TestActiveMentionPeriod(t *testing.T) {
 	}
 	for _, post := range p.f.posts {
 		w := want[post["replyId"].(string)]
-		if !strings.Contains(post["text"].(string), w.ack) || strings.Contains(post["text"].(string), "簡易モード") {
+		if !strings.Contains(post["text"].(string), w.ack) {
 			t.Errorf("%s ack: %q", post["replyId"], post["text"])
 		}
 	}
 	for note, w := range want {
 		run, err := p.st.ActiveRun(ctx, w.acc)
-		if err != nil || run.Mode != store.ModeActive || run.ReplyNoteID.String != note {
+		if err != nil || run.ReplyNoteID.String != note {
 			t.Fatalf("%s: %v %+v", note, err, run)
 		}
 		got := time.Duration(run.UntilMs-run.SinceMs) * time.Millisecond

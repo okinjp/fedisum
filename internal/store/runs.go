@@ -35,13 +35,8 @@ type Run struct {
 	ReplyUserID sql.NullString
 	ReplyAcct   sql.NullString
 
-	// Mode is ModeActive (AccountID is an accounts row) or ModePassive
-	// (AccountID is a passive_users row; no user token exists).
-	Mode string
-
-	// OwnerKey identifies the requester across modes: "host/user id" with
-	// the user id as seen on their home server (passive requesters are
-	// always on the bot's server, so their bot-server id is that id).
+	// OwnerKey identifies the requester: "host/user id" with the user id
+	// as seen on their home server.
 	OwnerKey string
 	// DMState is the delivery DM's progress: "" (not sent), DMSending
 	// (claimed; if a worker died here the result is unknown and the DM is
@@ -52,7 +47,7 @@ type Run struct {
 	// Lang is the summary language ("ja" / "en"); "" until decided.
 	Lang string
 	// PeriodKind tells how the period was chosen: PeriodSinceLast,
-	// PeriodFirst, PeriodExplicit, PeriodPassive. Only since-last and first
+	// PeriodFirst, PeriodExplicit, PeriodDaily. Only since-last and first
 	// runs move the account's last_until_ms.
 	PeriodKind string
 	// FinishedMs is when the run reached done / failed (0 = unfinished);
@@ -76,22 +71,20 @@ const (
 	PeriodSinceLast = "since_last"
 	PeriodFirst     = "first"
 	PeriodExplicit  = "explicit"
-	PeriodPassive   = "passive"
 	PeriodDaily     = "daily" // the daily summary: the last 24 hours
 )
 
-// OwnerKey builds the per-user key shared by active and passive runs.
+// OwnerKey builds the per-user key.
 func OwnerKey(host, userID string) string { return strings.ToLower(host) + "/" + userID }
 
-const runCols = `id,account_id,since_ms,until_ms,state,` + "`cursor`" + `,next_ms,attempts,error,public_id,stats_json,result_json,created_ms,trigger_kind,reply_note_id,reply_user_id,reply_acct,mode,owner_key,dm_state,notice,lang,period_kind,finished_ms,feed_short`
+const runCols = `id,account_id,since_ms,until_ms,state,` + "`cursor`" + `,next_ms,attempts,error,public_id,stats_json,result_json,created_ms,trigger_kind,reply_note_id,reply_user_id,reply_acct,owner_key,dm_state,notice,lang,period_kind,finished_ms,feed_short`
 
 func scanRun(sc interface{ Scan(...any) error }) (*Run, error) {
 	var r Run
 	var owner, dm, notice, lang, pk sql.NullString
 	var fin sql.NullInt64
 	var short int
-	err := sc.Scan(&r.ID, &r.AccountID, &r.SinceMs, &r.UntilMs, &r.State, &r.Cursor, &r.NextMs, &r.Attempts, &r.Error, &r.PublicID, &r.StatsJSON, &r.ResultJSON, &r.CreatedMs, &r.TriggerKind, &r.ReplyNoteID, &r.ReplyUserID, &r.ReplyAcct, &r.Mode,
-		&owner, &dm, &notice, &lang, &pk, &fin, &short)
+	err := sc.Scan(&r.ID, &r.AccountID, &r.SinceMs, &r.UntilMs, &r.State, &r.Cursor, &r.NextMs, &r.Attempts, &r.Error, &r.PublicID, &r.StatsJSON, &r.ResultJSON, &r.CreatedMs, &r.TriggerKind, &r.ReplyNoteID, &r.ReplyUserID, &r.ReplyAcct, &owner, &dm, &notice, &lang, &pk, &fin, &short)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -115,9 +108,6 @@ func (r *Run) defaults() {
 	if r.TriggerKind == "" {
 		r.TriggerKind = "web"
 	}
-	if r.Mode == "" {
-		r.Mode = ModeActive
-	}
 }
 
 type execer interface {
@@ -130,7 +120,7 @@ type execer interface {
 func (s *Store) insertRun(ctx context.Context, x execer, r Run, activeKey any) error {
 	now := Now()
 	res, err := x.ExecContext(ctx, s.insertRunSQL(),
-		r.ID, r.AccountID, r.SinceMs, r.UntilMs, StateQueued, now, now, now, r.TriggerKind, r.ReplyNoteID, r.ReplyUserID, r.ReplyAcct, r.Mode, nullStr(r.OwnerKey), activeKey, nullStr(r.Lang), nullStr(r.PeriodKind))
+		r.ID, r.AccountID, r.SinceMs, r.UntilMs, StateQueued, now, now, now, r.TriggerKind, r.ReplyNoteID, r.ReplyUserID, r.ReplyAcct, nullStr(r.OwnerKey), activeKey, nullStr(r.Lang), nullStr(r.PeriodKind))
 	if err != nil {
 		return err
 	}
@@ -294,12 +284,10 @@ func (s *Store) RunByTrigger(ctx context.Context, noteID string) (*Run, error) {
 	return scanRun(s.DB.QueryRowContext(ctx, `SELECT `+runCols+` FROM runs WHERE reply_note_id=? ORDER BY created_ms DESC LIMIT 1`, noteID))
 }
 
-// ActiveRun returns an unfinished run of the account (or passive user) id, if any.
 // RecentResults lists the account's finished runs whose result is still
-// kept (newest first, at most limit): its web/bot runs, and the passive
-// runs of the same host and username.
+// kept (newest first, at most limit).
 func (s *Store) RecentResults(ctx context.Context, a *Account, limit int) ([]*Run, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+runCols+` FROM runs WHERE state='done' AND public_id IS NOT NULL AND result_json IS NOT NULL AND (account_id=? OR account_id IN (SELECT id FROM passive_users WHERE LOWER(host)=LOWER(?) AND LOWER(username)=LOWER(?))) ORDER BY created_ms DESC LIMIT ?`, a.ID, a.Host, a.Username, limit)
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+runCols+` FROM runs WHERE state='done' AND public_id IS NOT NULL AND result_json IS NOT NULL AND account_id=? ORDER BY created_ms DESC LIMIT ?`, a.ID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -315,6 +303,7 @@ func (s *Store) RecentResults(ctx context.Context, a *Account, limit int) ([]*Ru
 	return out, rows.Err()
 }
 
+// ActiveRun returns an unfinished run of the account, if any.
 func (s *Store) ActiveRun(ctx context.Context, accountID string) (*Run, error) {
 	return scanRun(s.DB.QueryRowContext(ctx, `SELECT `+runCols+` FROM runs WHERE account_id=? AND state NOT IN ('done','failed') ORDER BY created_ms DESC LIMIT 1`, accountID))
 }
@@ -329,10 +318,6 @@ func (s *Store) DueRun(ctx context.Context) (*Run, error) {
 type ClaimOptions struct {
 	Owner string        // worker id written to lease_owner
 	Lease time.Duration // how long the claim holds
-	// MaxPassive caps passive runs past "queued" at a time (they share the
-	// bot token's rate limit); queued passive runs wait while the cap is
-	// reached. 0 = no cap.
-	MaxPassive int
 }
 
 // ClaimDueRun picks the oldest runnable run nobody holds and leases it to
@@ -344,16 +329,16 @@ type ClaimOptions struct {
 // (SetMaintenance) nothing is claimed: ErrNotFound.
 func (s *Store) ClaimDueRun(ctx context.Context, opt ClaimOptions) (*Run, error) {
 	now := Now()
-	q := `SELECT id, mode, state FROM runs WHERE state NOT IN ('done','failed') AND next_ms<=? AND (lease_until IS NULL OR lease_until<?)` + notFrozen + ` ORDER BY next_ms LIMIT 20`
+	q := `SELECT id, state FROM runs WHERE state NOT IN ('done','failed') AND next_ms<=? AND (lease_until IS NULL OR lease_until<?)` + notFrozen + ` ORDER BY next_ms LIMIT 20`
 	rows, err := s.DB.QueryContext(ctx, q, now, now)
 	if err != nil {
 		return nil, err
 	}
-	type cand struct{ id, mode, state string }
+	type cand struct{ id, state string }
 	var cs []cand
 	for rows.Next() {
 		var c cand
-		if err := rows.Scan(&c.id, &c.mode, &c.state); err != nil {
+		if err := rows.Scan(&c.id, &c.state); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -363,18 +348,7 @@ func (s *Store) ClaimDueRun(ctx context.Context, opt ClaimOptions) (*Run, error)
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	passiveBusy := -1
 	for _, c := range cs {
-		if opt.MaxPassive > 0 && c.mode == ModePassive && c.state == StateQueued {
-			if passiveBusy < 0 {
-				if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE mode='passive' AND state NOT IN ('queued','done','failed')`).Scan(&passiveBusy); err != nil {
-					return nil, err
-				}
-			}
-			if passiveBusy >= opt.MaxPassive {
-				continue
-			}
-		}
 		res, err := s.DB.ExecContext(ctx, `UPDATE runs SET lease_until=?, lease_owner=? WHERE id=? AND state NOT IN ('done','failed') AND next_ms<=? AND (lease_until IS NULL OR lease_until<?)`+notFrozen,
 			now+opt.Lease.Milliseconds(), opt.Owner, c.id, now, now)
 		if err != nil {
@@ -395,8 +369,7 @@ func (s *Store) Release(ctx context.Context, id, owner string) error {
 
 // finished clears the per-user slot of a run that reached done or failed,
 // records when it ended (retention counts from it) and deletes its
-// intermediate data (fetched notes, chunks and map results, followee
-// progress) at once: a finished run never resumes. A failed run also stops
+// intermediate data (fetched notes, chunks and map results) at once: a finished run never resumes. A failed run also stops
 // counting toward the daily cap.
 func finished(ctx context.Context, x execer, id, state string) error {
 	if _, err := x.ExecContext(ctx, `UPDATE runs SET active_key=NULL, finished_ms=? WHERE id=?`, Now(), id); err != nil {
@@ -548,15 +521,15 @@ func (s *Store) ClaimNotice(ctx context.Context, id, notice string) (bool, error
 // 2026-11-28, and active_key for their unfinished runs (one per owner; a
 // second unfinished run of the same owner keeps NULL and simply finishes).
 func (s *Store) backfillOwnerKeys(ctx context.Context) error {
-	type row struct{ id, acc, mode, state string }
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, account_id, mode, state FROM runs WHERE owner_key IS NULL`)
+	type row struct{ id, acc, state string }
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, account_id, state FROM runs WHERE owner_key IS NULL`)
 	if err != nil {
 		return err
 	}
 	var rs []row
 	for rows.Next() {
 		var r row
-		if err := rows.Scan(&r.id, &r.acc, &r.mode, &r.state); err != nil {
+		if err := rows.Scan(&r.id, &r.acc, &r.state); err != nil {
 			rows.Close()
 			return err
 		}
@@ -569,13 +542,7 @@ func (s *Store) backfillOwnerKeys(ctx context.Context) error {
 	taken := map[string]bool{}
 	for _, r := range rs {
 		var host, uid string
-		var q string
-		if r.mode == ModePassive {
-			q = `SELECT host, bot_user_id FROM passive_users WHERE id=?`
-		} else {
-			q = `SELECT host, remote_user_id FROM accounts WHERE id=?`
-		}
-		if err := s.DB.QueryRowContext(ctx, q, r.acc).Scan(&host, &uid); err != nil {
+		if err := s.DB.QueryRowContext(ctx, `SELECT host, remote_user_id FROM accounts WHERE id=?`, r.acc).Scan(&host, &uid); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				continue
 			}

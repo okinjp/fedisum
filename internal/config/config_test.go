@@ -48,7 +48,7 @@ func TestLoadDefaults(t *testing.T) {
 	if b.Host != "bot.example" || c.AllowedHosts[0] != "misskey.io" {
 		t.Errorf("hosts must be lowercased: %q %q", b.Host, c.AllowedHosts)
 	}
-	if b.PollSec != 30 || !*b.Passive || b.MaxFollowing != 500 || b.MentionAge != 24*time.Hour || b.PassiveLang != "ja" || b.Token != "x" {
+	if b.PollSec != 30 || b.MentionAge != 24*time.Hour || b.Token != "x" {
 		t.Errorf("bot defaults: %+v", b)
 	}
 	if _, err := c.Chain(); err != nil {
@@ -68,7 +68,6 @@ func TestLoadValidation(t *testing.T) {
 		"bot no token":  minimal + `,"bot":{"host":"b"}}`,
 		"bot env empty": minimal + `,"bot":{"host":"b","token_env":"NOPE_EMPTY"}}`,
 		"bad age":       minimal + `,"bot":{"host":"b","token_env":"BOTTOK","max_mention_age":"soon"}}`,
-		"bad lang":      minimal + `,"bot":{"host":"b","token_env":"BOTTOK","passive_lang":"fr"}}`,
 		"excerpt > 100": minimal + `,"retention":{"excerpt_chars":101}}`,
 		"excerpt < 0":   minimal + `,"retention":{"excerpt_chars":-1}}`,
 		"result < 0":    minimal + `,"retention":{"result_days":-1}}`,
@@ -88,8 +87,10 @@ func TestLoadValidation(t *testing.T) {
 	if err != nil || c.Retention != (Retention{ResultDays: 1, RunMetaDays: 2, ExcerptChars: 100, MaxRunHours: 24}) {
 		t.Errorf("retention values: %v %+v", err, c)
 	}
-	c, err = Load(write(t, minimal+`,"include_home":false,"bot":{"host":"b","token_env":"BOTTOK","max_mention_age":"0s","passive_lang":"en"}}`))
-	if err != nil || *c.IncludeHome || c.Bot.MentionAge != 0 || c.Bot.PassiveLang != "en" {
+	// bot.passive / max_following / passive_lang (removed with passive mode)
+	// are accepted and ignored; check reports them as legacy keys.
+	c, err = Load(write(t, minimal+`,"include_home":false,"bot":{"host":"b","token_env":"BOTTOK","max_mention_age":"0s","passive":true,"max_following":10,"passive_lang":"en"}}`))
+	if err != nil || *c.IncludeHome || c.Bot.MentionAge != 0 {
 		t.Errorf("explicit values: %v %+v", err, c)
 	}
 }

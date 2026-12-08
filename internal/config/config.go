@@ -198,13 +198,6 @@ func load(path string, getenv func(string) string, requireEnv bool) (*Config, er
 		if c.Bot.PollSec == 0 {
 			c.Bot.PollSec = 30
 		}
-		if c.Bot.Passive == nil {
-			t := true
-			c.Bot.Passive = &t
-		}
-		if c.Bot.MaxFollowing == 0 {
-			c.Bot.MaxFollowing = 500
-		}
 		c.Bot.Host = strings.ToLower(strings.TrimSpace(c.Bot.Host))
 		if c.Bot.MaxMentionAge == "" {
 			c.Bot.MaxMentionAge = "24h"
@@ -214,13 +207,6 @@ func load(path string, getenv func(string) string, requireEnv bool) (*Config, er
 			return nil, fmt.Errorf("config: bot.max_mention_age %q is not a duration like \"24h\"", c.Bot.MaxMentionAge)
 		}
 		c.Bot.MentionAge = d
-		switch c.Bot.PassiveLang {
-		case "":
-			c.Bot.PassiveLang = "ja"
-		case "ja", "en":
-		default:
-			return nil, fmt.Errorf("config: bot.passive_lang must be \"ja\" or \"en\"")
-		}
 	}
 	return &c, nil
 }
@@ -278,8 +264,7 @@ type Retention struct {
 	// Default 7.
 	ResultDays int `json:"result_days"`
 	// RunMetaDays: the body-less run record (state, period, counts, owner)
-	// is deleted this many days after the run ended; passive requesters
-	// with no run left go with it. Default 30.
+	// is deleted this many days after the run ended. Default 30.
 	RunMetaDays int `json:"run_meta_days"`
 	// ExcerptChars: how many characters of each note's text a result keeps
 	// (1-100). Default 40.
@@ -322,23 +307,16 @@ func (r *Retention) defaults() error {
 	return nil
 }
 
-// BotConfig enables Bot mode. The bot account's token needs read:account and
-// write:notes (users/following and users/notes need no extra permission); it is read from the environment variable named in TokenEnv.
+// BotConfig enables Bot mode. The bot account's token needs read:account
+// and write:notes; it is read from the environment variable named in
+// TokenEnv.
 type BotConfig struct {
 	Host     string `json:"host"`      // the bot account's server
 	TokenEnv string `json:"token_env"` // e.g. FEDISUM_BOT_TOKEN
 	PollSec  int    `json:"poll_sec"`  // default 30
-	// Passive: unregistered requesters get a summary built from their follow
-	// list and their followees' notes as seen on the bot's server (no token).
-	// Default true; false = only reply with the registration link.
-	Passive *bool `json:"passive,omitempty"`
-	// MaxFollowing caps followees read per passive run (newest follows first). Default 500.
-	MaxFollowing int `json:"max_following"`
 	// MaxMentionAge: mentions older than this (Go duration, by the
 	// mention's createdAt) are skipped, e.g. after a long stop. Default "24h".
 	MaxMentionAge string `json:"max_mention_age,omitempty"`
-	// PassiveLang is the summary language of passive runs: "ja" (default) or "en".
-	PassiveLang string `json:"passive_lang,omitempty"`
 
 	Token      string        `json:"-"`
 	MentionAge time.Duration `json:"-"`

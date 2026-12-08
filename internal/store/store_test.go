@@ -2,13 +2,13 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"path/filepath"
 	"testing"
 )
 
-// A database created before passive mode (no runs.mode, no accounts.filters_*)
-// is upgraded in place, and existing runs become active runs.
+// A database from before schema versions (and with a run_followees table
+// from passive mode) is upgraded in place: existing runs stay, the passive
+// table is dropped.
 func TestMigrateAddsColumns(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "old.db")
@@ -34,65 +34,15 @@ func TestMigrateAddsColumns(t *testing.T) {
 		}
 	}
 	r, err := s.GetRun(ctx, "r1")
-	if err != nil || r.Mode != ModeActive {
+	if err != nil {
 		t.Fatalf("old run: %v %+v", err, r)
-	}
-	if err := s.SetFilters(ctx, "a1", `{"users":["x@y"]}`); err != nil {
-		t.Fatal(err)
-	}
-	a, err := s.GetAccount(ctx, "a1")
-	if err != nil || !a.FiltersJSON.Valid || !a.FiltersMs.Valid {
-		t.Fatalf("filters: %v %+v", err, a)
-	}
-	// new tables exist
-	p, err := s.UpsertPassiveUser(ctx, PassiveUser{ID: "p1", Host: "h.example", Username: "bob", BotUserID: "b1", FollowingCount: sql.NullInt64{Int64: 3, Valid: true}})
-	if err != nil || p.ID != "p1" {
-		t.Fatal(err)
-	}
-	p, _ = s.UpsertPassiveUser(ctx, PassiveUser{ID: "p2", Host: "h.example", Username: "Bob", BotUserID: "b1"})
-	if p.ID != "p1" || p.Username != "Bob" || p.FollowingCount.Valid {
-		t.Errorf("upsert passive: %+v", p)
 	}
 	if r.FinishedMs != 1 {
 		t.Errorf("finished_ms of an old finished run = its updated_ms: %d", r.FinishedMs)
 	}
-	_ = s.CreateRun(ctx, Run{ID: "r2", AccountID: "p1", Mode: ModePassive})
-	fs := []Followee{{UserID: "f1", Acct: "@f1", IsLocal: true}, {UserID: "f2", Acct: "@f2@r", Skip: sql.NullString{String: "bot", Valid: true}}}
-	for i := 0; i < 2; i++ { // re-running a page is harmless
-		if err := s.PutFollowees(ctx, "r2", fs); err != nil {
-			t.Fatal(err)
-		}
-	}
-	st, _ := s.FolloweeStats(ctx, "r2")
-	if st.Total != 2 || st.Local != 1 || st.Remote != 1 || st.Skipped != 1 {
-		t.Errorf("followee stats: %+v", st)
-	}
-	f, err := s.NextFollowee(ctx, "r2")
-	if err != nil || f.UserID != "f1" || f.FrontierMs.Valid {
-		t.Fatalf("next: %v %+v", err, f)
-	}
-	// frontier_ms (added by migration): unread first pages come first, then
-	// the newest frontier
-	_ = s.PutFollowees(ctx, "r2", []Followee{{UserID: "f3", Acct: "@f3"}, {UserID: "f4", Acct: "@f4"}})
-	c := "c"
-	for id, ms := range map[string]int64{"f1": 100, "f3": 300} {
-		fr := ms
-		if err := s.UpdateFollowee(ctx, "r2", id, FolloweePending, &c, &fr, 1); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if f, _ := s.NextFollowee(ctx, "r2"); f.UserID != "f4" {
-		t.Errorf("unread first page should come first: %+v", f)
-	}
-	_ = s.UpdateFollowee(ctx, "r2", "f4", FolloweeDone, nil, nil, 0)
-	if f, _ := s.NextFollowee(ctx, "r2"); f.UserID != "f3" || f.FrontierMs.Int64 != 300 {
-		t.Errorf("newest frontier next: %+v", f)
-	}
-	if err := s.CloseFollowees(ctx, "r2"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.NextFollowee(ctx, "r2"); err != ErrNotFound {
-		t.Errorf("close: %v", err)
+	var n int
+	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name='run_followees'`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("run_followees kept: %d %v", n, err)
 	}
 }
 

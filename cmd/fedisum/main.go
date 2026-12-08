@@ -63,7 +63,7 @@
 //	fedisum runs     [-since 24h] [-state unfinished|done|failed|STEP] [-limit 50]
 //	fedisum runs show RUN_ID
 //	                 runs: owner, kind, step, attempts, time taken, error
-//	                 kind; show adds the chunk and followee progress.
+//	                 kind; show adds the chunk progress.
 //	fedisum llm      providers in chain order: model, stages, rpm / tpm,
 //	                 effective reasoning_effort, key env set or not, and
 //	                 whether a 429 / 401 stopped it (until when).
@@ -79,8 +79,8 @@
 //	                 device token (label and times, never the token) and the
 //	                 recent runs.
 //	fedisum hosts    [-since 24h]
-//	                 per server: accounts by api, passive requesters, OAuth
-//	                 app registered, runs done / failed and the error rate,
+//	                 per server: accounts by api, OAuth app registered,
+//	                 runs done / failed and the error rate,
 //	                 and whether allowed_hosts lets it in.
 //	fedisum gc -dry-run
 //	                 what the next retention cleanup would cancel, empty and
@@ -280,10 +280,6 @@ func main() {
 		Policy:            norm.Policy{IncludeHome: *cfg.IncludeHome, IncludeFollowers: cfg.IncludeFollowers},
 		AllowPrivateHosts: cfg.AllowPrivateHosts,
 	}}
-	if cfg.Bot != nil {
-		eng.Opt.PassiveLang = cfg.Bot.PassiveLang
-	}
-
 	if cmd == "reduce" && *save {
 		if err := eng.Redo(ctx, *runID); err != nil {
 			fatal(log, err)
@@ -306,9 +302,8 @@ func main() {
 	if cfg.Bot != nil {
 		bc := misskey.NewAllowPrivate(cfg.Bot.Host, cfg.Bot.Token, cfg.AllowPrivateHosts)
 		eng.Bot = bc
-		eng.Opt.MaxFollowing = cfg.Bot.MaxFollowing
 		b = &bot.Bot{Client: bc, Host: cfg.Bot.Host, Store: st, BaseURL: cfg.BaseURL, AllowedHosts: cfg.AllowedHosts, Log: log,
-			Passive: *cfg.Bot.Passive, PassiveLang: cfg.Bot.PassiveLang, MaxMentionAge: cfg.Bot.MentionAge, ResultDays: cfg.Retention.ResultDays,
+			MaxMentionAge: cfg.Bot.MentionAge, ResultDays: cfg.Retention.ResultDays,
 			LimitsFunc: limits}
 	}
 
@@ -445,7 +440,7 @@ func workLoop(ctx context.Context, eng *pipeline.Engine, st *store.Store, cfg *c
 			if cs, err := st.Cleanup(ctx, keep); err != nil {
 				log.Error("cleanup", "err", err)
 			} else if cs != (store.CleanupStats{}) {
-				log.Info("cleanup", "runs_cancelled", cs.RunsExpired, "results_expired", cs.ResultsExpired, "runs_deleted", cs.RunsDeleted, "passive_users", cs.PassiveUsers, "orphans", cs.Orphans)
+				log.Info("cleanup", "runs_cancelled", cs.RunsExpired, "results_expired", cs.ResultsExpired, "runs_deleted", cs.RunsDeleted, "orphans", cs.Orphans)
 			}
 			lastClean = time.Now()
 		}

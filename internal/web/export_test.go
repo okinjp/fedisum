@@ -29,7 +29,7 @@ func exportResult() pipeline.Result {
 	r.Account, r.Headline = "@dave@mi.example", "**新機能**の話題が中心"
 	r.Stats.Fetched, r.Stats.Summarized = 10, 8
 	r.Topics = []pipeline.Topic{
-		{Title: "新機能", Summary: "更新の報告。[罠](https://evil.example)", Importance: 3, Notes: []pipeline.NoteRef{{URL: "https://mi.example/notes/a1", Author: "@u1", Excerpt: "＠all <b>x</b> *y*", Acct: "u1@mi.example", Thread: 2}}},
+		{Title: "新機能", Summary: "更新の報告。[罠](https://evil.example)", Importance: 3, Notes: []pipeline.NoteRef{{URL: "https://mi.example/notes/a1", Author: "@u1", Excerpt: "＠all <b>x</b> *y*", Thread: 2}}},
 		{Title: "天気", Summary: "雨", Importance: 1, Notes: []pipeline.NoteRef{{URL: "https://mi.example/notes/a2", Author: "@u2", Excerpt: "注意", CW: true}}},
 	}
 	r.Notable = []pipeline.Notable{{Note: pipeline.NoteRef{URL: "https://mi.example/notes/a3", Author: "@u3", Excerpt: "必見"}, Reason: "珍しい"}}
@@ -38,7 +38,7 @@ func exportResult() pipeline.Result {
 }
 
 // The page links both downloads; ?dl=md and ?dl=json are attachments
-// built from what the page shows, escaped, without the mute-matching acct.
+// built from what the page shows, escaped.
 func TestSummaryDownload(t *testing.T) {
 	e := newWebEnv(t, nil)
 	a, ck := e.login("dave")
@@ -72,9 +72,6 @@ func TestSummaryDownload(t *testing.T) {
 	}
 	if !strings.Contains(w.Body.String(), `"conversation": 3`) {
 		t.Error("json lacks conversation")
-	}
-	if strings.Contains(w.Body.String(), "u1@mi.example") || strings.Contains(w.Body.String(), "acct") {
-		t.Error("json leaks acct")
 	}
 
 	if w := e.do("GET", "/s/p-r1?dl=pdf", nil, nil, ck); w.Code != 400 {

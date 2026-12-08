@@ -16,32 +16,24 @@ import (
 const MaxTextRunes = 200
 
 type NormNote struct {
-	ID        string   `json:"id"`
-	CreatedMs int64    `json:"created_ms"`
-	AuthorID  string   `json:"author_id"`
-	Author    string   `json:"author"`
-	IsBot     bool     `json:"is_bot"`
-	Text      string   `json:"text"`
-	HasCW     bool     `json:"has_cw"`
-	CW        string   `json:"cw,omitempty"`
-	Vis       string   `json:"visibility"`
-	FilesAlt  string   `json:"files_alt,omitempty"`
-	Reactions int      `json:"reactions"`
-	Renotes   int      `json:"renotes"`
-	Replies   int      `json:"replies"`
+	ID        string `json:"id"`
+	CreatedMs int64  `json:"created_ms"`
+	AuthorID  string `json:"author_id"`
+	Author    string `json:"author"`
+	IsBot     bool   `json:"is_bot"`
+	Text      string `json:"text"`
+	HasCW     bool   `json:"has_cw"`
+	CW        string `json:"cw,omitempty"`
+	Vis       string `json:"visibility"`
+	FilesAlt  string `json:"files_alt,omitempty"`
+	Reactions int    `json:"reactions"`
+	Renotes   int    `json:"renotes"`
+	Replies   int    `json:"replies"`
+	// RenotedBy lists who renoted/boosted the note into the timeline.
 	RenotedBy []string `json:"renoted_by,omitempty"`
-	// OnlyRenote: the note reached the timeline only as pure renotes (by
-	// RenotedBy), never as a post itself. Renote mutes apply to such notes.
-	OnlyRenote bool `json:"only_renote,omitempty"`
-	// ChannelID is the channel the note was posted to (channel mutes).
-	ChannelID string `json:"channel_id,omitempty"`
-	ReplyID   string `json:"reply_id,omitempty"`
-	URL       string `json:"url"`
-	LowSignal bool   `json:"low_signal"`
-	// Raw is "cw\ntext" before MFM stripping, for word-mute matching on the
-	// summary page (Misskey matches mutedWords against cw + text). Never sent
-	// to the LLM.
-	Raw string `json:"raw,omitempty"`
+	ReplyID   string   `json:"reply_id,omitempty"`
+	URL       string   `json:"url"`
+	LowSignal bool     `json:"low_signal"`
 	// ThreadText is set on the first note of a self-reply thread (the same
 	// author replying to themselves within the run): its text followed by
 	// the texts of the replies merged into it (see MergeThreads), at most
@@ -77,9 +69,6 @@ func (n NormNote) NeedsLocal() bool { return n.Vis == "followers" || n.ThreadPri
 // the summary page then needs the owner's login.
 func (n NormNote) LoginOnly() bool { return n.Vis == "login" }
 
-// MaxRawRunes caps NormNote.Raw (Misskey's own note length limit is 3000).
-const MaxRawRunes = 3000
-
 // Exclusion reasons.
 const (
 	Included        = ""
@@ -112,13 +101,8 @@ func FromNote(c *misskey.Client, n misskey.Note) (NormNote, bool) {
 		renotedBy = []string{n.User.Acct()}
 	}
 	text := ""
-	raw := ""
-	if src.CW != nil {
-		raw = *src.CW
-	}
 	if src.Text != nil {
 		text = mfm.Truncate(mfm.Strip(*src.Text), MaxTextRunes)
-		raw += "\n" + *src.Text
 	}
 	var alts []string
 	for _, f := range src.Files {
@@ -129,27 +113,22 @@ func FromNote(c *misskey.Client, n misskey.Note) (NormNote, bool) {
 		}
 	}
 	nn := NormNote{
-		ID:         src.ID,
-		CreatedMs:  src.CreatedAt.UnixMilli(),
-		AuthorID:   src.UserID,
-		Author:     src.User.Acct(),
-		IsBot:      src.User.IsBot,
-		Text:       text,
-		Vis:        src.Visibility,
-		FilesAlt:   strings.Join(alts, " / "),
-		Reactions:  src.ReactionTotal(),
-		Renotes:    src.RenoteCount,
-		Replies:    src.RepliesCount,
-		RenotedBy:  renotedBy,
-		OnlyRenote: renotedBy != nil,
-		URL:        c.NoteURL(src),
-		Raw:        truncRunes(strings.TrimSpace(raw), MaxRawRunes),
+		ID:        src.ID,
+		CreatedMs: src.CreatedAt.UnixMilli(),
+		AuthorID:  src.UserID,
+		Author:    src.User.Acct(),
+		IsBot:     src.User.IsBot,
+		Text:      text,
+		Vis:       src.Visibility,
+		FilesAlt:  strings.Join(alts, " / "),
+		Reactions: src.ReactionTotal(),
+		Renotes:   src.RenoteCount,
+		Replies:   src.RepliesCount,
+		RenotedBy: renotedBy,
+		URL:       c.NoteURL(src),
 	}
 	if src.ReplyID != nil {
 		nn.ReplyID = *src.ReplyID
-	}
-	if src.ChannelID != nil {
-		nn.ChannelID = *src.ChannelID
 	}
 	if src.CW != nil {
 		nn.HasCW = true
@@ -164,8 +143,7 @@ func FromNote(c *misskey.Client, n misskey.Note) (NormNote, bool) {
 
 // Merge combines two sightings of the same note in one timeline (say, the
 // post itself and a renote of it, or two renotes). The newer copy wins for
-// counts and text; the renoters are united, and OnlyRenote stays true only if
-// both sightings were renotes.
+// counts and text; the renoters are united.
 func Merge(old, cur NormNote) NormNote {
 	out := cur
 	seen := map[string]bool{}
@@ -176,7 +154,6 @@ func Merge(old, cur NormNote) NormNote {
 			out.RenotedBy = append(out.RenotedBy, a)
 		}
 	}
-	out.OnlyRenote = old.OnlyRenote && cur.OnlyRenote
 	out.LowSignal = isLowSignal(out)
 	return out
 }

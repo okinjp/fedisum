@@ -14,24 +14,21 @@ func TestAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	tb, _ := render(t, a)
-	if len(a.Accounts) != 3 {
+	if len(a.Accounts) != 2 {
 		t.Fatalf("accounts:\n%s", tb)
 	}
-	alice, bob, carol := a.Accounts[0], a.Accounts[1], a.Accounts[2]
+	alice, bob := a.Accounts[0], a.Accounts[1]
 	if alice.Acct != "@alice@mi.example" || alice.Tokens != 2 || alice.Devices != 2 || alice.Sessions != 1 || alice.DailyHour == nil || *alice.DailyHour != 7 ||
 		alice.QuotaUsed != 3 || alice.LastState != "mapping" {
 		t.Errorf("alice: %+v", alice)
 	}
-	if bob.API != "mastodon" || bob.QuotaUsed != 0 || bob.LastState != "failed" {
+	if bob.API != "mastodon" || bob.QuotaUsed != 0 || bob.LastState != "queued" {
 		t.Errorf("bob: %+v", bob)
-	}
-	if carol.Kind != "passive" || carol.LastState != "followee_notes" {
-		t.Errorf("carol: %+v", carol)
 	}
 	if a, _ := BuildAccounts(ctx, e, AccountsOptions{Host: "MSTDN.example"}); len(a.Accounts) != 1 {
 		t.Errorf("-host: %+v", a.Accounts)
 	}
-	if a, _ := BuildAccounts(ctx, e, AccountsOptions{Limit: 2}); len(a.Accounts) != 2 || !a.Truncated {
+	if a, _ := BuildAccounts(ctx, e, AccountsOptions{Limit: 1}); len(a.Accounts) != 1 || !a.Truncated {
 		t.Errorf("-limit: %d %v", len(a.Accounts), a.Truncated)
 	}
 }
@@ -47,13 +44,8 @@ func TestAccountShow(t *testing.T) {
 	if len(d.TokenList) != 2 || d.TokenList[0].Label != "Firefox / Android" || len(d.Runs) != 3 || d.QuotaNext == nil {
 		t.Errorf("alice:\n%s", tb)
 	}
-	d, err = BuildAccountDetail(ctx, e, "carol@mi.example")
-	if err != nil {
-		t.Fatal(err)
-	}
-	render(t, d)
-	if d.Kind != "passive" || len(d.Runs) != 1 || d.TokenList != nil {
-		t.Errorf("carol: %+v", d)
+	if _, err := BuildAccountDetail(ctx, e, "carol@mi.example"); err == nil {
+		t.Error("unknown account accepted")
 	}
 	e.Redact, e.RedactKey = true, NewRedactKey(nil)
 	if _, err := BuildAccountDetail(ctx, e, "@nobody@mi.example"); err == nil || strings.Contains(err.Error(), "nobody") {

@@ -266,13 +266,13 @@ func TestSummaryOwnerOnly(t *testing.T) {
 	no := false
 	e.finishedRun("r3", dave.ID, "pub", pipeline.Result{Headline: "PUBLIC", Private: &no})
 	if rec := e.do("GET", "/s/pub", nil, nil); rec.Code != 401 || strings.Contains(rec.Body.String(), "PUBLIC") {
-		t.Errorf("public active page anonymous: %d", rec.Code)
+		t.Errorf("public page anonymous: %d", rec.Code)
 	}
 	if rec := e.do("GET", "/s/pub", nil, nil, ec); rec.Code != 403 {
-		t.Errorf("public active page other user: %d", rec.Code)
+		t.Errorf("public page other user: %d", rec.Code)
 	}
 	if rec := e.do("GET", "/s/pub", nil, nil, dc); rec.Code != 200 || !strings.Contains(rec.Header().Get("Cache-Control"), "no-store") {
-		t.Errorf("public active page owner: %d %q", rec.Code, rec.Header().Get("Cache-Control"))
+		t.Errorf("public page owner: %d %q", rec.Code, rec.Header().Get("Cache-Control"))
 	}
 	if rec := e.do("GET", "/s/pub?dl=md", nil, nil); rec.Code != 401 {
 		t.Errorf("download anonymous: %d", rec.Code)
@@ -282,59 +282,6 @@ func TestSummaryOwnerOnly(t *testing.T) {
 	}
 }
 
-// Stored filters are encrypted; a plaintext copy from before is migrated;
-// a failed refresh falls back to the stored copy, or 502 without one.
-func TestFiltersStorage(t *testing.T) {
-	on := true
-	e := newWebEnv(t, &config.Config{Bot: &config.BotConfig{Host: "bot.example", Passive: &on}})
-	dave, _ := e.login("dave")
-	f, err := e.s.filters(e.ctx, dave)
-	if err != nil || f == nil {
-		t.Fatalf("fetch: %v", err)
-	}
-	a, _ := e.st.GetAccount(e.ctx, dave.ID)
-	if strings.HasPrefix(a.FiltersJSON.String, "{") || strings.Contains(a.FiltersJSON.String, "loud") {
-		t.Errorf("filters stored in plaintext: %q", a.FiltersJSON.String)
-	}
-	// plaintext from an older version: read and re-saved encrypted, fetch time kept
-	plain := f.JSON()
-	_ = e.st.SetFiltersAt(e.ctx, dave.ID, plain, store.Now())
-	a, _ = e.st.GetAccount(e.ctx, dave.ID)
-	calls := e.us.calls["/api/mute/list"]
-	if _, err := e.s.filters(e.ctx, a); err != nil {
-		t.Fatal(err)
-	}
-	b, _ := e.st.GetAccount(e.ctx, dave.ID)
-	if strings.HasPrefix(b.FiltersJSON.String, "{") || b.FiltersMs.Int64 != a.FiltersMs.Int64 || e.us.calls["/api/mute/list"] != calls {
-		t.Errorf("migration: %q ms %d→%d calls %d→%d", b.FiltersJSON.String[:10], a.FiltersMs.Int64, b.FiltersMs.Int64, calls, e.us.calls["/api/mute/list"])
-	}
-	// stale copy + server down: the stored copy is used
-	_, _ = e.st.DB.Exec(`UPDATE accounts SET filters_ms=1 WHERE id=?`, dave.ID)
-	e.us.token = "down"
-	b, _ = e.st.GetAccount(e.ctx, dave.ID)
-	down := &failServer{}
-	e.s.NewClient = func(h, tok string) *misskey.Client { c := misskey.New(down.host(t), tok); c.Scheme = "http"; return c }
-	if _, err := e.s.filters(e.ctx, b); err != nil {
-		t.Errorf("stale fallback: %v", err)
-	}
-	_, _ = e.st.DB.Exec(`UPDATE accounts SET filters_json=NULL WHERE id=?`, dave.ID)
-	b, _ = e.st.GetAccount(e.ctx, dave.ID)
-	if _, err := e.s.filters(e.ctx, b); err == nil || misskey.IsAuthError(err) {
-		t.Errorf("no stored copy: %v", err)
-	}
-}
-
-// failServer answers 503 to everything.
-type failServer struct{ srv *httptest.Server }
-
-func (f *failServer) host(t *testing.T) string {
-	if f.srv == nil {
-		f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(503) }))
-		t.Cleanup(f.srv.Close)
-	}
-	return strings.TrimPrefix(f.srv.URL, "http://")
-}
-
 func TestErrLabel(t *testing.T) {
 	for in, want := range map[string]string{
 		"":                                      "",
@@ -342,8 +289,6 @@ func TestErrLabel(t *testing.T) {
 		"misskey rate limited":                  "混雑",
 		"user token rejected by server":         "ログインし直して",
 		"bot token rejected by server":          "運営者",
-		"following hidden":                      "フォロー一覧",
-		"no visible followees":                  "見えるフォロー",
 		"map chunk 1: llm: p: http 500 (x) zzz": "一時的なエラー",
 	} {
 		if got := errLabel(in); !strings.Contains(got, want) || (want == "" && got != "") {

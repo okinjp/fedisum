@@ -160,11 +160,9 @@ func TestMisskey5xxRetried(t *testing.T) {
 // Runs that can never proceed fail at once (errSetup).
 func TestSetupErrors(t *testing.T) {
 	e := newEnv(t, envOpt{noBot: true})
-	pu, _ := e.st.UpsertPassiveUser(e.ctx, store.PassiveUser{ID: "p1", Host: e.host, Username: "bob", BotUserID: "b1"})
-	_ = e.st.CreateRun(e.ctx, store.Run{ID: "nobot", AccountID: pu.ID, Mode: store.ModePassive, TriggerKind: "bot", OwnerKey: "a"})
 	_, _ = e.st.DB.Exec(`UPDATE accounts SET token_enc='garbage' WHERE id=?`, e.accID)
 	_ = e.st.CreateRun(e.ctx, store.Run{ID: "badtok", AccountID: e.accID, OwnerKey: "c"})
-	for id, want := range map[string]string{"nobot": "needs bot mode", "badtok": "decrypt"} {
+	for id, want := range map[string]string{"badtok": "decrypt"} {
 		r := e.drive(id, false)
 		if r.State != store.StateFailed || !strings.Contains(r.Error.String, want) {
 			t.Errorf("%s: %s %q", id, r.State, r.Error.String)
@@ -172,11 +170,10 @@ func TestSetupErrors(t *testing.T) {
 	}
 	e.eng.Bot = misskey.New(e.host, "bottok")
 	e.eng.Bot.Scheme = "http"
-	_ = e.st.CreateRun(e.ctx, store.Run{ID: "gone", AccountID: "no-such-passive", Mode: store.ModePassive, TriggerKind: "bot", OwnerKey: "b"})
 	// a run whose owner is gone (deleted while the run was created) is
 	// deleted, and nobody is told
 	_ = e.st.CreateRun(e.ctx, store.Run{ID: "gone2", AccountID: "no-such-account", TriggerKind: "bot", OwnerKey: "d"})
-	for _, id := range []string{"gone", "gone2"} {
+	for _, id := range []string{"gone2"} {
 		if r := e.drive(id, false); r != nil {
 			t.Errorf("%s: kept as %s %q", id, r.State, r.Error.String)
 		}
@@ -703,9 +700,6 @@ func TestPeriodsAndLimits(t *testing.T) {
 	a.LastUntilMs.Int64, a.LastUntilMs.Valid = now+1000, true
 	if p := pipeline.ActivePeriod(a, lim, 0, now); p.Since >= p.Until {
 		t.Errorf("empty window: %+v", p)
-	}
-	if p := (pipeline.Period{Since: 0, Until: 3600_000, Kind: store.PeriodPassive}); p.Label() != "直近1時間" {
-		t.Errorf("passive label %q", p.Label())
 	}
 	msg := pipeline.LimitMessage(&store.LimitError{NextMs: now + 3600_000, Limit: 3})
 	if !strings.Contains(msg, "24時間に3回") || !strings.Contains(msg, "次は") {

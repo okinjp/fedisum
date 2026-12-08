@@ -11,57 +11,16 @@ import (
 	"gitlab.com/okin-jp-group/fedisum/internal/fedi"
 	"gitlab.com/okin-jp-group/fedisum/internal/fedi/mdreader"
 	"gitlab.com/okin-jp-group/fedisum/internal/fedi/mkreader"
-	"gitlab.com/okin-jp-group/fedisum/internal/mute"
-	"gitlab.com/okin-jp-group/fedisum/internal/norm"
 	"gitlab.com/okin-jp-group/fedisum/internal/store"
 )
 
-// Source is where a run's notes come from and how its result is delivered.
-// Fetch steps are source-specific; everything between them (screening,
-// chunking, map, reduce, finish) is shared by all sources.
+// htlSource is a run's source: the account's own home timeline, read with
+// the account's token. Fetch steps are its own; everything between them
+// (screening, chunking, map, reduce, finish) is shared:
 //
-//	active  (htlSource):    queued → fetching → mentions → screening → …
-//	passive (followSource): queued → following → followee_notes → screening → …
-type Source interface {
-	Mode() string
-	// Reader is what the notes were read with; screening looks authors up
-	// through it.
-	Reader() fedi.Reader
-	// CacheHost is the server user ids belong to (author_cache namespace).
-	CacheHost() string
-	// Owner labels the result: "@user@host".
-	Owner() string
-	// FirstState is where a queued run goes.
-	FirstState() string
-	// Lang decides the summary language ("ja" / "en") when the run starts.
-	Lang(ctx context.Context) (string, error)
-	// Fetch runs one step if r.State is one of this source's fetch states.
-	Fetch(ctx context.Context, r *store.Run) (handled bool, err error)
-	// Policy adjusts the operator's visibility policy for this source.
-	Policy(base norm.Policy) norm.Policy
-	// Deliver sends the finished summary; link is its /s/{public_id} page.
-	Deliver(ctx context.Context, r *store.Run, res *Result, link string) error
-}
+//	queued → fetching → mentions → screening → …
 
-// coverageSource is implemented by sources whose result records coverage.
-type coverageSource interface {
-	Coverage(ctx context.Context, r *store.Run) (*Coverage, error)
-}
-
-// Coverage tells how much of the requester's timeline a passive run saw.
-type Coverage struct {
-	FollowingCount int  `json:"following_count"` // as the bot's server reports it; -1 unknown
-	Followees      int  `json:"followees"`       // listed by users/following (capped)
-	Local          int  `json:"local"`           // on the bot's server
-	Remote         int  `json:"remote"`          // only notes that reached the bot's server
-	Fetched        int  `json:"fetched"`         // followees whose notes were read
-	Skipped        int  `json:"skipped"`         // bot / #nobot followees, not read
-	Errors         int  `json:"errors"`          // users/notes refused (suspended etc.)
-	Truncated      bool `json:"truncated"`       // max_following reached
-	MaxFollowing   int  `json:"max_following"`
-}
-
-// errSetup marks runs that can never proceed (bad token, bot mode off).
+// errSetup marks runs that can never proceed (bad token).
 var errSetup = errors.New("run setup")
 
 // errOwnerGone: the run's owner was deleted (unregistered) while the run
@@ -70,20 +29,9 @@ var errOwnerGone = errors.New("run owner deleted")
 
 func setupErr(msg string) error { return fmt.Errorf("%w: %s", errSetup, msg) }
 
-func (e *Engine) source(ctx context.Context, r *store.Run) (Source, error) {
-	if r.Mode == store.ModePassive {
-		if e.Bot == nil {
-			return nil, setupErr("passive run needs bot mode")
-		}
-		u, err := e.Store.GetPassiveUser(ctx, r.AccountID)
-		if errors.Is(err, store.ErrNotFound) {
-			return nil, errOwnerGone
-		}
-		if err != nil {
-			return nil, err
-		}
-		return &followSource{e: e, u: u, c: e.Bot}, nil
-	}
+// source builds the run's htlSource: the account and the token that last
+// worked (one per device, store.BestToken).
+func (e *Engine) source(ctx context.Context, r *store.Run) (*htlSource, error) {
 	acc, err := e.Store.GetAccount(ctx, r.AccountID)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, errOwnerGone
@@ -91,7 +39,6 @@ func (e *Engine) source(ctx context.Context, r *store.Run) (Source, error) {
 	if err != nil {
 		return nil, err
 	}
-	// the token that last worked (one per device, store.BestToken)
 	tk, err := e.Store.BestToken(ctx, acc.ID)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, errOwnerGone
@@ -115,8 +62,6 @@ func (e *Engine) source(ctx context.Context, r *store.Run) (Source, error) {
 	return nil, setupErr("unknown api " + acc.API)
 }
 
-// ---- active: the user's own home timeline ----
-
 type htlSource struct {
 	e    *Engine
 	acc  *store.Account
@@ -125,12 +70,9 @@ type htlSource struct {
 	hash string              // its store.TokenHash
 }
 
-func (s *htlSource) Mode() string                        { return store.ModeActive }
-func (s *htlSource) Reader() fedi.Reader                 { return s.c }
-func (s *htlSource) CacheHost() string                   { return s.acc.Host }
-func (s *htlSource) Owner() string                       { return "@" + s.acc.Username + "@" + s.acc.Host }
-func (s *htlSource) FirstState() string                  { return store.StateFetching }
-func (s *htlSource) Policy(base norm.Policy) norm.Policy { return base }
+func (s *htlSource) Reader() fedi.Reader { return s.c }
+func (s *htlSource) CacheHost() string   { return s.acc.Host }
+func (s *htlSource) Owner() string       { return "@" + s.acc.Username + "@" + s.acc.Host }
 
 // Lang follows the user's own language setting (Misskey i.lang,
 // Mastodon source.language).
@@ -171,10 +113,6 @@ func (s *htlSource) Deliver(ctx context.Context, r *store.Run, res *Result, link
 }
 
 // ---- helpers shared with web and bot ----
-
-// canonAcct turns "@user" / "@user@host" seen from server local into
-// "user@host" (lowercase).
-func canonAcct(author, local string) string { return mute.Canon(author, local) }
 
 // RegisterURL is the login/registration link for a user of host. next (a
 // "/s/{id}" path) is where the browser goes after logging in.

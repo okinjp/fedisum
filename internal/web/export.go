@@ -12,10 +12,8 @@ import (
 )
 
 // Downloads of a summary page (GET /s/{pid}?dl=md|json). They go through
-// the same access checks as the page and are built from the same view, so
-// a passive summary leaves out exactly the notes the page hides (the
-// viewer's mutes and blocks). Only what the page shows is exported: no
-// accts used for mute matching, no renote / channel data.
+// the same access checks as the page and are built from the same view. Only
+// what the page shows is exported.
 
 // exportFormats maps ?dl= to the file extension and content type.
 var exportFormats = map[string][2]string{
@@ -50,7 +48,6 @@ type exportNotable struct {
 type exportDoc struct {
 	Version   int             `json:"version"`
 	Account   string          `json:"account"`
-	Passive   bool            `json:"passive,omitempty"`
 	Since     string          `json:"since"`
 	Until     string          `json:"until"`
 	Made      string          `json:"made"`
@@ -58,10 +55,9 @@ type exportDoc struct {
 	Headline  string          `json:"headline"`
 	Topics    []exportTopic   `json:"topics"`
 	Notable   []exportNotable `json:"notable"`
-	Mentions  []exportNote    `json:"mentions,omitempty"` // absent for passive summaries (not read)
+	Mentions  []exportNote    `json:"mentions,omitempty"`
 	Fetched   int             `json:"fetched"`
 	Summarize int             `json:"summarized"`
-	Hidden    int             `json:"hidden_notes,omitempty"` // passive: hidden by the viewer's mutes
 	// FeedFrom: the home timeline held nothing older than this (the
 	// period's earlier part is missing); absent when it reached the start.
 	FeedFrom string `json:"feed_from,omitempty"`
@@ -74,10 +70,10 @@ func exNote(n pipeline.NoteRef) exportNote {
 func rfc(ms int64) string { return time.UnixMilli(ms).In(time.Local).Format(time.RFC3339) }
 
 func buildExport(v *summaryView) exportDoc {
-	d := exportDoc{Version: ExportVersion, Account: v.Account, Passive: v.Passive,
+	d := exportDoc{Version: ExportVersion, Account: v.Account,
 		Since: rfc(v.Period.SinceMs), Until: rfc(v.Period.UntilMs), Made: rfc(v.MadeMs), Expires: rfc(v.ExpiresMs),
 		Headline: v.Headline, Topics: []exportTopic{}, Notable: []exportNotable{},
-		Fetched: v.Stats.Fetched, Summarize: v.Stats.Summarized, Hidden: v.HiddenNotes}
+		Fetched: v.Stats.Fetched, Summarize: v.Stats.Summarized}
 	if v.Stats.FeedFromMs > 0 {
 		d.FeedFrom = rfc(v.Stats.FeedFromMs)
 	}
@@ -91,11 +87,9 @@ func buildExport(v *summaryView) exportDoc {
 	for _, n := range v.Notable {
 		d.Notable = append(d.Notable, exportNotable{Note: exNote(n.Note), Reason: n.Reason})
 	}
-	if !v.Passive {
-		d.Mentions = []exportNote{}
-		for _, n := range v.Mentions {
-			d.Mentions = append(d.Mentions, exNote(n))
-		}
+	d.Mentions = []exportNote{}
+	for _, n := range v.Mentions {
+		d.Mentions = append(d.Mentions, exNote(n))
 	}
 	return d
 }
@@ -169,16 +163,14 @@ func renderMarkdown(d exportDoc) string {
 			b.WriteString(" — " + mdLLM(n.Reason) + "\n")
 		}
 	}
-	if !d.Passive {
-		fmt.Fprintf(&b, "\n## あなた宛てのメンション(%d件)\n\n", len(d.Mentions))
-		if len(d.Mentions) == 0 {
-			b.WriteString("ありません\n")
-		}
-		for _, n := range d.Mentions {
-			b.WriteString("- ")
-			mdNote(&b, n)
-			b.WriteString("\n")
-		}
+	fmt.Fprintf(&b, "\n## あなた宛てのメンション(%d件)\n\n", len(d.Mentions))
+	if len(d.Mentions) == 0 {
+		b.WriteString("ありません\n")
+	}
+	for _, n := range d.Mentions {
+		b.WriteString("- ")
+		mdNote(&b, n)
+		b.WriteString("\n")
 	}
 	return b.String()
 }

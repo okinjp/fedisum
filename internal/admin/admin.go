@@ -196,11 +196,11 @@ func (e *Env) owners(ctx context.Context) *owners {
 }
 
 func (o *owners) name(r *store.RunInfo) string {
-	k := r.Mode + "/" + r.AccountID
+	k := r.AccountID
 	if v, ok := o.cache[k]; ok {
 		return v
 	}
-	host, user, err := o.e.Store.OwnerName(o.ctx, r.AccountID, r.Mode == store.ModePassive)
+	host, user, err := o.e.Store.OwnerName(o.ctx, r.AccountID)
 	v := o.e.Acct(host, user)
 	if err != nil {
 		v = "(deleted)"
@@ -209,13 +209,8 @@ func (o *owners) name(r *store.RunInfo) string {
 	return v
 }
 
-// runKind is web / bot / daily, or passive for a follow-graph run.
-func runKind(r *store.RunInfo) string {
-	if r.Mode == store.ModePassive {
-		return "passive"
-	}
-	return r.Trigger
-}
+// runKind is web / bot / daily.
+func runKind(r *store.RunInfo) string { return r.Trigger }
 
 // isUnfinished reports a run that has not ended.
 func isUnfinished(state string) bool { return state != store.StateDone && state != store.StateFailed }

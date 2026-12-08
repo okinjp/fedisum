@@ -50,13 +50,13 @@
 {{if .Recent}}<div class="card">
 <h2>これまでのまとめ</h2>
 <ul class="recent">{{range .Recent}}
-<li>{{if .Daily}}<span class="tag daily">毎日</span>{{else}}<span class="tag">手動</span>{{end}} <a href="{{.URL}}">{{ms .SinceMs}} 〜 {{ms .UntilMs}}</a>{{if .Passive}} <span class="muted">(簡易)</span>{{end}}<br><span class="muted">{{.Headline}}</span></li>{{end}}
+<li>{{if .Daily}}<span class="tag daily">毎日</span>{{else}}<span class="tag">手動</span>{{end}} <a href="{{.URL}}">{{ms .SinceMs}} 〜 {{ms .UntilMs}}</a><br><span class="muted">{{.Headline}}</span></li>{{end}}
 </ul>
 </div>{{end}}
 </div>
 <div class="card">
 <h2>登録の解除</h2>
-<p class="muted">アクセストークン・ミュート設定・まとめ・実行中のまとめをすぐに削除し、あなたのサーバーでもアクセストークンを取り消します。bot から届いたダイレクト投稿はあなたのサーバー側に残るので、不要ならご自身で削除してください。取り消しに対応していないサーバーもあるので、トークンはサーバーの設定(Misskey は「設定 → API」、Mastodon 系は「認証済みアプリ」)からも確認・取り消しできます。</p>
+<p class="muted">アクセストークン・まとめ・実行中のまとめをすぐに削除し、あなたのサーバーでもアクセストークンを取り消します。bot から届いたダイレクト投稿はあなたのサーバー側に残るので、不要ならご自身で削除してください。取り消しに対応していないサーバーもあるので、トークンはサーバーの設定(Misskey は「設定 → API」、Mastodon 系は「認証済みアプリ」)からも確認・取り消しできます。</p>
 <form method="post" action="/unregister">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <button class="danger"{{if frozen}} disabled{{end}}>登録を解除してデータを削除</button>
@@ -75,7 +75,7 @@
 {{if .Next}}<input type="hidden" name="next" value="{{.Next}}">{{end}}
 <button class="pri"{{if frozen}} disabled{{end}}>ログイン</button>
 </form>
-<p class="muted">{{if .Passive}}求める権限は読み取りだけです。Misskey では「アカウントの情報を見る」「ミュートを見る」「ブロックを見る」「チャンネルを見る」、Mastodon 系ではアカウント・投稿・通知・フィルターの読み取りです。{{else}}求める権限は読み取りだけです。{{end}}投稿や書き込みはしません。</p>
+<p class="muted">求める権限は読み取りだけです。投稿や書き込みはしません。</p>
 </div>
 {{end}}
 {{template "foot"}}

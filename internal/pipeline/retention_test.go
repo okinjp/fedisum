@@ -80,14 +80,14 @@ func TestResultKeepsOnlyExcerpts(t *testing.T) {
 			t.Errorf("%s missing from the result", id)
 			continue
 		}
-		if n.Excerpt != w.excerpt || n.CW != w.cw || n.URL == "" || n.Acct == "" {
+		if n.Excerpt != w.excerpt || n.CW != w.cw || n.URL == "" {
 			t.Errorf("%s: %+v, want excerpt %q cw %v", id, n, w.excerpt, w.cw)
 		}
 		if utf8.RuneCountInString(n.Excerpt) > 21 {
 			t.Errorf("%s: excerpt too long: %q", id, n.Excerpt)
 		}
 	}
-	for _, tb := range []string{"run_notes", "run_chunks", "run_followees"} {
+	for _, tb := range []string{"run_notes", "run_chunks"} {
 		var c int
 		_ = e.st.DB.QueryRow(`SELECT COUNT(*) FROM ` + tb).Scan(&c)
 		if c != 0 {
@@ -151,7 +151,7 @@ func TestMigrateResults(t *testing.T) {
 		_ = e.st.Finish(e.ctx, id, "p"+id, "{}", js)
 		_ = e.st.Advance(e.ctx, id, store.StateDone, nil, 0)
 	}
-	mk("passive", `{"run_id":"passive","mode":"passive","headline":"h","topics":[{"title":"t","summary":"s","importance":3,
+	mk("old", `{"run_id":"old","mode":"passive","headline":"h","topics":[{"title":"t","summary":"s","importance":3,
 	  "notes":[{"id":"x1","url":"https://h/notes/x1","author":"@a","acct":"a@h","match":"CWTEXT\nSECRETBODY `+strings.Repeat("z", 500)+`","renoted_by":["b@h"],"channel":"c1"}]}],
 	  "notable":[{"note":{"id":"x1","url":"https://h/notes/x1","author":"@a","acct":"a@h","match":"SECRETBODY"},"reason":"r"}],"mentions":[]}`)
 	mk("active", `{"run_id":"active","headline":"h","topics":[],"notable":null,
@@ -169,7 +169,7 @@ func TestMigrateResults(t *testing.T) {
 		r, _ := e.st.GetRun(e.ctx, id)
 		return r
 	}
-	for _, id := range []string{"passive", "active"} {
+	for _, id := range []string{"old", "active"} {
 		raw := get(id).ResultJSON.String
 		for _, s := range []string{"SECRETBODY", "CWTEXT", "MTAIL", `"match"`, `"text"`, `"id":"x1"`, "@alice"} {
 			if strings.Contains(raw, s) {
@@ -178,10 +178,15 @@ func TestMigrateResults(t *testing.T) {
 		}
 	}
 	var p pipeline.Result
-	_ = json.Unmarshal([]byte(get("passive").ResultJSON.String), &p)
+	_ = json.Unmarshal([]byte(get("old").ResultJSON.String), &p)
 	n := p.Topics[0].Notes[0]
-	if p.Version != 2 || n.URL != "https://h/notes/x1" || n.Acct != "a@h" || n.Channel != "c1" || len(n.RenotedBy) != 1 || n.Excerpt != "" || p.Notable[0].Note.URL == "" {
-		t.Errorf("passive: %+v", p)
+	if p.Version != 2 || n.URL != "https://h/notes/x1" || n.Excerpt != "" || p.Notable[0].Note.URL == "" {
+		t.Errorf("old: %+v", p)
+	}
+	for _, s := range []string{`"mode"`, `"acct"`, `"channel"`, `"renoted_by"`} {
+		if strings.Contains(get("old").ResultJSON.String, s) {
+			t.Errorf("old keeps %s: %s", s, get("old").ResultJSON.String)
+		}
 	}
 	var a pipeline.Result
 	_ = json.Unmarshal([]byte(get("active").ResultJSON.String), &a)

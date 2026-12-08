@@ -1,5 +1,7 @@
 # passive モードと followingVisibility の扱い（設計検討）
 
+> **2026-12-08: passive モード自体を廃止したため、この設計は歴史として残す。** Cheripia が `followingVisibility` を強制していないという実測（第5節）は、fedisum の外でも意味があるので消さない。
+
 2026-12-06 検討。土台は main（`ffeff3b`）。
 
 **決定と実装（2026-12-06）**: おきが「設定値を尊重する」と決定し、

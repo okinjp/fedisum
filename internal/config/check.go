@@ -114,6 +114,9 @@ var legacyKeys = map[string]string{
 	"retention.keep_raw_days": "retention.keep_raw_days was removed (intermediate data is deleted when a run ends); the value is ignored",
 	"providers[].rpd":         "providers rpd was removed (daily quotas are learned from 429 responses); the value is ignored",
 	"providers[].tpd":         "providers tpd was removed (daily quotas are learned from 429 responses); the value is ignored",
+	"bot.passive":             "bot.passive was removed (passive mode is gone); the value is ignored",
+	"bot.max_following":       "bot.max_following was removed (passive mode is gone); the value is ignored",
+	"bot.passive_lang":        "bot.passive_lang was removed (passive mode is gone); the value is ignored",
 }
 
 // jsonNode is a parsed JSON value that keeps object key order and

@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -27,16 +26,13 @@ func intermediate(t *testing.T, s *Store, runID string) error {
 	if err := s.PutNotes(ctx, runID, []RunNote{{NoteID: "n", Kind: "tl", CreatedMs: 1, AuthorID: "a", NormJSON: `{"text":"本文"}`}}); err != nil {
 		return err
 	}
-	if err := s.PutChunks(ctx, runID, []Chunk{{Idx: 0, NoteIDs: `["n"]`}}); err != nil {
-		return err
-	}
-	return s.PutFollowees(ctx, runID, []Followee{{UserID: "f", Acct: "@f", IsLocal: true}})
+	return s.PutChunks(ctx, runID, []Chunk{{Idx: 0, NoteIDs: `["n"]`}})
 }
 
 func orphanRows(t *testing.T, s *Store) int {
 	t.Helper()
 	n := 0
-	for _, tb := range []string{"run_notes", "run_chunks", "run_followees"} {
+	for _, tb := range []string{"run_notes", "run_chunks"} {
 		n += count(t, s, `SELECT COUNT(*) FROM `+tb+` WHERE run_id NOT IN (SELECT id FROM runs)`)
 	}
 	return n
@@ -65,7 +61,7 @@ func TestIntermediateDeletedWhenRunEnds(t *testing.T) {
 	if failed, err := s.Fail(ctx, "f", "x", 0, 1); err != nil || !failed {
 		t.Fatal(failed, err)
 	}
-	for _, tb := range []string{"run_notes", "run_chunks", "run_followees"} {
+	for _, tb := range []string{"run_notes", "run_chunks"} {
 		if n := count(t, s, `SELECT COUNT(*) FROM `+tb+` WHERE run_id IN ('d','f')`); n != 0 {
 			t.Errorf("%s of finished runs: %d", tb, n)
 		}
@@ -87,35 +83,29 @@ func TestIntermediateDeletedWhenRunEnds(t *testing.T) {
 			t.Errorf("%s: write accepted: %v", id, err)
 		}
 	}
-	if _, _, err := s.PutFolloweesUpTo(ctx, "nosuch", []Followee{{UserID: "g", Acct: "@g"}}, 5); !errors.Is(err, ErrRunGone) {
-		t.Errorf("followees: %v", err)
-	}
 	if n := orphanRows(t, s); n != 0 {
 		t.Errorf("orphans: %d", n)
 	}
 }
 
 // Cleanup: results expire after Result (the run row stays, body-less), run
-// rows after RunMeta, passive users with no run left, orphans, sessions.
+// rows after RunMeta, orphans, sessions.
 func TestCleanupRetention(t *testing.T) {
 	ctx := context.Background()
 	s, _ := openTest(t)
 	addAccount(t, s, "acc", "h.example", "alice")
-	pu, _ := s.UpsertPassiveUser(ctx, PassiveUser{ID: "p-old", Host: "h.example", Username: "bob", BotUserID: "b-old"})
-	pu2, _ := s.UpsertPassiveUser(ctx, PassiveUser{ID: "p-new", Host: "h.example", Username: "carol", BotUserID: "b-new"})
 	now := Now()
-	mk := func(id, owner, mode string, finishedAgo int64) {
-		_ = s.CreateRun(ctx, Run{ID: id, AccountID: owner, Mode: mode})
+	mk := func(id, owner string, finishedAgo int64) {
+		_ = s.CreateRun(ctx, Run{ID: id, AccountID: owner})
 		_ = s.Finish(ctx, id, "pub-"+id, `{"fetched":3}`, `{"version":2,"headline":"h"}`)
 		_ = s.Advance(ctx, id, StateDone, nil, 0)
 		_, _ = s.DB.Exec(`UPDATE runs SET finished_ms=?, error='e' WHERE id=?`, now-finishedAgo, id)
 	}
-	mk("fresh", "acc", ModeActive, 1*day)
-	mk("week", "acc", ModeActive, 8*day)
-	mk("month", "acc", ModeActive, 31*day)
-	mk("pold", pu.ID, ModePassive, 31*day)
-	mk("pnew", pu2.ID, ModePassive, 8*day)
-	_, _ = s.DB.Exec(`UPDATE passive_users SET created_ms=? WHERE id IN ('p-old','p-new')`, now-40*day)
+	mk("fresh", "acc", 1*day)
+	mk("week", "acc", 8*day)
+	mk("month", "acc", 31*day)
+	mk("month2", "acc", 31*day)
+	mk("week2", "acc", 8*day)
 	// an unfinished run younger than MaxRun is not touched (however long
 	// since its last update)
 	_ = s.CreateRun(ctx, Run{ID: "open", AccountID: "acc"})
@@ -125,7 +115,6 @@ func TestCleanupRetention(t *testing.T) {
 	// sessions expired or of a deleted account
 	_, _ = s.DB.Exec(`INSERT INTO run_notes(run_id,note_id,kind,created_ms,author_id,norm_json) VALUES('ghost','n','tl',1,'a','{}')`)
 	_, _ = s.DB.Exec(`INSERT INTO run_chunks(run_id,idx,note_ids,state) VALUES('ghost',0,'[]','pending')`)
-	_, _ = s.DB.Exec(`INSERT INTO run_followees(run_id,user_id,acct,is_local,state,notes) VALUES('ghost','u','@u',1,'pending',0)`)
 	_ = s.CreateRun(ctx, Run{ID: "ownerless", AccountID: "deleted-acc"})
 	_ = s.CreateWebSession(ctx, "live", "acc", time.Hour)
 	_ = s.CreateWebSession(ctx, "gone-acc", "deleted-acc", time.Hour)
@@ -143,24 +132,18 @@ func TestCleanupRetention(t *testing.T) {
 	if r, _ := s.GetRun(ctx, "fresh"); !r.ResultJSON.Valid || r.ResultExpired() {
 		t.Error("fresh result expired")
 	}
-	// week / pnew: result and error gone, record (state, period, counts, owner, page id) kept
-	for _, id := range []string{"week", "pnew"} {
+	// week / week2: result and error gone, record (state, period, counts, owner, page id) kept
+	for _, id := range []string{"week", "week2"} {
 		r, err := s.GetRun(ctx, id)
 		if err != nil || r.ResultJSON.Valid || r.Error.Valid || !r.ResultExpired() || r.StatsJSON.String != `{"fetched":3}` || r.PublicID.String != "pub-"+id {
 			t.Errorf("%s: %v %+v", id, err, r)
 		}
 	}
-	// month / pold: deleted; pold's requester has no run left and goes too
-	for _, id := range []string{"month", "pold", "ownerless"} {
+	// month / month2: deleted
+	for _, id := range []string{"month", "month2", "ownerless"} {
 		if _, err := s.GetRun(ctx, id); !errors.Is(err, ErrNotFound) {
 			t.Errorf("%s kept: %v", id, err)
 		}
-	}
-	if _, err := s.GetPassiveUser(ctx, "p-old"); !errors.Is(err, ErrNotFound) {
-		t.Error("passive user without runs kept")
-	}
-	if _, err := s.GetPassiveUser(ctx, "p-new"); err != nil {
-		t.Error("passive user with a run deleted")
 	}
 	if r, err := s.GetRun(ctx, "open"); err != nil || r.State != StateQueued {
 		t.Errorf("unfinished run touched: %v", err)
@@ -179,7 +162,7 @@ func TestCleanupRetention(t *testing.T) {
 			t.Errorf("%s: %d want %d", tb, n, want)
 		}
 	}
-	if cs.ResultsExpired != 2 || cs.RunsDeleted != 3 || cs.PassiveUsers != 1 || cs.Orphans < 5 {
+	if cs.ResultsExpired != 2 || cs.RunsDeleted != 3 || cs.Orphans < 4 {
 		t.Errorf("stats %+v", cs)
 	}
 	// idempotent; zero retention takes the defaults (7 / 30 days)
@@ -196,7 +179,7 @@ func TestCleanupRetention(t *testing.T) {
 // all its runs (unfinished included) with their intermediate data; a
 // worker that writes afterwards gets ErrRunGone and leaves nothing behind.
 // The daily-cap records stay.
-func TestDeleteAccountAndPassiveNoOrphans(t *testing.T) {
+func TestDeleteAccountNoOrphans(t *testing.T) {
 	ctx := context.Background()
 	s, _ := openTest(t)
 	addAccount(t, s, "acc", "h.example", "Alice")
@@ -243,31 +226,6 @@ func TestDeleteAccountAndPassiveNoOrphans(t *testing.T) {
 		t.Error("daily-cap record deleted (the cap must not reset)")
 	}
 
-	// passive: by bot id and by host/username (web unregister)
-	for i, del := range []func() (bool, error){
-		func() (bool, error) { return s.DeletePassiveUser(ctx, "b1") },
-		func() (bool, error) { return s.DeletePassiveUserByAcct(ctx, "H.Example", "BOB") },
-	} {
-		pu, _ := s.UpsertPassiveUser(ctx, PassiveUser{ID: "p1", Host: "h.example", Username: "bob", BotUserID: "b1", FollowingCount: sql.NullInt64{}})
-		_ = s.CreateRun(ctx, Run{ID: "prun", AccountID: pu.ID, Mode: ModePassive})
-		_ = intermediate(t, s, "prun")
-		had, err := del()
-		if err != nil || !had {
-			t.Fatalf("#%d: %v %v", i, had, err)
-		}
-		if err := intermediate(t, s, "prun"); !errors.Is(err, ErrRunGone) {
-			t.Errorf("#%d: write after delete: %v", i, err)
-		}
-		if _, err := s.GetRun(ctx, "prun"); !errors.Is(err, ErrNotFound) {
-			t.Errorf("#%d: run kept", i)
-		}
-		if n := orphanRows(t, s); n != 0 {
-			t.Errorf("#%d: orphans %d", i, n)
-		}
-	}
-	if had, err := s.DeletePassiveUserByAcct(ctx, "h.example", "nobody"); had || err != nil {
-		t.Errorf("unknown passive user: %v %v", had, err)
-	}
 	if err := s.DeleteRun(ctx, "others"); err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +293,7 @@ func TestExpireRuns(t *testing.T) {
 	if n := count(t, s, `SELECT COUNT(*) FROM runs WHERE id='old' AND active_key IS NULL`); n != 1 {
 		t.Error("active_key kept")
 	}
-	for _, tb := range []string{"run_notes", "run_chunks", "run_followees"} {
+	for _, tb := range []string{"run_notes", "run_chunks"} {
 		if n := count(t, s, `SELECT COUNT(*) FROM `+tb+` WHERE run_id='old'`); n != 0 {
 			t.Errorf("%s kept %d rows", tb, n)
 		}

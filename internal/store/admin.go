@@ -18,8 +18,8 @@ import (
 // indexes the schema has (runs by state, finished_ms and account_id;
 // run_quota by created_ms and owner_key) rather than scanning the runs
 // table, and none reads a note's text, a summary or a token value. The
-// tables they read whole (accounts, account_tokens, passive_users,
-// oauth_apps, token_revocations, bot_seen, web_sessions) are bounded by
+// tables they read whole (accounts, account_tokens, oauth_apps,
+// token_revocations, bot_seen, web_sessions) are bounded by
 // the number of users and by retention.
 
 // OpenReadOnly opens the SQLite database at path for reading only: the
@@ -132,7 +132,7 @@ func (d Dialect) approxRowsArgs(table string) []any {
 }
 
 // StatusTables are the tables fedisum status sizes.
-var StatusTables = []string{"accounts", "account_tokens", "passive_users", "runs", "run_notes", "run_chunks", "run_quota", "bot_seen", "web_sessions", "token_revocations"}
+var StatusTables = []string{"accounts", "account_tokens", "runs", "run_notes", "run_chunks", "run_quota", "bot_seen", "web_sessions", "token_revocations"}
 
 func isSchemaTable(t string) bool {
 	for _, x := range exportTables {
@@ -147,32 +147,32 @@ func isSchemaTable(t string) bool {
 // ---- runs ----
 
 // unfinishedStates are the states of a run that has not ended.
-var unfinishedStates = []string{StateQueued, StateFetching, StateFollowing, StateFolloweeNotes, StateMentions,
+var unfinishedStates = []string{StateQueued, StateFetching, StateMentions,
 	StateScreening, StateChunking, StateMapping, StateReducing, StateDelivering}
 
 // RunInfo is a run as the admin commands show it: its bookkeeping only (no
 // summary, no notes; Stats is the counts of stats_json).
 type RunInfo struct {
-	ID, AccountID, Mode, Trigger, State string
-	Attempts                            int
-	Error                               string
-	CreatedMs, UpdatedMs, NextMs        int64
-	FinishedMs, LeaseUntil              int64
-	SinceMs, UntilMs                    int64
-	DMState, Notice, Lang, PeriodKind   string
-	OwnerKey                            string
-	StatsJSON                           string
-	FeedShort, HasResult                bool
+	ID, AccountID, Trigger, State     string
+	Attempts                          int
+	Error                             string
+	CreatedMs, UpdatedMs, NextMs      int64
+	FinishedMs, LeaseUntil            int64
+	SinceMs, UntilMs                  int64
+	DMState, Notice, Lang, PeriodKind string
+	OwnerKey                          string
+	StatsJSON                         string
+	FeedShort, HasResult              bool
 }
 
-const runInfoCols = `id,account_id,mode,trigger_kind,state,attempts,error,created_ms,updated_ms,next_ms,finished_ms,lease_until,since_ms,until_ms,dm_state,notice,lang,period_kind,owner_key,stats_json,feed_short,CASE WHEN result_json IS NULL THEN 0 ELSE 1 END`
+const runInfoCols = `id,account_id,trigger_kind,state,attempts,error,created_ms,updated_ms,next_ms,finished_ms,lease_until,since_ms,until_ms,dm_state,notice,lang,period_kind,owner_key,stats_json,feed_short,CASE WHEN result_json IS NULL THEN 0 ELSE 1 END`
 
 func scanRunInfo(sc interface{ Scan(...any) error }) (*RunInfo, error) {
 	var r RunInfo
 	var errS, dm, notice, lang, pk, owner, stats sql.NullString
 	var fin, lease sql.NullInt64
 	var short, has int
-	if err := sc.Scan(&r.ID, &r.AccountID, &r.Mode, &r.Trigger, &r.State, &r.Attempts, &errS, &r.CreatedMs, &r.UpdatedMs, &r.NextMs, &fin, &lease,
+	if err := sc.Scan(&r.ID, &r.AccountID, &r.Trigger, &r.State, &r.Attempts, &errS, &r.CreatedMs, &r.UpdatedMs, &r.NextMs, &fin, &lease,
 		&r.SinceMs, &r.UntilMs, &dm, &notice, &lang, &pk, &owner, &stats, &short, &has); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
@@ -234,7 +234,7 @@ func (s *Store) RunInfoByID(ctx context.Context, id string) (*RunInfo, error) {
 	return scanRunInfo(s.DB.QueryRowContext(ctx, `SELECT `+runInfoCols+` FROM runs WHERE id=?`, id))
 }
 
-// RunsOf lists the newest runs of an owner (accounts.id or passive_users.id).
+// RunsOf lists the newest runs of an account (accounts.id).
 func (s *Store) RunsOf(ctx context.Context, ownerID string, limit int) ([]*RunInfo, error) {
 	return s.runInfos(ctx, `SELECT `+runInfoCols+` FROM runs WHERE account_id=? ORDER BY created_ms DESC LIMIT ?`, ownerID, limit)
 }
@@ -354,14 +354,10 @@ func (s *Store) QuotaOwners(ctx context.Context, sinceMs int64) (map[string]int,
 
 // ---- owners ----
 
-// OwnerName returns host and username of a run owner (accounts.id, or
-// passive_users.id for a passive run); ErrNotFound if it is gone.
-func (s *Store) OwnerName(ctx context.Context, id string, passive bool) (host, username string, err error) {
-	q := `SELECT host, username FROM accounts WHERE id=?`
-	if passive {
-		q = `SELECT host, username FROM passive_users WHERE id=?`
-	}
-	err = s.DB.QueryRowContext(ctx, q, id).Scan(&host, &username)
+// OwnerName returns host and username of a run owner (accounts.id);
+// ErrNotFound if it is gone.
+func (s *Store) OwnerName(ctx context.Context, id string) (host, username string, err error) {
+	err = s.DB.QueryRowContext(ctx, `SELECT host, username FROM accounts WHERE id=?`, id).Scan(&host, &username)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", ErrNotFound
 	}
@@ -491,53 +487,6 @@ func (s *Store) AccountTokenInfos(ctx context.Context, accountID string) ([]Toke
 	return out, rows.Err()
 }
 
-// PassiveInfo is a passive requester.
-type PassiveInfo struct {
-	ID, Host, Username string
-	FollowingCount     sql.NullInt64
-	CreatedMs          int64
-}
-
-// PassiveInfos lists passive requesters (all hosts when host is ""), at most limit.
-func (s *Store) PassiveInfos(ctx context.Context, host string, limit int) ([]*PassiveInfo, error) {
-	q := `SELECT id, host, username, following_count, created_ms FROM passive_users`
-	var args []any
-	if host != "" {
-		q += ` WHERE host=?`
-		args = append(args, strings.ToLower(host))
-	}
-	q += ` ORDER BY host, username LIMIT ?`
-	args = append(args, limit)
-	rows, err := s.DB.QueryContext(ctx, q, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []*PassiveInfo
-	for rows.Next() {
-		var p PassiveInfo
-		if err := rows.Scan(&p.ID, &p.Host, &p.Username, &p.FollowingCount, &p.CreatedMs); err != nil {
-			return nil, err
-		}
-		out = append(out, &p)
-	}
-	return out, rows.Err()
-}
-
-// PassiveInfoByAcct finds a passive requester by host and username.
-func (s *Store) PassiveInfoByAcct(ctx context.Context, host, username string) (*PassiveInfo, error) {
-	var p PassiveInfo
-	err := s.DB.QueryRowContext(ctx, `SELECT id, host, username, following_count, created_ms FROM passive_users WHERE host=? AND LOWER(username)=LOWER(?)`, strings.ToLower(host), username).
-		Scan(&p.ID, &p.Host, &p.Username, &p.FollowingCount, &p.CreatedMs)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &p, nil
-}
-
 // HostCount is how many owners a host has, by API.
 type HostCount struct {
 	Host, API string
@@ -547,11 +496,6 @@ type HostCount struct {
 // AccountsPerHost counts accounts per host and API.
 func (s *Store) AccountsPerHost(ctx context.Context) ([]HostCount, error) {
 	return s.hostCounts(ctx, `SELECT host, api, COUNT(*) FROM accounts GROUP BY host, api`)
-}
-
-// PassivePerHost counts passive requesters per host.
-func (s *Store) PassivePerHost(ctx context.Context) ([]HostCount, error) {
-	return s.hostCounts(ctx, `SELECT host, 'passive', COUNT(*) FROM passive_users GROUP BY host`)
 }
 
 func (s *Store) hostCounts(ctx context.Context, q string) ([]HostCount, error) {
@@ -647,13 +591,6 @@ func (s *Store) LLMStates(ctx context.Context) (map[string]string, error) {
 		out[p] = st
 	}
 	return out, rows.Err()
-}
-
-// PassiveCount counts the passive requesters.
-func (s *Store) PassiveCount(ctx context.Context) (int, error) {
-	var n int
-	err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM passive_users`).Scan(&n)
-	return n, err
 }
 
 // UnhashedTokenCount counts the tokens whose hash is not known yet (copied

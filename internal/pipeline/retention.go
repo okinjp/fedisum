@@ -22,9 +22,8 @@ type MigrateStats struct {
 // MigrateResults rewrites results saved before 2026-11-28 (no "version")
 // in the current format, so no stored result keeps a note's text:
 //
-//   - a note reference keeps url, author, acct, renoted_by and channel; its
-//     id, text and match (passive: the raw "cw\ntext" up to 3000
-//     characters) are dropped. Topic and notable notes never had a text of
+//   - a note reference keeps url and author; its id, text and match are
+//     dropped. Topic and notable notes never had a text of
 //     their own, so their excerpt is empty (the raw match cannot be split
 //     into CW and body safely);
 //   - a mention's text (up to 200 characters, or "[CW: …]") becomes an
@@ -79,11 +78,6 @@ func convertResult(raw string, excerptChars int) (string, bool, error) {
 			return nil, errBadResult
 		}
 		n := map[string]any{"url": str(o["url"]), "author": str(o["author"]), "excerpt": ""}
-		for _, k := range []string{"acct", "renoted_by", "channel"} {
-			if x, ok := o[k]; ok {
-				n[k] = x
-			}
-		}
 		if mention {
 			t := str(o["text"])
 			if strings.HasPrefix(t, "[CW: ") && strings.HasSuffix(t, "]") {
@@ -151,6 +145,8 @@ func convertResult(raw string, excerptChars int) (string, bool, error) {
 	if err != nil {
 		return "", false, err
 	}
+	delete(m, "mode") // passive mode is gone
+	delete(m, "coverage")
 	m["version"] = ResultVersion
 	b, err := json.Marshal(m)
 	if err != nil {

@@ -24,9 +24,6 @@ func rekey(ctx context.Context, st *store.Store, box *secret.Box, out io.Writer,
 	if !check {
 		for _, c := range store.SealedColumns {
 			rs, err := st.Rekey(ctx, c, box.KID(), func(v string) (string, error) {
-				if c.IsPlain(v) {
-					return box.Seal(v)
-				}
 				p, err := box.Open(v)
 				if err != nil {
 					return "", err
@@ -55,8 +52,6 @@ func rekey(ctx context.Context, st *store.Store, box *secret.Box, out io.Writer,
 				label = "previous"
 			case k == store.KIDLegacy:
 				label = "old format, needs rekey"
-			case k == store.KIDPlain:
-				label = "plaintext, needs rekey"
 			}
 			if k != box.KID() {
 				left += m[k]

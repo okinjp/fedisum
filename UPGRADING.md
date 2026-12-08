@@ -38,9 +38,9 @@ DB の表 `schema_meta` にスキーマの版が1行で記録されます。
 ```
 database: fedisum.db (sqlite)
 schema version: none recorded (empty, or from before schema versions)
-target version: 2
+target version: 3
 baseline: yes (create or upgrade the schema to version 1)
-steps: 2 per-device tokens and Mastodon OAuth
+steps: 2 per-device tokens and Mastodon OAuth, 3 remove passive mode
 dry run: nothing written
 ```
 
@@ -81,6 +81,17 @@ PHP 版も同じ `schema_meta` 表と版番号を共有する方針です(同じ
 - **登録解除でトークンをサーバー側でも取り消します**。Misskey は develop にある自己失効 API(`i/revoke-token`)を使うため、リリース版では取り消せずに諦める場合があります(その場合は従来どおり、利用者がサーバーの設定から取り消せます)
 - トークンが 401 で拒否されたとき、以前はすぐ登録を削除していましたが、**ほかの端末のトークンが残っていればそちらで続けます**。全部が無効になったときだけ、bot から一度知らせて登録を削除します(文面が「連携が切れたため、まとめを止めて登録データを削除しました」に変わりました)
 - Mastodon 系サーバーには、最初のログイン時に `app_name` の名前でアプリを登録します(リダイレクト先は `{base_url}/oauth/callback`)。`base_url` を変えると、次のログイン時に登録し直します
+
+## スキーマ版 3: passive(簡易モード)の廃止(2026-12-08)
+
+**DB のスキーマが版 3 に上がります**(`fedisum migrate -dry-run` に `steps: 3 remove passive mode`)。未登録の人向けに bot のトークンでフォロー先のノートを集める passive モードを廃止しました。未登録の人には登録リンクだけを返します。
+
+- 移行で消えるもの: `passive_users` と `run_followees` の表、passive の run(まとめ・実行中とも。配信待ちで `active_key` を掴んでいるものも含む)とその中間データ、`accounts.filters_json` / `filters_ms`(保存していたミュート・ブロックの一覧)、`runs.mode` 列。登録済みアカウントのまとめと設定はそのまま残ります
+- 設定キー `bot.passive` / `bot.max_following` / `bot.passive_lang` は廃止です。設定ファイルに残っていても読み込みは通り、`fedisum check` が「無視される」警告を出します
+- MiAuth で求める権限は `read:account` だけになりました。既存のトークンに付いている `read:mutes` / `read:blocks` / `read:channels` は、再ログインかサーバー側での取り消しまで残ります(fedisum は使いません)
+- `fedisum export` の形式が版 2 になりました。**版 1 のエクスポート(この版より前で作ったもの)は読み込めません**(passive の表と列を含むため)。引っ越しの前に、更新後の版で書き出し直してください
+- 段階は冪等です(MySQL で途中で止まっても、再実行で続きから)。SQLite・MySQL・PostgreSQL の3方言に対応しています
+- **切り戻し**: 版 2 のバイナリは版 3 の DB を「新しすぎる」として起動しません。戻すときは更新前のバックアップを使ってください
 
 ## LLM のサイズ決定と並行化(2026-12-06)
 

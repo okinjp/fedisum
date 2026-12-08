@@ -24,7 +24,6 @@ import (
 	"gitlab.com/okin-jp-group/fedisum/internal/mastodon"
 	"gitlab.com/okin-jp-group/fedisum/internal/mfm"
 	"gitlab.com/okin-jp-group/fedisum/internal/misskey"
-	"gitlab.com/okin-jp-group/fedisum/internal/mute"
 	"gitlab.com/okin-jp-group/fedisum/internal/norm"
 	"gitlab.com/okin-jp-group/fedisum/internal/secret"
 	"gitlab.com/okin-jp-group/fedisum/internal/store"
@@ -40,16 +39,9 @@ type Options struct {
 	Policy       norm.Policy
 	BaseURL      string // public base URL for summary links
 	NotifyHeader string
-	MaxFollowing int // passive: followees read per run, default 500
 	// Lease is how long a worker holds a run while running one of its steps
 	// (default: 3 × the slowest provider timeout + 2 min, at least 10 min).
 	Lease time.Duration
-	// MaxPassive caps passive runs being fetched at once (they share the
-	// bot token). Default 2; < 0 = no cap.
-	MaxPassive int
-	// PassiveLang is the summary language of passive runs ("ja" default,
-	// "en"). Active runs follow the user's own language setting (i.lang).
-	PassiveLang string
 	// ExcerptChars is how much of each note's text a result keeps
 	// (retention.excerpt_chars, default 40).
 	ExcerptChars int
@@ -177,9 +169,6 @@ func (e *Engine) defaults() {
 	if e.Opt.AuthorTTL == 0 {
 		e.Opt.AuthorTTL = 24 * time.Hour
 	}
-	if e.Opt.MaxFollowing == 0 {
-		e.Opt.MaxFollowing = 500
-	}
 	if e.Opt.NotifyHeader == "" {
 		e.Opt.NotifyHeader = "不在中のまとめ"
 	}
@@ -207,12 +196,6 @@ func (e *Engine) defaults() {
 			e.Opt.Lease = 10 * time.Minute
 		}
 	}
-	if e.Opt.MaxPassive == 0 {
-		e.Opt.MaxPassive = 2
-	}
-	if e.Opt.PassiveLang == "" {
-		e.Opt.PassiveLang = "ja"
-	}
 	if e.Opt.ExcerptChars == 0 {
 		e.Opt.ExcerptChars = DefaultExcerptChars
 	}
@@ -230,11 +213,7 @@ func (e *Engine) defaults() {
 // second worker (serve plus a cron "work") never runs the same run at once.
 func (e *Engine) Tick(ctx context.Context) (bool, error) {
 	e.defaults()
-	maxPassive := e.Opt.MaxPassive
-	if maxPassive < 0 {
-		maxPassive = 0
-	}
-	r, err := e.Store.ClaimDueRun(ctx, store.ClaimOptions{Owner: e.Worker, Lease: e.Opt.Lease, MaxPassive: maxPassive})
+	r, err := e.Store.ClaimDueRun(ctx, store.ClaimOptions{Owner: e.Worker, Lease: e.Opt.Lease})
 	if errors.Is(err, store.ErrNotFound) {
 		return false, nil
 	}
@@ -296,9 +275,7 @@ func (e *Engine) Step(ctx context.Context, r *store.Run) error {
 		}
 	}
 	if stepErr == nil {
-		if hs, ok := src.(*htlSource); ok {
-			e.tokenWorked(ctx, hs)
-		}
+		e.tokenWorked(ctx, src)
 		return nil
 	}
 	if errors.Is(stepErr, store.ErrRunGone) {
@@ -316,7 +293,7 @@ func (e *Engine) Step(ctx context.Context, r *store.Run) error {
 }
 
 // stepQueued decides the summary language, then starts fetching.
-func (e *Engine) stepQueued(ctx context.Context, src Source, r *store.Run) error {
+func (e *Engine) stepQueued(ctx context.Context, src *htlSource, r *store.Run) error {
 	if r.Lang == "" {
 		lang, err := src.Lang(ctx)
 		if err != nil {
@@ -326,7 +303,7 @@ func (e *Engine) stepQueued(ctx context.Context, src Source, r *store.Run) error
 			return err
 		}
 	}
-	return e.Store.Advance(ctx, r.ID, src.FirstState(), nil, 0)
+	return e.Store.Advance(ctx, r.ID, store.StateFetching, nil, 0)
 }
 
 // Requester-facing messages.
@@ -345,9 +322,7 @@ type BotError struct{ Err error }
 func (e *BotError) Error() string { return "bot: " + e.Err.Error() }
 func (e *BotError) Unwrap() error { return e.Err }
 
-func isHTL(src Source) bool { _, ok := src.(*htlSource); return ok }
-
-func (e *Engine) handleErr(ctx context.Context, r *store.Run, src Source, err error) error {
+func (e *Engine) handleErr(ctx context.Context, r *store.Run, src *htlSource, err error) error {
 	var bud *llm.ErrBudget
 	var be *BotError
 	wait, limited := fedi.RetryAfter(err)
@@ -374,24 +349,20 @@ func (e *Engine) handleErr(ctx context.Context, r *store.Run, src Source, err er
 			e.noticeDelayed(ctx, r, src)
 		}
 		return nil
-	case fedi.IsAuthError(err) && (errors.As(err, &be) || src.Mode() == store.ModePassive):
+	case fedi.IsAuthError(err) && errors.As(err, &be):
 		// the bot account's token was refused: nobody can be told by DM
 		e.Log.Error("bot token rejected by its server (revoked?); run failed", "run", r.ID)
 		_, ferr := e.Store.Fail(ctx, r.ID, "bot token rejected by server", store.Now(), 1)
 		return ferr
-	case fedi.IsTokenRevoked(err) && isHTL(src):
+	case fedi.IsTokenRevoked(err):
 		// a 401: this token is gone, another device's may still work
-		return e.tokenRejected(ctx, r, src.(*htlSource))
+		return e.tokenRejected(ctx, r, src)
 	case fedi.IsAuthError(err):
 		failed, ferr := e.Store.Fail(ctx, r.ID, "user token rejected by server (revoked?)", store.Now(), 1)
 		if ferr != nil {
 			return ferr
 		}
-		host := ""
-		hs, _ := src.(*htlSource)
-		if hs != nil {
-			host = hs.acc.Host
-		}
+		host := src.acc.Host
 		if failed {
 			e.notifyFailed(ctx, r.ID, msgReauth+RegisterURL(e.Opt.BaseURL, host, ""))
 		}
@@ -423,7 +394,7 @@ func (e *Engine) notifyFailed(ctx context.Context, runID, text string) {
 
 // noticeDelayed tells the requester once that their summary is delayed by
 // a server-side problem (every LLM provider stopped by a 401/403-like reply).
-func (e *Engine) noticeDelayed(ctx context.Context, r *store.Run, src Source) {
+func (e *Engine) noticeDelayed(ctx context.Context, r *store.Run, src *htlSource) {
 	ok, err := e.Store.ClaimNotice(ctx, r.ID, "delayed")
 	if err != nil || !ok {
 		return
@@ -613,9 +584,9 @@ func (e *Engine) loadNorm(ctx context.Context, runID, kind string) ([]norm.NormN
 	return out, rows, nil
 }
 
-func (e *Engine) stepScreen(ctx context.Context, src Source, r *store.Run) error {
+func (e *Engine) stepScreen(ctx context.Context, src *htlSource, r *store.Run) error {
 	c := src.Reader()
-	pol := src.Policy(e.Opt.Policy)
+	pol := e.Opt.Policy
 	notes, rows, err := e.loadNorm(ctx, r.ID, "tl")
 	if err != nil {
 		return err
@@ -707,7 +678,7 @@ func (e *Engine) included(ctx context.Context, runID string) ([]norm.NormNote, e
 	return out, nil
 }
 
-func (e *Engine) stepChunk(ctx context.Context, src Source, r *store.Run) error {
+func (e *Engine) stepChunk(ctx context.Context, src *htlSource, r *store.Run) error {
 	notes, err := e.included(ctx, r.ID)
 	if err != nil {
 		return err
@@ -715,7 +686,7 @@ func (e *Engine) stepChunk(ctx context.Context, src Source, r *store.Run) error 
 	if len(notes) == 0 {
 		return e.finish(ctx, src, r, reduceOut{Headline: promptsFor(r.Lang).empty})
 	}
-	budget := e.LLM.MaxInputTokensFor(src.Policy(e.Opt.Policy).IncludeFollowers, llm.StageMap) - promptOverhead
+	budget := e.LLM.MaxInputTokensFor(e.Opt.Policy.IncludeFollowers, llm.StageMap) - promptOverhead
 	if budget < 500 {
 		return fmt.Errorf("provider max_input_tokens too small")
 	}
@@ -732,7 +703,7 @@ func (e *Engine) stepChunk(ctx context.Context, src Source, r *store.Run) error 
 	}
 	perChunk := e.Opt.ChunkNotes
 	if perChunk <= 0 {
-		perChunk = AutoChunkNotes(e.LLM.MaxOutputTokensFor(src.Policy(e.Opt.Policy).IncludeFollowers, llm.StageMap))
+		perChunk = AutoChunkNotes(e.LLM.MaxOutputTokensFor(e.Opt.Policy.IncludeFollowers, llm.StageMap))
 	}
 	for _, n := range notes {
 		t := norm.EstimateTokens(norm.LineRef(n, itoa3(len(cur)+1)))
@@ -944,7 +915,7 @@ type reduceOut struct {
 	Notable  notables      `json:"notable"`
 }
 
-func (e *Engine) stepReduce(ctx context.Context, src Source, r *store.Run) error {
+func (e *Engine) stepReduce(ctx context.Context, src *htlSource, r *store.Run) error {
 	out, err := e.Reduce(ctx, r.ID)
 	if err != nil {
 		return err
@@ -1157,14 +1128,6 @@ type NoteRef struct {
 	// Author is shown on the page ("@user" / "@user@host"); no display name
 	// is stored.
 	Author string `json:"author"`
-	// Acct is the author as "user@host" (lowercase, host always present),
-	// for matching against the viewer's mute and block lists.
-	Acct string `json:"acct,omitempty"`
-	// Passive results only, for renote and channel mutes: who renoted the
-	// note (canonical accts) when it reached the timeline only by renotes,
-	// and its channel.
-	RenotedBy []string `json:"renoted_by,omitempty"`
-	Channel   string   `json:"channel,omitempty"`
 	// Thread: replies merged into this note's conversation (shown as
 	// "会話 N件" with the note itself); 0 for a single note.
 	Thread int `json:"thread,omitempty"`
@@ -1177,13 +1140,6 @@ func (n NoteRef) ConvSize() int {
 		return 0
 	}
 	return n.Thread + 1
-}
-
-// MuteNote is the note as the mute filters see it. Muted words can only be
-// matched against the excerpt (the full text is not kept), with the
-// defused "＠" "＃" "＄[" turned back.
-func (n NoteRef) MuteNote() mute.Note {
-	return mute.Note{Acct: n.Acct, Text: mfm.UndefuseExcerpt(n.Excerpt), RenotedBy: n.RenotedBy, OnlyRenote: len(n.RenotedBy) > 0, Channel: n.Channel}
 }
 
 type Topic struct {
@@ -1230,16 +1186,13 @@ type Result struct {
 		UntilMs int64 `json:"until_ms"`
 	} `json:"period"`
 	// Private is true when followers-only notes (local LLM only) or
-	// login-only notes (kmyblue) were summarized: the page then requires the
-	// owner's login like a passive page.
+	// login-only notes (kmyblue) were summarized.
 	// nil on results saved before 2026-11-28 (see web).
-	Private  *bool     `json:"private,omitempty"`
-	Lang     string    `json:"lang,omitempty"`
-	Account  string    `json:"account"`
-	Mode     string    `json:"mode,omitempty"` // "passive" for follow-graph runs
-	Coverage *Coverage `json:"coverage,omitempty"`
-	Stats    Stats     `json:"stats"`
-	Headline string    `json:"headline"`
+	Private  *bool  `json:"private,omitempty"`
+	Lang     string `json:"lang,omitempty"`
+	Account  string `json:"account"`
+	Stats    Stats  `json:"stats"`
+	Headline string `json:"headline"`
 	// Zatsu is the 雑まとめ (see internal/zatsu): joke texts stitched
 	// mechanically from the summarized notes' fragments at finish time —
 	// Zatsu is the long one (大盛り一杯), ZatsuShorts the short ones
@@ -1253,8 +1206,7 @@ type Result struct {
 	Mentions    []NoteRef `json:"mentions"`
 }
 
-func (e *Engine) finish(ctx context.Context, src Source, r *store.Run, out reduceOut) error {
-	passive := src.Mode() == store.ModePassive
+func (e *Engine) finish(ctx context.Context, src *htlSource, r *store.Run, out reduceOut) error {
 	notes, rows, err := e.loadNorm(ctx, r.ID, "tl")
 	if err != nil {
 		return err
@@ -1263,7 +1215,7 @@ func (e *Engine) finish(ctx context.Context, src Source, r *store.Run, out reduc
 	var st Stats
 	st.Fetched = len(notes)
 	st.Truncated = len(notes) >= e.Opt.MaxNotes
-	if r.FeedShort && !passive {
+	if r.FeedShort {
 		st.FeedFromMs = r.UntilMs
 		for _, n := range notes {
 			st.FeedFromMs = min(st.FeedFromMs, n.CreatedMs)
@@ -1289,19 +1241,7 @@ func (e *Engine) finish(ctx context.Context, src Source, r *store.Run, out reduc
 			st.ExcludedLow++
 		}
 	}
-	ref := func(id string) NoteRef {
-		n := byID[id]
-		nr := e.noteRef(n, src)
-		if passive {
-			nr.Channel = n.ChannelID
-			if n.OnlyRenote {
-				for _, a := range n.RenotedBy {
-					nr.RenotedBy = append(nr.RenotedBy, canonAcct(a, src.CacheHost()))
-				}
-			}
-		}
-		return nr
-	}
+	ref := func(id string) NoteRef { return e.noteRef(byID[id]) }
 	var res Result
 	res.Version = ResultVersion
 	res.RunID = r.ID
@@ -1312,16 +1252,6 @@ func (e *Engine) finish(ctx context.Context, src Source, r *store.Run, out reduc
 	// LLM text is kept as plain text with **bold** only (see mfm.CleanMarkdown);
 	// DMs defuse MFM on top of that (mfm.ForNote), pages render the bold.
 	res.Headline = mfm.CleanMarkdown(out.Headline)
-	if passive {
-		res.Mode = store.ModePassive
-	}
-	if cs, ok := src.(coverageSource); ok {
-		cov, err := cs.Coverage(ctx, r)
-		if err != nil {
-			return err
-		}
-		res.Coverage = cov
-	}
 	for _, t := range out.Topics {
 		tp := Topic{Title: mfm.CleanMarkdown(t.Title), Summary: mfm.CleanMarkdown(t.Summary), Importance: t.Importance}
 		for _, id := range t.NoteIDs {
@@ -1343,7 +1273,7 @@ func (e *Engine) finish(ctx context.Context, src Source, r *store.Run, out reduc
 			st.MentionsHidden++ // the page is reachable by URL; never show private mentions
 			continue
 		}
-		res.Mentions = append(res.Mentions, e.noteRef(m, src))
+		res.Mentions = append(res.Mentions, e.noteRef(m))
 	}
 	if chunks, err := e.Store.ChunkResults(ctx, r.ID); err == nil {
 		for _, c := range chunks {
@@ -1376,9 +1306,9 @@ func (e *Engine) finish(ctx context.Context, src Source, r *store.Run, out reduc
 }
 
 // noteRef is what the result keeps of a note: URL, excerpt and author.
-func (e *Engine) noteRef(n norm.NormNote, src Source) NoteRef {
+func (e *Engine) noteRef(n norm.NormNote) NoteRef {
 	return NoteRef{URL: n.URL, Excerpt: mfm.Excerpt(n.Text, n.CW, n.HasCW, e.Opt.ExcerptChars), CW: n.HasCW,
-		Author: n.Author, Acct: canonAcct(n.Author, src.CacheHost()), Thread: n.ThreadCount}
+		Author: n.Author, Thread: n.ThreadCount}
 }
 
 // ---- deliver ----
@@ -1387,7 +1317,7 @@ func (e *Engine) noteRef(n norm.NormNote, src Source) NoteRef {
 // (store.ClaimDM): a worker that died mid-send, or a send whose result is
 // unknown (timeout, gateway error), is not repeated; the run still
 // finishes, and the page has the summary.
-func (e *Engine) stepDeliver(ctx context.Context, src Source, r *store.Run) error {
+func (e *Engine) stepDeliver(ctx context.Context, src *htlSource, r *store.Run) error {
 	var res Result
 	if err := json.Unmarshal([]byte(r.ResultJSON.String), &res); err != nil {
 		return err
@@ -1432,7 +1362,7 @@ func (e *Engine) stepDeliver(ctx context.Context, src Source, r *store.Run) erro
 			return err
 		}
 	}
-	if src.Mode() == store.ModeActive && advancesLastUntil(r.PeriodKind) {
+	if advancesLastUntil(r.PeriodKind) {
 		if err := e.Store.SetLastUntil(ctx, r.AccountID, r.UntilMs); err != nil {
 			return err
 		}
@@ -1443,7 +1373,7 @@ func (e *Engine) stepDeliver(ctx context.Context, src Source, r *store.Run) erro
 // advancesLastUntil: a run with an explicit period ("3時間") covers only
 // that window, so "since the previous summary" stays where it was.
 func advancesLastUntil(kind string) bool {
-	return kind != store.PeriodExplicit && kind != store.PeriodPassive && kind != store.PeriodDaily
+	return kind != store.PeriodExplicit && kind != store.PeriodDaily
 }
 
 // unresolvedError: the bot's server could not find the requester (web-started
@@ -1602,7 +1532,7 @@ func StartActive(ctx context.Context, st *store.Store, a *store.Account, lim Lim
 		until = store.Now()
 	}
 	p := ActivePeriod(a, lim, d, until)
-	run, created, err := startRun(ctx, st, a.ID, store.OwnerKey(a.Host, a.RemoteUserID), store.ModeActive, p, lim, bot, "")
+	run, created, err := startRun(ctx, st, a.ID, store.OwnerKey(a.Host, a.RemoteUserID), p, lim, bot, "")
 	return run, p, created, err
 }
 
@@ -1610,17 +1540,6 @@ func StartActive(ctx context.Context, st *store.Store, a *store.Account, lim Lim
 func StartRun(ctx context.Context, st *store.Store, a *store.Account, lim Limits, bot *BotTrigger) (*store.Run, error) {
 	run, _, _, err := StartActive(ctx, st, a, lim, bot, 0, 0)
 	return run, err
-}
-
-// StartPassiveRun queues a passive (follow-graph) run for an unregistered
-// requester over [since, until); the caller has already applied the period
-// cap. Passive runs are always bot-triggered. lang is the summary language.
-func StartPassiveRun(ctx context.Context, st *store.Store, u *store.PassiveUser, lim Limits, bot *BotTrigger, since, until int64, lang string) (*store.Run, bool, error) {
-	if bot == nil {
-		return nil, false, errors.New("passive runs need a bot trigger")
-	}
-	p := Period{Since: since, Until: until, Kind: store.PeriodPassive}
-	return startRun(ctx, st, u.ID, store.OwnerKey(u.Host, u.BotUserID), store.ModePassive, p, lim, bot, lang)
 }
 
 // DailyWindow is the period of a daily summary.
@@ -1632,11 +1551,11 @@ const DailyWindow = 24 * time.Hour
 // unfinished run (that run is returned and nothing is queued).
 func StartDaily(ctx context.Context, st *store.Store, a *store.Account, until int64) (*store.Run, bool, error) {
 	p := Period{Since: until - DailyWindow.Milliseconds(), Until: until, Kind: store.PeriodDaily}
-	return startRun(ctx, st, a.ID, store.OwnerKey(a.Host, a.RemoteUserID), store.ModeActive, p, Limits{}, nil, "")
+	return startRun(ctx, st, a.ID, store.OwnerKey(a.Host, a.RemoteUserID), p, Limits{}, nil, "")
 }
 
-func startRun(ctx context.Context, st *store.Store, ownerID, ownerKey, mode string, p Period, lim Limits, bot *BotTrigger, lang string) (*store.Run, bool, error) {
-	run := store.Run{ID: secret.RandomID(12), AccountID: ownerID, SinceMs: p.Since, UntilMs: p.Until, TriggerKind: "web", Mode: mode,
+func startRun(ctx context.Context, st *store.Store, ownerID, ownerKey string, p Period, lim Limits, bot *BotTrigger, lang string) (*store.Run, bool, error) {
+	run := store.Run{ID: secret.RandomID(12), AccountID: ownerID, SinceMs: p.Since, UntilMs: p.Until, TriggerKind: "web",
 		OwnerKey: ownerKey, PeriodKind: p.Kind, Lang: lang, NoQuota: p.Kind == store.PeriodDaily}
 	if p.Kind == store.PeriodDaily {
 		run.TriggerKind = "daily"

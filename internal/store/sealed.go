@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"strings"
 )
 
 // SealedColumn is a column holding secret.Box ciphertext. Every column
@@ -12,14 +11,10 @@ import (
 // re-encrypts it and export records its key ids (spec §22.3).
 type SealedColumn struct {
 	Table, Key, Col string
-	// PlainPrefix marks legacy plaintext values that may still be stored
-	// (filters_json before 2026-11-28 began with '{'); "" if none.
-	PlainPrefix string
 }
 
 var SealedColumns = []SealedColumn{
 	{Table: "accounts", Key: "id", Col: "token_enc"},
-	{Table: "accounts", Key: "id", Col: "filters_json", PlainPrefix: "{"},
 	{Table: "account_tokens", Key: "id", Col: "token_enc"},
 	{Table: "token_revocations", Key: "id", Col: "token_enc"},
 	{Table: "oauth_apps", Key: "host", Col: "client_secret_enc"},
@@ -30,23 +25,16 @@ var SealedColumns = []SealedColumn{
 func (c SealedColumn) Name() string { return c.Table + "." + c.Col }
 
 // Key-id buckets reported by SealedKIDs besides the 8-hex key ids.
-const (
-	KIDLegacy = "legacy" // unprefixed ciphertext from before key rotation
-	KIDPlain  = "plain"  // legacy plaintext (PlainPrefix)
-)
+const KIDLegacy = "legacy" // unprefixed ciphertext from before key rotation
 
 // SealedKIDs counts the stored values of each sealed column by key id
-// ("v1.<kid>." prefix), KIDLegacy or KIDPlain. SUBSTR and LIKE are the
+// ("v1.<kid>." prefix) or KIDLegacy. SUBSTR and LIKE are the
 // same in SQLite, MySQL and PostgreSQL.
 func (s *Store) SealedKIDs(ctx context.Context) (map[string]map[string]int, error) {
 	out := map[string]map[string]int{}
 	for _, c := range SealedColumns {
-		plain := "'-'"
-		if c.PlainPrefix != "" {
-			plain = "'" + c.PlainPrefix + "%'"
-		}
-		q := fmt.Sprintf(`SELECT CASE WHEN %[1]s LIKE 'v1.%%' THEN SUBSTR(%[1]s,4,8) WHEN %[1]s LIKE %[3]s THEN '%[4]s' ELSE '%[5]s' END, COUNT(*) FROM %[2]s WHERE %[1]s IS NOT NULL AND %[1]s <> '' GROUP BY 1`,
-			c.Col, c.Table, plain, KIDPlain, KIDLegacy)
+		q := fmt.Sprintf(`SELECT CASE WHEN %[1]s LIKE 'v1.%%' THEN SUBSTR(%[1]s,4,8) ELSE '%[3]s' END, COUNT(*) FROM %[2]s WHERE %[1]s IS NOT NULL AND %[1]s <> '' GROUP BY 1`,
+			c.Col, c.Table, KIDLegacy)
 		rows, err := s.DB.QueryContext(ctx, q)
 		if err != nil {
 			return nil, err
@@ -86,7 +74,7 @@ const RekeyBatch = 100
 // turns a stored value into one sealed with the current key; an error
 // leaves the row as it is and counts it as Failed. A row is only written if
 // it still holds the value that was read, so a concurrent update (a new
-// login, a filter refresh) is never overwritten.
+// login) is never overwritten.
 func (s *Store) Rekey(ctx context.Context, c SealedColumn, currentKID string, reseal func(string) (string, error)) (RekeyStats, error) {
 	var st RekeyStats
 	sel := fmt.Sprintf(`SELECT %[1]s, %[2]s FROM %[3]s WHERE %[2]s IS NOT NULL AND %[2]s <> '' AND %[2]s NOT LIKE ? AND %[1]s > ? ORDER BY %[1]s LIMIT %[4]d`,
@@ -163,9 +151,4 @@ func (s *Store) DeleteAllWebSessions(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 	return res.RowsAffected()
-}
-
-// IsPlain reports a legacy plaintext value of c.
-func (c SealedColumn) IsPlain(v string) bool {
-	return c.PlainPrefix != "" && strings.HasPrefix(v, c.PlainPrefix)
 }

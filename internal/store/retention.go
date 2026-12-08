@@ -9,16 +9,15 @@ import (
 
 // Retention (spec "保持", 2026-11-28):
 //
-//   - intermediate data (run_notes, run_chunks, run_followees) is deleted
+//   - intermediate data (run_notes, run_chunks) is deleted
 //     when its run reaches done or failed (finished), and with its run;
 //   - a result (runs.result_json: summary text, note URLs and excerpts) is
 //     deleted ResultDays after its run ended; the run row stays, without
 //     any text, so the page can answer 410 and the bot can recognize a
 //     mention it already handled;
-//   - the run row itself is deleted RunMetaDays after the run ended, and a
-//     passive requester with no run left goes with it;
+//   - the run row itself is deleted RunMetaDays after the run ended;
 //   - unregistering or a revoked token deletes everything of the account
-//     at once (DeleteAccount, DeletePassiveUser);
+//     at once (DeleteAccount);
 //   - a run still unfinished MaxRun after it was created (deferred again
 //     and again: every LLM stopped, rate limits) is cancelled: it becomes
 //     failed with the error ErrExpired, its intermediate data goes, its
@@ -56,7 +55,6 @@ func deleteIntermediate(ctx context.Context, x execer, runID string) error {
 	for _, q := range []string{
 		`DELETE FROM run_notes WHERE run_id=?`,
 		`DELETE FROM run_chunks WHERE run_id=?`,
-		`DELETE FROM run_followees WHERE run_id=?`,
 	} {
 		if _, err := x.ExecContext(ctx, q, runID); err != nil {
 			return err
@@ -179,7 +177,6 @@ type CleanupStats struct {
 	RunsExpired    int // unfinished runs cancelled (older than MaxRun)
 	ResultsExpired int // results deleted (runs kept, body-less)
 	RunsDeleted    int // run rows deleted (age, or owner gone)
-	PassiveUsers   int // passive requesters deleted
 	Orphans        int // intermediate / session rows without their owner
 }
 
@@ -253,16 +250,11 @@ func cleanupRules(now int64, keep Retention) []cleanupRule {
 			where: `state IN ('done','failed') AND finished_ms < ? AND finished_ms >= ? AND (result_json IS NOT NULL OR error IS NOT NULL)`, args: []any{resultCut, metaCut},
 			stat: func(c *CleanupStats) *int { return &c.ResultsExpired }},
 		// runs whose owner is gone (an owner deleted while a run was being created)
-		{name: "runs of a deleted passive requester", table: "runs", where: `mode='passive' AND account_id NOT IN (SELECT id FROM passive_users)`, stat: deleted},
-		{name: "runs of a deleted account", table: "runs", where: `mode<>'passive' AND account_id NOT IN (SELECT id FROM accounts)`, stat: deleted},
-		// passive requesters with no run left, first seen before the record term
-		{name: "passive requesters with no run left", table: "passive_users", where: `created_ms < ? AND id NOT IN (SELECT account_id FROM runs)`, args: []any{metaCut},
-			stat: func(c *CleanupStats) *int { return &c.PassiveUsers }},
+		{name: "runs of a deleted account", table: "runs", where: `account_id NOT IN (SELECT id FROM accounts)`, stat: deleted},
 		// intermediate rows of finished or missing runs (normally deleted with
 		// the run already; this catches what a crash left behind)
 		{name: "notes of ended or missing runs", table: "run_notes", where: `run_id NOT IN (SELECT id FROM runs WHERE state NOT IN ('done','failed'))`, stat: orphans},
 		{name: "chunks of ended or missing runs", table: "run_chunks", where: `run_id NOT IN (SELECT id FROM runs WHERE state NOT IN ('done','failed'))`, stat: orphans},
-		{name: "followees of ended or missing runs", table: "run_followees", where: `run_id NOT IN (SELECT id FROM runs WHERE state NOT IN ('done','failed'))`, stat: orphans},
 		{name: "expired login sessions", table: "web_sessions", where: `expires_ms < ? OR account_id NOT IN (SELECT id FROM accounts)`, args: []any{now}, stat: orphans},
 		{name: "MiAuth sessions not completed", table: "miauth_sessions", where: `created_ms < ?`, args: []any{now - miauthKeep.Milliseconds()}},
 		{name: "OAuth authorizations not completed", table: "oauth_states", where: `created_ms < ?`, args: []any{now - OAuthStateTTL.Milliseconds()}},
@@ -288,8 +280,7 @@ type CleanupItem struct {
 // CleanupPlan counts what Cleanup would do now, writing nothing: first the
 // unfinished runs it would cancel (ExpireRuns), then each statement in
 // order. Each count is taken on the database as it is, so rows a step
-// would only make eligible (a passive requester whose last run an earlier
-// step deletes) are not in it. The counts read with the same conditions
+// would only make eligible are not in it. The counts read with the same conditions
 // as Cleanup's statements, which scan the tables they clean the same way.
 func (s *Store) CleanupPlan(ctx context.Context, keep Retention) ([]CleanupItem, error) {
 	return s.CleanupPlanAt(ctx, keep, Now())

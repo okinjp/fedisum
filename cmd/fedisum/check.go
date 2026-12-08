@@ -41,8 +41,8 @@ func runCheck(path string, strict bool, out io.Writer) int {
 		if cfg.Bot == nil {
 			fmt.Fprintln(out, "bot: off")
 		} else {
-			fmt.Fprintf(out, "bot: %s (passive: %v, max_following: %d, poll: %ds, max_mention_age: %s, passive_lang: %s)\n",
-				cfg.Bot.Host, *cfg.Bot.Passive, cfg.Bot.MaxFollowing, cfg.Bot.PollSec, cfg.Bot.MaxMentionAge, cfg.Bot.PassiveLang)
+			fmt.Fprintf(out, "bot: %s (poll: %ds, max_mention_age: %s)\n",
+				cfg.Bot.Host, cfg.Bot.PollSec, cfg.Bot.MaxMentionAge)
 		}
 
 		fmt.Fprintln(out, "\nproviders (in order; the first that can take a request serves it):")

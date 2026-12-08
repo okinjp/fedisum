@@ -43,9 +43,9 @@ func TestUpsertSQL(t *testing.T) {
 			"INSERT INTO bot_seen(note_id,created_ms,done,lease_ms) SELECT ?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM bot_state WHERE k='maintenance') ON CONFLICT(note_id) DO NOTHING",
 			(*Store).claimMentionSQL},
 		{"runs insert",
-			"INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,trigger_kind,reply_note_id,reply_user_id,reply_acct,mode,owner_key,active_key,lang,period_kind) SELECT ?,?,?,?,?,?,0,?,?,?,?,?,?,?,?,?,?,? FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM bot_state WHERE k='maintenance')",
-			"INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,trigger_kind,reply_note_id,reply_user_id,reply_acct,mode,owner_key,active_key,lang,period_kind) SELECT ?,?,?,?,?,?,0,?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM bot_state WHERE k='maintenance')",
-			"INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,trigger_kind,reply_note_id,reply_user_id,reply_acct,mode,owner_key,active_key,lang,period_kind) SELECT ?,?,?,?,?,?,0,?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM bot_state WHERE k='maintenance')",
+			"INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,trigger_kind,reply_note_id,reply_user_id,reply_acct,owner_key,active_key,lang,period_kind) SELECT ?,?,?,?,?,?,0,?,?,?,?,?,?,?,?,?,? FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM bot_state WHERE k='maintenance')",
+			"INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,trigger_kind,reply_note_id,reply_user_id,reply_acct,owner_key,active_key,lang,period_kind) SELECT ?,?,?,?,?,?,0,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM bot_state WHERE k='maintenance')",
+			"INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,trigger_kind,reply_note_id,reply_user_id,reply_acct,owner_key,active_key,lang,period_kind) SELECT ?,?,?,?,?,?,0,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM bot_state WHERE k='maintenance')",
 			(*Store).insertRunSQL},
 		{"llm_state init",
 			"INSERT INTO llm_state(provider,state) VALUES(?,?) ON DUPLICATE KEY UPDATE provider=provider",
@@ -279,11 +279,11 @@ func TestSchemaTextType(t *testing.T) {
 	for _, cs := range cols {
 		n += len(cs)
 	}
-	if n != 15 {
-		t.Errorf("textColumns: %d columns, want 15 (%v)", n, cols)
+	if n != 14 {
+		t.Errorf("textColumns: %d columns, want 14 (%v)", n, cols)
 	}
 	for table, col := range map[string]string{
-		"runs": "result_json", "accounts": "filters_json",
+		"runs": "result_json", "accounts": "settings_json",
 		"run_chunks": "result_json", "run_notes": "norm_json",
 	} {
 		found := false

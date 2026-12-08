@@ -35,7 +35,7 @@ func (d Dialect) String() string {
 
 // textType is the long-text column type of the schema ({text} in
 // schemaTmpl). MySQL TEXT holds only 64 KiB, which a result_json for a
-// 2000-note run or an encrypted filters_json can exceed (error 1406), so
+// 2000-note run can exceed (error 1406), so
 // MySQL gets MEDIUMTEXT (16 MiB). PostgreSQL has no MEDIUMTEXT and its
 // TEXT is unbounded; SQLite TEXT likewise (and MEDIUMTEXT would only be
 // an affinity name there). Every long-text column uses it, not just the

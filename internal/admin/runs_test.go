@@ -20,10 +20,10 @@ func TestRuns(t *testing.T) {
 		ids = append(ids, x.ID+":"+x.Phase)
 	}
 	// newest first; the 40-day-old failure is outside the window
-	if got := strings.Join(ids, ","); got != "r-map:running,r-pas:deferred,r-done:done,r-fail:failed" {
+	if got := strings.Join(ids, ","); got != "r-map:running,r-wait:deferred,r-done:done,r-fail:failed" {
 		t.Errorf("runs: %s\n%s", got, tb)
 	}
-	if r.Runs[1].Owner != "@carol@mi.example" || r.Runs[1].Kind != "passive" || r.Runs[3].ErrorKind != "server_5xx" || r.Runs[3].DM != "unresolved" {
+	if r.Runs[1].Owner != "@bob@mstdn.example" || r.Runs[1].Kind != "bot" || r.Runs[3].ErrorKind != "server_5xx" || r.Runs[3].DM != "unresolved" {
 		t.Errorf("rows: %+v", r.Runs)
 	}
 	if r.Runs[2].DurationSec != 600 {
@@ -40,7 +40,7 @@ func TestRuns(t *testing.T) {
 	}
 	e.Redact, e.RedactKey = true, NewRedactKey(nil)
 	r, _ = BuildRuns(ctx, e, RunsOptions{Since: 24 * time.Hour})
-	if tb, jb := render(t, r); strings.Contains(tb+jb, "alice") || strings.Contains(tb+jb, "carol") {
+	if tb, jb := render(t, r); strings.Contains(tb+jb, "alice") || strings.Contains(tb+jb, "bob") {
 		t.Errorf("-redact shows a user:\n%s", tb)
 	}
 }
@@ -67,13 +67,13 @@ func TestRunShow(t *testing.T) {
 	if !strings.HasSuffix(d.Error, "(body omitted)") || d.Chunks != nil || *d.Counted {
 		t.Errorf("failed run: %+v", d)
 	}
-	d, err = BuildRunDetail(ctx, e, "r-pas")
+	d, err = BuildRunDetail(ctx, e, "r-wait")
 	if err != nil {
 		t.Fatal(err)
 	}
 	render(t, d)
-	if d.Followees == nil || d.Followees.Total != 2 || d.Followees.Fetched != 1 || d.ErrorKind != "llm_budget" || d.Next == nil {
-		t.Errorf("passive run: %+v", d)
+	if d.Chunks != nil || d.ErrorKind != "llm_budget" || d.Next == nil {
+		t.Errorf("deferred run: %+v", d)
 	}
 	if _, err := BuildRunDetail(ctx, e, "nope"); err == nil {
 		t.Error("unknown run")

@@ -16,7 +16,7 @@ import (
 // started before a change keeps its period, the next one gets the new cap.
 func TestLimitsFuncReload(t *testing.T) {
 	ctx := context.Background()
-	p := newPassiveEnv(t)
+	p := newBotTestEnv(t)
 	var maxDays atomic.Int64
 	maxDays.Store(7)
 	p.b.LimitsFunc = func() pipeline.Limits { return pipeline.Limits{MaxPeriodDays: int(maxDays.Load()), RunsPerDay: 5} }

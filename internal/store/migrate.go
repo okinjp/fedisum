@@ -61,6 +61,7 @@ const BaselineVersion = 1
 // (2, 3, ...).
 var steps = []Step{
 	{Version: 2, Name: "per-device tokens and Mastodon OAuth", Up: stepTokens},
+	{Version: 3, Name: "remove passive mode", Up: stepRemovePassive},
 }
 
 // SchemaVersion is the newest schema version this build knows.
@@ -268,4 +269,105 @@ func (s *Store) runStep(ctx context.Context, x Step) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// stepRemovePassive is schema step 3: passive (follow-graph) mode is gone.
+// Its runs (delivering ones included, so none keeps an active_key), the
+// passive_users and run_followees tables, the stored mute filters
+// (accounts.filters_json / filters_ms) and runs.mode are deleted. Every
+// statement is guarded by an existence probe, so a fresh database (whose
+// baseline already has the new schema) and a half-migrated MySQL database
+// both pass through.
+func stepRemovePassive(ctx context.Context, s *Store, q Querier) error {
+	hasPassiveUsers, err := tableExistsQ(ctx, s, q, "passive_users")
+	if err != nil {
+		return err
+	}
+	hasMode, err := columnExists(ctx, s, q, "runs", "mode")
+	if err != nil {
+		return err
+	}
+	// The passive runs, however they are marked: by mode, or by an owner
+	// that is a passive requester (databases from before runs.mode).
+	var conds []string
+	if hasMode {
+		conds = append(conds, `mode='passive'`)
+	}
+	if hasPassiveUsers {
+		conds = append(conds, `account_id IN (SELECT id FROM passive_users)`)
+	}
+	if len(conds) > 0 {
+		where := "(" + conds[0]
+		for _, c := range conds[1:] {
+			where += " OR " + c
+		}
+		where += ")"
+		for _, t := range []string{"run_notes", "run_chunks"} {
+			if _, err := q.ExecContext(ctx, `DELETE FROM `+t+` WHERE run_id IN (SELECT id FROM runs WHERE `+where+`)`); err != nil {
+				return err
+			}
+		}
+		if _, err := q.ExecContext(ctx, `DELETE FROM runs WHERE `+where); err != nil {
+			return err
+		}
+	}
+	for _, t := range []string{"run_followees", "passive_users"} {
+		if _, err := q.ExecContext(ctx, `DROP TABLE IF EXISTS `+t); err != nil {
+			return err
+		}
+	}
+	for _, c := range [][2]string{{"accounts", "filters_json"}, {"accounts", "filters_ms"}, {"runs", "mode"}} {
+		if err := dropColumn(ctx, s, q, c[0], c[1]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// tableExistsQ reports whether table exists, asking through q (a step's
+// transaction), never s.DB.
+func tableExistsQ(ctx context.Context, s *Store, q Querier, table string) (bool, error) {
+	var probe string
+	switch s.Dialect {
+	case SQLite:
+		probe = `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='` + table + `'`
+	case MySQL:
+		probe = `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name='` + table + `'`
+	default:
+		probe = `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name='` + table + `'`
+	}
+	var n int
+	if err := q.QueryRowContext(ctx, probe).Scan(&n); err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+// columnExists reports whether table has column, asking through q the way
+// addColumn does (a failed probe would abort a PostgreSQL transaction).
+func columnExists(ctx context.Context, s *Store, q Querier, table, col string) (bool, error) {
+	var probe string
+	switch s.Dialect {
+	case SQLite:
+		probe = `SELECT COUNT(*) FROM pragma_table_info('` + table + `') WHERE name='` + col + `'`
+	case MySQL:
+		probe = `SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name='` + table + `' AND column_name='` + col + `'`
+	default:
+		probe = `SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name='` + table + `' AND column_name='` + col + `'`
+	}
+	var n int
+	if err := q.QueryRowContext(ctx, probe).Scan(&n); err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+// dropColumn drops table.column unless it is already gone.
+func dropColumn(ctx context.Context, s *Store, q Querier, table, col string) error {
+	has, err := columnExists(ctx, s, q, table, col)
+	if err != nil || !has {
+		return err
+	}
+	_, err = q.ExecContext(ctx, `ALTER TABLE `+table+` DROP COLUMN `+col)
+	return err
 }

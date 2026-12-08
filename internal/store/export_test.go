@@ -75,14 +75,12 @@ func fillSource(t *testing.T, s *Store) {
 	now := Now()
 	old := now - 40*24*3600*1000
 	exec(t, s,
-		`INSERT INTO accounts(id,host,remote_user_id,username,token_enc,settings_json,filters_json,created_ms) VALUES('a1','h.example','u1','alice','v1.0123abcd.xx','{}',NULL,1)`,
-		fmt.Sprintf(`INSERT INTO passive_users(id,host,username,bot_user_id,created_ms) VALUES('p1','h.example','bob','b1',%d)`, now),
+		`INSERT INTO accounts(id,host,remote_user_id,username,token_enc,settings_json,created_ms) VALUES('a1','h.example','u1','alice','v1.0123abcd.xx','{}',1)`,
 		fmt.Sprintf(`INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,owner_key,active_key,lease_until,lease_owner,`+"`cursor`"+`) VALUES('r1','a1',0,1,'mapping',0,0,%d,%d,'a1','a1',%d,'w1','c')`, now, now, now+60000),
-		fmt.Sprintf(`INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,result_json,public_id,finished_ms,mode) VALUES('r2','p1',0,1,'done',0,0,%d,%d,'{"version":2,"t":"日本語"}','pub2',%d,'passive')`, now, now, now),
+		fmt.Sprintf(`INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,result_json,public_id,finished_ms) VALUES('r2','a1',0,1,'done',0,0,%d,%d,'{"version":2,"t":"日本語"}','pub2',%d)`, now, now, now),
 		fmt.Sprintf(`INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,finished_ms) VALUES('r3','a1',0,1,'done',0,0,%d,%d,%d)`, old, old, old),
 		fmt.Sprintf(`INSERT INTO run_quota(run_id,owner_key,created_ms,counted) VALUES('r1','a1',%d,1),('r0','a1',%d,1)`, now, old),
 		`INSERT INTO run_chunks(run_id,idx,note_ids,state) VALUES('r1',0,'["n"]','pending')`,
-		`INSERT INTO run_followees(run_id,user_id,acct,is_local,state,notes,`+"`cursor`"+`) VALUES('r1','f1','@f',1,'pending',0,'cur')`,
 		`INSERT INTO bot_state(k,v) VALUES('mentions_cursor','9z'),('maintenance','1'),('maintenance_message','old server')`,
 		fmt.Sprintf(`INSERT INTO bot_seen(note_id,created_ms,done) VALUES('m1',%d,1),('m0',%d,1)`, now, old),
 		fmt.Sprintf(`INSERT INTO author_cache(host,user_id,nobot,fetched_ms) VALUES('h','u',1,%d),('h','v',0,%d)`, now, old),
@@ -161,14 +159,14 @@ func TestExportImportRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if hdr.Format != ExportFormat || hdr.Version != 1 || hdr.AppVersion != "test" || hdr.BaseURL != "https://sum.example" ||
+	if hdr.Format != ExportFormat || hdr.Version != ExportVersion || hdr.AppVersion != "test" || hdr.BaseURL != "https://sum.example" ||
 		!reflect.DeepEqual(hdr.KIDs, []string{"0123abcd"}) || hdr.Dialect != "sqlite" || hdr.CreatedMs == 0 {
 		t.Errorf("header %+v", hdr)
 	}
 	if st.Rows["runs"] != 2 || st.Rows["bot_seen"] != 1 || st.Rows["author_cache"] != 1 || st.Rows["run_quota"] != 1 || st.Dropped != 0 {
 		t.Errorf("rows %+v", st.Rows)
 	}
-	for _, tb := range []string{"accounts", "passive_users", "run_notes", "run_chunks", "run_followees", "run_quota", "bot_seen", "author_cache"} {
+	for _, tb := range []string{"accounts", "run_notes", "run_chunks", "run_quota", "bot_seen", "author_cache"} {
 		want := dump(t, src, tb)
 		switch tb { // the expired row stays behind
 		case "run_quota", "bot_seen": // r0 / m0 sort first
@@ -273,7 +271,8 @@ func TestImportRollsBack(t *testing.T) {
 			return strings.Replace(s, `"columns":["provider","state"]`, `"columns":["provider","state2"]`, 1)
 		}),
 		"unknown table": regzip(t, file, func(s string) string { return strings.Replace(s, `"name":"llm_state"`, `"name":"llm_future"`, 1) }),
-		"newer version": regzip(t, file, func(s string) string { return strings.Replace(s, `"version":1`, `"version":2`, 1) }),
+		"newer version": regzip(t, file, func(s string) string { return strings.Replace(s, `"version":2`, `"version":3`, 1) }),
+		"older version": regzip(t, file, func(s string) string { return strings.Replace(s, `"version":2`, `"version":1`, 1) }),
 		"not gzip":      []byte("hello"),
 	}
 	for name, f := range cases {

@@ -2,11 +2,11 @@
 
 Misskey のホームタイムラインを「前回見たとき以降」でまとめるセルフホスト型サービス。MIT ライセンス。
 
-- 要約するのは既定で **公開・ホームのノート**(`include_home: false` で公開のみ)。フォロワー限定・ダイレクトは件数のみ(ローカル LLM のときだけ followers を含める設定あり。passive モードでは常に除外)
+- 要約するのは既定で **公開・ホームのノート**(`include_home: false` で公開のみ)。フォロワー限定・ダイレクトは件数のみ(ローカル LLM のときだけ followers を含める設定あり)
   - **`local: true` は運営者の自己申告**です。fedisum はそのプロバイダが本当にこのホストで完結しているかを確かめられません。`local: true` のプロバイダの `base_url` がループバック・プライベート・リンクローカルのアドレスでない場合(名前は解決して判定)、`serve` / `work` の起動時に警告ログを出します
   - まとめのページは、秘密 URL を知っていても持ち主本人のログインが必要です
 - 返信で連なる投稿(自己リプライの連投も、複数人の会話も)は、先頭のノートにまとめて1件の会話として要約します。CW・bot・#nobot などで除外されたノートがあればそこで切れます。LLM には「@著者: 本文」を ` / ` でつないだ1行で渡し(1人だけの連投は本文だけ)、返信が7件を超えると最初と最新を残して間を省きます。まとめページには「会話 N件」と出します
-- 要約の言語は、登録済み(active)なら本人の Misskey の言語設定(日本語以外は英語)、未登録(passive)は `bot.passive_lang`(既定 日本語)
+- 要約の言語は本人の Misskey の言語設定(日本語以外は英語)
 - bot と、プロフィールに `#nobot` がある人のノートは除外
 - LLM は OpenAI 互換 API を複数つなぎ、上から順にフォールバック(ローカル → 無料枠)。RPM / TPM で送信間隔をあけ、429 はプロバイダごとに読み解いて(Gemini の日次枠、Mistral の上限 0、Retry-After など)止める時刻を DB に記録する。再起動や cron の `work` をまたいでも止めた時刻は保たれる(詳しくは「LLM プロバイダの設定」)
 - 要約文の Markdown は整形する: DM では `**太字**` だけ残し、メンション・ハッシュタグ・MFM 関数などは全角にして無害化(LLM が書いた `@user` で DM の宛先が増えないように)
@@ -33,7 +33,7 @@ cron だけで動かす場合は `serve` の代わりに Web を別に立て、`
 
 ### 設定の検証(`fedisum check`)
 
-`./fedisum check -config fedisum.json` は、DB を開かずネットワークにも出ずに設定を検証し、既定値を補った実効設定(providers の並びと実効の入力上限、チャンクの大きさの決まり方、保持期間、bot / passive の有効無効、必要な環境変数が設定されているか)を表示します。環境変数の値は表示しません。
+`./fedisum check -config fedisum.json` は、DB を開かずネットワークにも出ずに設定を検証し、既定値を補った実効設定(providers の並びと実効の入力上限、チャンクの大きさの決まり方、保持期間、bot の有効無効、必要な環境変数が設定されているか)を表示します。環境変数の値は表示しません。
 
 - 未知のキー(タイプミス)はエラーです。設定の読み込み自体は未知キーを無視するので、書いたつもりの設定が効いていないことに気づけます。廃止済みの旧キー(`retention.keep_raw_days`、providers の `rpd` / `tpd`)は「無視される」警告になります
 - 効かない設定は警告です(例: `include_followers: true` なのに `local` な provider が無い、`tpm` が `max_output_tokens` 以下、`base_url` が公開ホストで http、`allowed_hosts` が空で全サーバー許可、ホスト型 provider に `rpm` / `tpm` が無い)
@@ -71,24 +71,18 @@ docker compose kill -s HUP fedisum                   # 設定の再読み込み(
 | 設定を直したのに反映されない | `fedisum.json` は `docker compose restart`(対象キーは SIGHUP でも可)。`fedisum.env` は `docker compose up -d --force-recreate` が必要 |
 | ログの `version=dev` | `--build-arg VERSION=...` を渡していないだけで、動作に影響はない |
 
-## モード
+## まとめの作り方
 
-| モード | 使う人 | ノートの取り方 | トークン |
-|---|---|---|---|
-| active(Web / 登録済みの Bot) | MiAuth(Misskey)/ OAuth(Mastodon 系)で登録した人 | 本人の `notes/timeline`(HTL)と `notes/mentions` | 本人のトークン(読み取りのみ) |
-| passive(未登録の Bot、既定) | bot と同じサーバーの未登録の人 | bot のサーバー上で `users/following` → 各フォロー先の `users/notes` から擬似 HTL | bot のトークンだけ |
-
-passive は期間内の全フォロー先を通して新しい順に最大 `max_notes` 件を集めます(全員の1ページ目を読んだあと、続きが一番新しい人から次のページを読む。フォロー順では偏らない)。bot 自身のサーバーの API だけを使い、他サーバーへは直接取りに行きません。そのため他サーバーのフォロー先は「bot のサーバーに届いたノート」だけ、他サーバーの依頼者は「bot のサーバーが知っているフォロー」だけが対象になり、DM とページにカバー率(フォロー数・このサーバー/他サーバーの内訳・読めた人数)を出します。チャンネル・リスト・本人の投稿・メンションは含みません。
+MiAuth(Misskey)/ OAuth(Mastodon 系)で登録した人の、本人の `notes/timeline`(HTL)と `notes/mentions` を本人のトークン(読み取りのみ)で読みます。未登録の人には bot が登録リンクを返します。
 
 ## 処理の流れ
 
-- active: `queued → fetching(timeline を100件ずつ遡る) → mentions → screening(users/show で #nobot 確認) → chunking → mapping(チャンクごとに LLM) → reducing → delivering(bot からのダイレクト投稿) → done`
-- passive: `queued → following(users/following を100件ずつ) → followee_notes(フォロー先1人の users/notes 1ページずつ。進捗はフォロー先ごとに DB) → screening → …(以降 active と共通) → delivering(メンションへの specified 返信 + 登録リンク) → done`。フォロー一覧が非公開設定なら(サーバーが一覧を返しても使わず)説明と登録リンクを返して終了
+- `queued → fetching(timeline を100件ずつ遡る) → mentions → screening(users/show で #nobot 確認) → chunking → mapping(チャンクごとに LLM) → reducing → delivering(bot からのダイレクト投稿) → done`
 
 各ステップは短く冪等で、状態は DB にある。LLM の予算切れや 429 は失敗に数えず、再開時刻まで待つ。期間は [開始, 終了) の半開区間。
 
 - 1人に未完了の run は1本だけ(Web と Bot から同時に頼んでも1本)
-- 1日の上限(`runs_per_day`)は直近24時間の移動窓で、active / passive 共通に数える。失敗した run(フォロー一覧非公開などの断りを含む)は数えない。登録解除しても数は戻らない。上限に達すると、次に使える時刻を返信・画面に出す
+- 1日の上限(`runs_per_day`)は直近24時間の移動窓で数える。失敗した run は数えない。登録解除しても数は戻らない。上限に達すると、次に使える時刻を返信・画面に出す
 - まとめの DM は1回だけ送る。送信結果が分からない失敗(タイムアウト・502/503/504)では再送しない(ページは見られる)
 - 本人のトークンが拒否されたら「再登録が必要です」と登録リンクを DM。LLM のキーが拒否されて止まっている間は、利用者に1回だけ「遅れています」と DM
 - LLM のエラー本文はログ・画面に出さない(ステータスと分類だけ)
@@ -119,17 +113,11 @@ passive は期間内の全フォロー先を通して新しい順に最大 `max_
 
 Mastodon 系の OAuth で求めるスコープは `read:accounts read:statuses read:notifications read:filters`(サーバーが scope 一覧を出していて、その中にこれらが無く `read` があるときは `read`)。書き込みのスコープは求めません。
 
-MiAuth で求める権限は構成で変わります。
+MiAuth で求める権限は `read:account` だけです(HTL の取得用)。
 
-| 構成 | MiAuth の permission | 用途 |
-|---|---|---|
-| bot あり・passive 有効(既定) | `read:account`, `read:mutes`, `read:blocks`, `read:channels` | HTL の取得 / passive まとめのページにミュート・リノートミュート・ブロック・チャンネルミュートを反映 |
-| bot あり・passive 無効 | `read:account` | HTL の取得 |
-| bot なし | `read:account` | HTL の取得(通知なし。まとめは Web で見る) |
+まとめは bot アカウントから本人だけに見えるダイレクト投稿(`specified`)で届く。
 
-まとめは bot アカウントから本人だけに見えるダイレクト投稿(`specified`)で届く。2026-11-26 より前に登録したトークンには `read:mutes` / `read:blocks` が無いので、passive のまとめページを開くと再ログインを求めます。2026-11-27 より前のトークンには `read:channels` が無く、その場合はチャンネルミュートだけ反映せずにページに注記します(ログインし直すと反映)。
-
-bot トークンの権限は `read:account`, `write:notes`(passive の `users/following` / `users/notes` に追加権限は不要)。他サーバーのユーザーにも、bot のサーバーが `users/show`(username + host)で解決したうえで送る。
+bot トークンの権限は `read:account`, `write:notes`。他サーバーのユーザーにも、bot のサーバーが `users/show`(username + host)で解決したうえで送る。
 
 ## 毎日のまとめ
 
@@ -143,12 +131,9 @@ bot トークンの権限は `read:account`, `write:notes`(passive の `users/fo
 ## まとめページ(`/s/{id}`)
 
 - すべて `Cache-Control: private, no-store`
-- active / passive とも持ち主本人のログインが必須(秘密 URL だけでは開けない)。未ログインではログイン画面への案内、別アカウントでは表示しない
-- passive: 依頼者本人のログイン(MiAuth 登録)が必須。表示のたびに本人のミュート・ブロック・ミュートワード(ハード含む)・インスタンスミュート・リノートミュート(リノートでだけ届いたノートで、リノートした全員がリノートミュート・ミュート・ブロック対象のとき)・チャンネルミュートで投稿リスト(話題のノート、見逃すと惜しいノート)を絞り、全ノートが消えた話題は話題ごと隠す。フィルターは登録時に取得し、10分ごとに取り直す
+- 持ち主本人のログインが必須(秘密 URL だけでは開けない)。未ログインではログイン画面への案内、別アカウントでは表示しない
 - 目次: 話題・見逃すと惜しいノート・メンションへのページ内リンク。PC は右列に追従、スマホは見出しの下に折りたたみ
-- ダウンロード: `?dl=md`(Markdown)/ `?dl=json`。ページと同じ閲覧条件で、passive はミュートで隠したノートを含まない。ミュート照合用の acct などページに出ない情報は含まない
-- 注意: passive の DM 本文と話題の説明文はミュート設定を読む前に作るので、ミュート対象の話題に触れることがあります
-- ミュート・ブロックの一覧(`filters_json`)はトークンと同じ鍵で暗号化して保存(旧版の平文は読んだときに暗号化し直す)
+- ダウンロード: `?dl=md`(Markdown)/ `?dl=json`。ページと同じ閲覧条件で、ページに出ない情報は含まない
 - ログインは署名クッキー + サーバー側のセッション(`session_days`、既定 30日)。ログアウトでサーバー側も無効になる。MiAuth も OAuth もログインを始めたブラウザでしか完了しない(state クッキー。OAuth の state は 10 分・1 回限り)
 
 ## 主な設定(全体は spec/v1.md §9)
@@ -178,7 +163,6 @@ bot トークンの権限は `read:account`, `write:notes`(passive の `users/fo
 | `allowed_hosts` | `[]` | 使えるサーバー(小文字で比較) |
 | `allow_private_hosts` | `false` | 非公開アドレスに解決する Misskey サーバーへの接続を許可する(SSRF ガードを外す)。ローカル開発・LAN 内自己ホスト用。通常は `false` のまま |
 | `bot.max_mention_age` | `"24h"` | これより古いメンションは処理しない |
-| `bot.passive_lang` | `"ja"` | passive の要約言語(`ja` / `en`) |
 
 ### 設定の再読み込み(SIGHUP)
 
@@ -192,10 +176,10 @@ bot トークンの権限は `read:account`, `write:notes`(passive の `users/fo
 ## データの保持(spec/v1.md §16)
 
 - ノートの本文は保存しない。まとめに残すのは、話題ごとの要約と、元ノートの URL・先頭 `excerpt_chars` 文字(既定 40、改行と MFM を除去、`@` `#` `$[` は全角にして無効化。CW 付きノートは CW の文言、空なら「(CW)」)・投稿者(`@user@host`、表示名は保存しない)だけ
-- 取得したノート・チャンク・map 結果・フォロー先の進捗(中間データ)は run が終わった(done / failed)時点で削除
+- 取得したノート・チャンク・map 結果(中間データ)は run が終わった(done / failed)時点で削除
 - 延期が続いて作成から `retention.max_run_hours`(既定 24時間)たっても終わらない run は取り消す(failed、中間データ削除、1日の上限には数えない。配信待ちの run は除く)。DM は送らず、Web の実行状況ページに「取り消しました。もう一度お試しください」と出す。さかのぼって読みたい人向けの [notestock](https://notestock.osa-p.net/) は、各ページのフッター「おすすめのサービス」にリンク(`web.recommended`)
-- まとめは run の終了から `retention.result_days`(既定 7日)で削除し、ページは「期限切れ」(410)。本文なしの run 記録は `retention.run_meta_days`(既定 30日)で削除し、run の残っていない passive 依頼者も同時に削除
-- 登録解除(bot の「登録解除」、Web の「登録を解除してデータを削除」ボタン)と、有効なトークンが無くなったとき(全端末のトークンが 401)は、アカウント・トークン・ミュート設定・ログインセッション・まとめ・中間データをすぐ削除(実行中の run も取り消し)。登録解除ではトークンをサーバー側でも取り消す。1日の上限の記録(`run_quota`、48時間)は残す
+- まとめは run の終了から `retention.result_days`(既定 7日)で削除し、ページは「期限切れ」(410)。本文なしの run 記録は `retention.run_meta_days`(既定 30日)で削除
+- 登録解除(bot の「登録解除」、Web の「登録を解除してデータを削除」ボタン)と、有効なトークンが無くなったとき(全端末のトークンが 401)は、アカウント・トークン・ログインセッション・まとめ・中間データをすぐ削除(実行中の run も取り消し)。登録解除ではトークンをサーバー側でも取り消す。1日の上限の記録(`run_quota`、48時間)は残す
 - bot が送ったダイレクト投稿は Misskey 側に残る(fedisum からは消さない)。不要なら利用者が自分で削除する
 - 投稿者があとで消したノートも、まとめの期限までは URL と抜粋が残る
 - 掃除は `serve` / `work` の起動時と以後 10分ごと(`store.Cleanup`)。2026-11-28 より前のまとめは起動時に新形式へ変換(本文・`match` は捨てる)、読めないものは削除
@@ -299,9 +283,8 @@ Docker: `docker compose exec fedisum /usr/local/bin/fedisum status -config /etc/
 
 ## 未実装(次にやること)
 
-- 実サーバーでの確認: passive(users/following の FORBIDDEN、リモート依頼者のカバー率、users/notes のページングと新しい順の打ち切り)、リノートミュート・チャンネルミュートの反映
 - MySQL / PostgreSQL のバイナリ設定での接続(どちらも `store.OpenDB` で組み込み利用する形では実 DB 確認済み: MariaDB 11.4 / MySQL 8.4 と PostgreSQL 16.2 (pgx / lib/pq) で migrate・upsert・claim の競合・export/import・rekey・freeze・登録解除まで。MySQL で組み込むときは DB を utf8mb4 で作ること(照合順序は utf8mb4_bin 推奨。`_ci` だと ID 比較が大小を区別しない)。DSN に `clientFoundRows=true` を付けないこと(claim の RowsAffected 判定が壊れる))
-- passive: AI 学習拒否フラグでの著者除外(`preventAiLearning` は本人にしか見えず、API では判定不可)
+- AI 学習拒否フラグでの著者除外(`preventAiLearning` は本人にしか見えず、API では判定不可)
 - Mastodon 系ログインの実サーバー確認(偽サーバーの試験のみ。kmyblue の si.okin-jp.net で確認予定)。スキーマ版 2(端末ごとのトークン)の MySQL / PostgreSQL 実 DB での確認
 - Misskey の自己失効(`i/revoke-token`)は develop で確認した API。リリース版で 4xx になる場合は取り消しを諦め、古いトークンはサーバーの連携アプリ一覧に残る
 
@@ -395,11 +378,8 @@ Docker: `docker compose exec fedisum /usr/local/bin/fedisum status -config /etc/
 設定に `bot` を書くと、`serve`(または cron の `work`)が bot アカウントへのメンションを `notes/mentions` でポーリングします(WebSocket 不使用、依存追加なし)。
 
 - bot アカウントのアクセストークンは「設定 → API」で発行し、権限は `read:account` と `write:notes` のみ。環境変数 `FEDISUM_BOT_TOKEN`(`token_env` で名前変更可)で渡す
-- 登録済みなら、まとめは**メンションした本人のトークンで本人の HTL から**作る(active)。bot アカウントは起動のきっかけと返信だけを担い、他人の HTL は読まない
-- bot と同じサーバーのアカウントで未登録なら passive(他サーバーのアカウントは登録リンクのみ。既定。`bot.passive: false` で無効化すると登録リンクだけを返す): bot のサーバー上で本人のフォロー一覧(`bot.max_following`、既定 500 人まで)と各フォロー先のノートから作る。対象はメンションした本人だけ
-  - 期間: メンションの「3時間」「2日」「12h」など → 無ければ本人の直前の投稿以降(下限 1時間) → それも無ければ 24時間。いずれも `max_period_days` が上限
-  - 返信: 要約 + カバー率 +「投稿リストの閲覧には登録が必要です」と登録リンク(ログイン後そのまとめページへ戻る)
-  - フォロー一覧が非公開(`followingVisibility` が `public` でない)なら、サーバーが一覧を返しても使わず、その旨と登録リンクを返す。設定値を返さないサーバーでは `users/following` の `FORBIDDEN` で判定する
+- 登録済みなら、まとめは**メンションした本人のトークンで本人の HTL から**作る。bot アカウントは起動のきっかけと返信だけを担い、他人の HTL は読まない
+- 未登録なら登録リンクを返す
 - 本人の特定は (ホームサーバー, username)。リモートユーザーは自分のサーバーの MiAuth 登録リンクへ案内される
 - 返信はすべて `specified`(本人だけに見える)でメンションへのリプライ。bot 起動の実行は通知(`notifications/create`)を送らず、返信で完了を知らせる
 - 初回起動時はそれまでのメンションを処理しない。処理済みメンションは DB に記録し二重返信を防ぐ
@@ -408,10 +388,10 @@ Docker: `docker compose exec fedisum /usr/local/bin/fedisum status -config /etc/
 
 | メンション例 | 動作 |
 |---|---|
-| `@sum まとめ` / `summary` | 登録済みならジョブ開始(active)→完了時にリンク付きで返信。未登録なら passive で要約して返信(他サーバーのアカウントと passive 無効時は登録リンク) |
-| `@sum 3時間分まとめて` | 期間を指定(登録済みは「前回以降」の代わりに直近3時間、未登録は passive の期間。上限 `max_period_days`) |
+| `@sum まとめ` / `summary` | 登録済みならジョブ開始→完了時にリンク付きで返信。未登録なら登録リンク |
+| `@sum 3時間分まとめて` | 期間を指定(「前回以降」の代わりに直近3時間。上限 `max_period_days`) |
 | `@sum help` | 使い方 |
-| `@sum 登録解除` / `unregister` | アカウント・トークン・ミュート設定・まとめ(実行中を含む、passive の分も)をすぐ削除。bot の DM は残る |
+| `@sum 登録解除` / `unregister` | アカウント・トークン・まとめ(実行中を含む)をすぐ削除。bot の DM は残る |
 
 コマンドは**メンション全体がコマンドのときだけ**動きます(メンション・URL・期間・「直近」「の」「を」などのつなぎ・句読点を除いた残りが、下の語と丁寧な語尾だけ)。「まとめありがとう」や「削除された投稿のまとめ」では動きません。
 

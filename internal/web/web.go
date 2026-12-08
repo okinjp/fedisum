@@ -21,7 +21,6 @@ import (
 	"gitlab.com/okin-jp-group/fedisum/internal/mastodon"
 	"gitlab.com/okin-jp-group/fedisum/internal/mfm"
 	"gitlab.com/okin-jp-group/fedisum/internal/misskey"
-	"gitlab.com/okin-jp-group/fedisum/internal/mute"
 	"gitlab.com/okin-jp-group/fedisum/internal/pipeline"
 	"gitlab.com/okin-jp-group/fedisum/internal/secret"
 	"gitlab.com/okin-jp-group/fedisum/internal/signin"
@@ -68,25 +67,11 @@ const (
 	stateCookie = "fedisum_state" // signed MiAuth session: binds the callback to this browser
 )
 
-// filterTTL is how long stored mute/block filters are used before the page
-// reads them again with the user's token.
-const filterTTL = 10 * time.Minute
-
 // Permissions asked through MiAuth. The user's token only reads: the summary
 // arrives as a direct note from the bot (without a bot nobody is notified,
-// and the summary is on the web page). With
-// passive mode, the summary pages of passive runs are filtered by the user's
-// own mutes and blocks, which need read:mutes (mutes and renote mutes),
-// read:blocks and read:channels (channel mutes).
-func Permissions(withBot, passive bool) []string {
-	if withBot && passive {
-		return []string{"read:account", "read:mutes", "read:blocks", "read:channels"}
-	}
+// and the summary is on the web page).
+func Permissions() []string {
 	return []string{"read:account"}
-}
-
-func (s *Server) passive() bool {
-	return s.Cfg.Bot != nil && (s.Cfg.Bot.Passive == nil || *s.Cfg.Bot.Passive)
 }
 
 type Server struct {
@@ -159,7 +144,7 @@ func (s *Server) Handler() http.Handler {
 			if icon == "" {
 				icon = strings.TrimSuffix(s.Cfg.BaseURL, "/") + "/icon.png"
 			}
-			return misskey.MiAuthURL(host, session, s.Cfg.AppName, icon, strings.TrimSuffix(s.Cfg.BaseURL, "/")+"/callback", Permissions(s.Cfg.Bot != nil, s.passive()))
+			return misskey.MiAuthURL(host, session, s.Cfg.AppName, icon, strings.TrimSuffix(s.Cfg.BaseURL, "/")+"/callback", Permissions())
 		}
 	}
 	mux := http.NewServeMux()
@@ -346,7 +331,7 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 // loggedOutData is what the login form needs: the last login's host as
 // the initial value.
 func (s *Server) loggedOutData(r *http.Request) map[string]any {
-	return map[string]any{"Account": nil, "AppName": s.Cfg.AppName, "Host": lastHost(r), "Next": "", "Passive": s.passive(),
+	return map[string]any{"Account": nil, "AppName": s.Cfg.AppName, "Host": lastHost(r), "Next": "",
 		"ResultDays": s.resultDays(), "BotDM": s.Cfg.Bot != nil}
 }
 
@@ -363,7 +348,6 @@ var hours = func() []int {
 type recentItem struct {
 	URL, Headline    string
 	SinceMs, UntilMs int64
-	Passive          bool
 	Daily            bool // the daily summary; otherwise started by hand (page, period or mention)
 }
 
@@ -382,7 +366,7 @@ func (s *Server) recent(r *http.Request, a *store.Account) []recentItem {
 			continue
 		}
 		out = append(out, recentItem{URL: "/s/" + run.PublicID.String, Headline: res.Headline,
-			SinceMs: run.SinceMs, UntilMs: run.UntilMs, Passive: run.Mode == store.ModePassive,
+			SinceMs: run.SinceMs, UntilMs: run.UntilMs,
 			Daily: run.PeriodKind == store.PeriodDaily})
 	}
 	return out
@@ -419,9 +403,8 @@ func (s *Server) csrfToken(r *http.Request) string {
 }
 
 // unregister deletes the logged-in user's registration at once: the
-// account with its token and mute filters, every login session, all their
-// results and intermediate data (an unfinished run included), and the
-// passive (no-registration) runs of the same account. The bot's DMs stay on
+// account with its token, every login session, and all their results and
+// intermediate data (an unfinished run included). The bot's DMs stay on
 // the Misskey servers; the page says how to delete them and the token.
 func (s *Server) unregister(w http.ResponseWriter, r *http.Request) {
 	a := s.account(r)
@@ -436,11 +419,6 @@ func (s *Server) unregister(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.Store.DeleteAccount(r.Context(), a.ID); err != nil {
 		s.Log.Error("unregister", "account", a.ID, "err", err)
-		http.Error(w, "internal error", 500)
-		return
-	}
-	if _, err := s.Store.DeletePassiveUserByAcct(r.Context(), a.Host, a.Username); err != nil {
-		s.Log.Error("unregister: passive runs", "account", a.ID, "err", err)
 		http.Error(w, "internal error", 500)
 		return
 	}
@@ -582,7 +560,7 @@ func (s *Server) deleteSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	run, err := s.Store.GetRunByPublicID(r.Context(), r.PathValue("pid"))
-	if err != nil || !s.owns(r.Context(), a, run) {
+	if err != nil || !s.owns(a, run) {
 		http.NotFound(w, r)
 		return
 	}
@@ -602,14 +580,9 @@ func (s *Server) deleteSummary(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/?deleted=1", http.StatusSeeOther)
 }
 
-// owns reports whether a is the user a run's summary belongs to: the
-// account itself for an active run, the same @user@host for a passive one.
-func (s *Server) owns(ctx context.Context, a *store.Account, run *store.Run) bool {
-	if run.Mode == store.ModePassive {
-		u, err := s.Store.GetPassiveUser(ctx, run.AccountID)
-		return err == nil && strings.EqualFold(a.Host, u.Host) && strings.EqualFold(a.Username, u.Username)
-	}
-	return run.AccountID == a.ID
+// owns reports whether a is the account a run's summary belongs to.
+func (s *Server) owns(a *store.Account, run *store.Run) bool {
+	return a != nil && run.AccountID == a.ID
 }
 
 func (s *Server) runStatus(w http.ResponseWriter, r *http.Request) {
@@ -656,17 +629,12 @@ func (s *Server) maxRun() time.Duration {
 }
 
 type summaryView struct {
-	NoChannels bool // the token cannot read channel mutes (registered before read:channels)
 	pipeline.Result
-	Passive      bool
-	CoverageLine string
-	HiddenNotes  int
-	HiddenTopics int
-	ExpiresMs    int64  // when retention deletes this result
-	MadeMs       int64  // when the summary was made (run finished; created while delivering)
-	DeleteURL    string // set when the viewer owns it and may delete it
-	DownloadURL  string // "/s/{pid}": ?dl=md / ?dl=json download the page
-	CSRF         string
+	ExpiresMs   int64  // when retention deletes this result
+	MadeMs      int64  // when the summary was made (run finished; created while delivering)
+	DeleteURL   string // set when the viewer owns it and may delete it
+	DownloadURL string // "/s/{pid}": ?dl=md / ?dl=json download the page
+	CSRF        string
 	// 雑まとめ side card (see zatsu.go): shown only when the owner
 	// turned it on; ZatsuMode is "long" (大盛り一杯) or "short" (小鉢三つ).
 	ZatsuOn        bool
@@ -676,22 +644,17 @@ type summaryView struct {
 }
 
 type gateView struct {
-	Active  bool // an active summary (not a passive one)
 	AppName string
 	Owner   string // "@user@host" the summary belongs to
 	Host    string
 	Next    string
 	Other   string // the account logged in instead, if any
-	Reauth  bool   // logged in, but the token cannot read mutes/blocks
-	Revoked bool   // the token was revoked (401): the registration was deleted
 }
 
-// summary renders /s/{public_id}. Every summary is owner-only: the
-// account itself for an active run, the requester (logged in through
-// MiAuth, with their own mutes applied) for a passive one. Anyone else
-// gets the gate page, and expiry is only revealed to the owner.
-// Downloads go through the same check. Every summary page is sent
-// with Cache-Control: private, no-store.
+// summary renders /s/{public_id}. Every summary is owner-only; anyone else
+// gets the gate page, and expiry is only revealed to the owner. Downloads go
+// through the same check. Every summary page is sent with
+// Cache-Control: private, no-store.
 func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
@@ -702,26 +665,15 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Who the summary belongs to, for the gate page and the login form.
-	var ownerAcct, ownerHost string
-	if run.Mode == store.ModePassive {
-		u, err := s.Store.GetPassiveUser(r.Context(), run.AccountID)
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		ownerAcct, ownerHost = "@"+u.Username+"@"+u.Host, u.Host
-	} else {
-		owner, err := s.Store.GetAccount(r.Context(), run.AccountID)
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		ownerAcct, ownerHost = "@"+owner.Username+"@"+owner.Host, owner.Host
+	owner, err := s.Store.GetAccount(r.Context(), run.AccountID)
+	if err != nil {
+		http.NotFound(w, r)
+		return
 	}
-	gate := gateView{Active: run.Mode != store.ModePassive, AppName: s.Cfg.AppName,
-		Owner: ownerAcct, Host: ownerHost, Next: "/s/" + pid}
+	gate := gateView{AppName: s.Cfg.AppName,
+		Owner: "@" + owner.Username + "@" + owner.Host, Host: owner.Host, Next: "/s/" + pid}
 	a := s.account(r)
-	if a == nil || !s.owns(r.Context(), a, run) {
+	if a == nil || !s.owns(a, run) {
 		status := http.StatusUnauthorized
 		if a != nil {
 			gate.Other = "@" + a.Username + "@" + a.Host
@@ -753,49 +705,6 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 	view.MadeMs = run.FinishedMs
 	if view.MadeMs == 0 {
 		view.MadeMs = run.CreatedMs
-	}
-	if run.Mode == store.ModePassive {
-		f, err := s.filters(r.Context(), a)
-		for try := 0; err != nil && misskey.IsTokenRevoked(err) && try < store.MaxDeviceTokens; try++ {
-			// this token is gone: drop it and read with another device's
-			left, derr := s.dropBestToken(r.Context(), a)
-			if derr != nil || left == 0 {
-				break
-			}
-			if a2, gerr := s.Store.GetAccount(r.Context(), a.ID); gerr == nil {
-				a = a2
-			}
-			f, err = s.filters(r.Context(), a)
-		}
-		if err != nil {
-			if misskey.IsTokenRevoked(err) {
-				// no working token left ends the registration (spec "保持"):
-				// tell the user once, then delete the account and everything
-				// it has now
-				s.notifyLinkLost(r.Context(), a)
-				if derr := s.Store.DeleteAccount(r.Context(), a.ID); derr != nil {
-					s.Log.Error("delete account of revoked token", "account", a.ID, "err", derr)
-				}
-				http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1})
-				gate.Revoked = true
-				s.renderStatus(w, r, http.StatusUnauthorized, "gate.html", gate)
-				return
-			}
-			if misskey.IsAuthError(err) {
-				gate.Reauth = true
-				s.renderStatus(w, r, http.StatusForbidden, "gate.html", gate)
-				return
-			}
-			s.Log.Warn("filters", "account", a.ID, "err", err)
-			http.Error(w, "ミュート・ブロックの設定を読めなかったため表示できません。少し待ってから開き直してください。", http.StatusBadGateway)
-			return
-		}
-		view.Passive = true
-		view.NoChannels = f.NoChannels
-		view.CoverageLine = pipeline.CoverageLine(&view.Result)
-		view.HiddenNotes, view.HiddenTopics = view.Result.FilterNotes(func(n pipeline.NoteRef) bool {
-			return f.HidesNote(n.MuteNote())
-		})
 	}
 	if run.State == store.StateDone || run.State == store.StateFailed {
 		view.DeleteURL = "/s/" + pid + "/delete"
@@ -838,97 +747,6 @@ func (s *Server) renderStatus(w http.ResponseWriter, r *http.Request, status int
 	w.Write(page)
 }
 
-// dropBestToken forgets the token the account's API calls use (the server
-// rejected it) and reports how many are left.
-func (s *Server) dropBestToken(ctx context.Context, a *store.Account) (int, error) {
-	t, err := s.Store.BestToken(ctx, a.ID)
-	if err != nil {
-		return 0, err
-	}
-	return s.Store.DropToken(ctx, t)
-}
-
-// notifyLinkLost is the bot's one DM when no token works any more.
-func (s *Server) notifyLinkLost(ctx context.Context, a *store.Account) {
-	if s.Notify == nil {
-		return
-	}
-	nctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	text := "fedisum との連携が切れたため、まとめを止めて登録データを削除しました。Web から再ログインすると再開できます: " + pipeline.RegisterURL(s.Cfg.BaseURL, a.Host, "")
-	if err := s.Notify(nctx, a, text); err != nil {
-		s.Log.Warn("link lost notice", "account", a.ID, "err", err)
-	}
-}
-
-// filters returns the account's mute/block filters, re-reading them with the
-// user's token when the stored copy is older than filterTTL. A stale copy is
-// used if the server cannot be reached, but not if the token is rejected.
-func (s *Server) filters(ctx context.Context, a *store.Account) (*mute.Filters, error) {
-	stored, serr := s.storedFilters(ctx, a)
-	if serr == nil && a.FiltersMs.Valid && store.Now()-a.FiltersMs.Int64 < filterTTL.Milliseconds() {
-		return stored, nil
-	}
-	fctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	f, err := s.fetchFilters(fctx, a)
-	if err == nil {
-		return f, nil
-	}
-	if !misskey.IsAuthError(err) && serr == nil {
-		s.Log.Warn("filters: using stored copy", "account", a.ID, "err", err)
-		return stored, nil
-	}
-	return nil, err
-}
-
-// storedFilters decodes accounts.filters_json, which is encrypted with the
-// secret box (like the token). A plaintext copy written before 2026-11-28
-// (it starts with "{") is read and re-saved encrypted, keeping its fetch
-// time.
-func (s *Server) storedFilters(ctx context.Context, a *store.Account) (*mute.Filters, error) {
-	if !a.FiltersJSON.Valid || a.FiltersJSON.String == "" {
-		return nil, store.ErrNotFound
-	}
-	v := a.FiltersJSON.String
-	if strings.HasPrefix(v, "{") {
-		f, err := mute.Parse(v)
-		if err != nil {
-			return nil, err
-		}
-		if enc, err := s.Box.Seal(v); err == nil && a.FiltersMs.Valid {
-			if err := s.Store.SetFiltersAt(ctx, a.ID, enc, a.FiltersMs.Int64); err != nil {
-				s.Log.Warn("filters: encrypt stored copy", "account", a.ID, "err", err)
-			}
-		}
-		return f, nil
-	}
-	plain, err := s.Box.Open(v)
-	if err != nil {
-		return nil, err
-	}
-	return mute.Parse(plain)
-}
-
-func (s *Server) fetchFilters(ctx context.Context, a *store.Account) (*mute.Filters, error) {
-	tok, err := s.Box.Open(a.TokenEnc)
-	if err != nil {
-		return nil, err
-	}
-	f, err := mute.Fetch(ctx, s.NewClient(a.Host, tok), a.Host)
-	if err != nil {
-		return nil, err
-	}
-	enc, err := s.Box.Seal(f.JSON())
-	if err != nil {
-		return nil, err
-	}
-	if err := s.Store.SetFilters(ctx, a.ID, enc); err != nil {
-		return nil, err
-	}
-	return f, nil
-}
-
 // errLabel turns a run's error/defer note into what the status page shows:
 // a category, never provider or server error texts.
 func errLabel(e string) string {
@@ -945,10 +763,6 @@ func errLabel(e string) string {
 		return "アクセストークンが拒否されました。ログインし直してください"
 	case strings.Contains(e, "bot token rejected"):
 		return "bot の設定に問題があります(運営者が確認します)"
-	case strings.Contains(e, "following hidden"):
-		return "フォロー一覧が公開されていません"
-	case strings.Contains(e, "no visible followees"):
-		return "見えるフォローがありません"
 	}
 	return "一時的なエラーのため再試行しています"
 }

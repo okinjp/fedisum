@@ -76,7 +76,7 @@ func TestBot(t *testing.T) {
 	if *calls != 0 || b.Online != nil {
 		t.Fatalf("offline bot talked to the server: %d", *calls)
 	}
-	if b.InProgress != 1 || b.DM["sent"] != 1 || b.DM["unresolved"] != 1 || b.AtCap != 1 || b.Passive != 1 || b.LastOK == nil || b.LastErrKnd != "rate_limit" {
+	if b.InProgress != 1 || b.DM["sent"] != 1 || b.DM["unresolved"] != 1 || b.AtCap != 1 || b.LastOK == nil || b.LastErrKnd != "rate_limit" {
 		t.Errorf("bot: %+v", b)
 	}
 

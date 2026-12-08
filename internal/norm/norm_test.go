@@ -58,9 +58,6 @@ func TestLineCW(t *testing.T) {
 	if strings.Contains(l, "HIDDENBODY") || !strings.Contains(l, "[CW: ネタバレ注意]") {
 		t.Errorf("line leaks CW body: %s", l)
 	}
-	if !strings.Contains(n.Raw, "HIDDENBODY") || !strings.HasPrefix(n.Raw, "ネタバレ注意") {
-		t.Errorf("raw (mute matching only) must keep cw + text: %q", n.Raw)
-	}
 	if n.LowSignal {
 		t.Error("CW notes are never low signal")
 	}
@@ -74,18 +71,18 @@ func TestFromNoteFields(t *testing.T) {
 	c := misskey.New("h.example", "")
 	long := strings.Repeat("あ", 3500)
 	orig := misskey.Note{ID: "o1", CreatedAt: time.Now(), UserID: "u2", User: misskey.User{Username: "b", Host: sp("r.example")}, Text: sp(long),
-		Visibility: "home", ChannelID: sp("ch1"), ReplyID: sp("p0"), Files: []misskey.File{{Comment: sp("猫の写真")}, {Comment: sp("")}},
+		Visibility: "home", ReplyID: sp("p0"), Files: []misskey.File{{Comment: sp("猫の写真")}, {Comment: sp("")}},
 		Reactions: map[string]int{"a": 2, "b": 3}, RenoteCount: 4}
 	rn := misskey.Note{ID: "rn1", CreatedAt: time.Now(), UserID: "u1", User: misskey.User{Username: "a"}, Renote: &orig, Visibility: "public"}
 	n, ok := FromNote(c, rn)
-	if !ok || n.ID != "o1" || n.Author != "@b@r.example" || !n.OnlyRenote || len(n.RenotedBy) != 1 || n.RenotedBy[0] != "@a" {
+	if !ok || n.ID != "o1" || n.Author != "@b@r.example" || len(n.RenotedBy) != 1 || n.RenotedBy[0] != "@a" {
 		t.Fatalf("renote fold: %+v", n)
 	}
-	if n.ChannelID != "ch1" || n.ReplyID != "p0" || n.FilesAlt != "猫の写真" || n.Reactions != 5 || n.Renotes != 4 || n.Vis != "home" {
+	if n.ReplyID != "p0" || n.FilesAlt != "猫の写真" || n.Reactions != 5 || n.Renotes != 4 || n.Vis != "home" {
 		t.Errorf("fields: %+v", n)
 	}
-	if len([]rune(n.Text)) > MaxTextRunes+1 || len([]rune(n.Raw)) != MaxRawRunes {
-		t.Errorf("caps: text %d raw %d", len([]rune(n.Text)), len([]rune(n.Raw)))
+	if len([]rune(n.Text)) > MaxTextRunes+1 {
+		t.Errorf("caps: text %d", len([]rune(n.Text)))
 	}
 	if !strings.Contains(Line(n), "[画像: 猫の写真]") || !strings.Contains(Line(n), "R5 RN4") {
 		t.Errorf("line: %s", Line(n))
@@ -93,8 +90,8 @@ func TestFromNoteFields(t *testing.T) {
 	if _, ok := FromNote(c, misskey.Note{}); ok {
 		t.Error("note without id accepted")
 	}
-	m := Merge(n, NormNote{ID: "o1", RenotedBy: []string{"@c", "@a"}, Text: "x", OnlyRenote: false})
-	if len(m.RenotedBy) != 2 || m.OnlyRenote {
+	m := Merge(n, NormNote{ID: "o1", RenotedBy: []string{"@c", "@a"}, Text: "x"})
+	if len(m.RenotedBy) != 2 {
 		t.Errorf("merge: %+v", m)
 	}
 	if EstimateTokens("abcd") != 2 || EstimateTokens("あい") != 3 {

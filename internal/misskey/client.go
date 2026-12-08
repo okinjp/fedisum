@@ -1,7 +1,6 @@
 // Package misskey is a minimal Misskey API client covering only what fedisum
-// needs: MiAuth, notes/timeline, notes/mentions, users/show, users/following,
-// users/notes, mute/list, blocking/list and notifications/create. Written
-// against the public API documentation.
+// needs: MiAuth, notes/timeline, notes/mentions, users/show and
+// notifications/create. Written against the public API documentation.
 package misskey
 
 import (
@@ -297,10 +296,8 @@ type User struct {
 	Name        *string `json:"name"`
 	IsBot       bool    `json:"isBot"`
 	Description *string `json:"description"` // only in UserDetailed
-	// UserDetailed only. Note: preventAiLearning / noCrawle are MeDetailed
-	// only (not visible to others), so they cannot be honored for authors.
-	FollowingCount      *int   `json:"followingCount"`
-	FollowingVisibility string `json:"followingVisibility"`
+	// Note: preventAiLearning / noCrawle are MeDetailed only (not visible
+	// to others), so they cannot be honored for authors.
 	// Lang is the account's language setting (MeDetailed only, /api/i;
 	// e.g. "ja-JP"; null when unset).
 	Lang *string `json:"lang"`
@@ -337,7 +334,6 @@ type Note struct {
 	Files        []File         `json:"files"`
 	URI          *string        `json:"uri"`
 	URL          *string        `json:"url"`
-	ChannelID    *string        `json:"channelId"`
 }
 
 // ReactionTotal sums all reaction counts.
@@ -463,166 +459,6 @@ func (c *Client) NotesCreate(ctx context.Context, n NoteCreate) (string, error) 
 		return "", err
 	}
 	return out.CreatedNote.ID, nil
-}
-
-// ---- passive mode (bot token, follow graph) ----
-
-// Following is one users/following entry.
-type Following struct {
-	ID         string `json:"id"`
-	FolloweeID string `json:"followeeId"`
-	Followee   *User  `json:"followee"`
-}
-
-// FollowingHidden reports whether the user's followingVisibility setting
-// says the follow list is not public ("private", "followers", ...). An
-// empty value means the server did not report the setting; that is not
-// treated as hidden here, and the server's own enforcement (a FORBIDDEN
-// from users/following) decides instead. Some servers return the list
-// even when the setting hides it, so callers that must honor the setting
-// check this before reading users/following.
-func (u User) FollowingHidden() bool {
-	return u.FollowingVisibility != "" && u.FollowingVisibility != "public"
-}
-
-// IsForbidden reports a FORBIDDEN API error, which users/following returns
-// when the user hides their follow list (followingVisibility).
-func IsForbidden(err error) bool {
-	var ae *APIError
-	return errors.As(err, &ae) && ae.Code == "FORBIDDEN"
-}
-
-// UsersFollowing fetches one page of whom userID follows, newest follow first.
-func (c *Client) UsersFollowing(ctx context.Context, userID, untilID string, limit int) ([]Following, error) {
-	b := map[string]any{"userId": userID, "limit": limit}
-	if untilID != "" {
-		b["untilId"] = untilID
-	}
-	var out []Following
-	err := c.post(ctx, "/api/users/following", b, &out)
-	return out, err
-}
-
-// UserNotes fetches one page of a user's notes in [sinceMs, untilMs], newest
-// first: the first page by untilDate, later pages by untilId (the oldest id
-// of the previous page). Sending since and until together keeps Misskey's
-// pagination descending. Replies to others and channel notes are left out,
-// as on a home timeline by default. allowPartial:false: see Timeline.
-func (c *Client) UserNotes(ctx context.Context, userID string, sinceMs, untilMs int64, untilID string, limit int) ([]Note, error) {
-	b := map[string]any{"userId": userID, "limit": limit, "withRenotes": true, "withReplies": false,
-		"withChannelNotes": false, "allowPartial": false, "sinceDate": sinceMs}
-	if untilID != "" {
-		b["untilId"] = untilID
-	} else {
-		b["untilDate"] = untilMs
-	}
-	var notes []Note
-	if err := c.post(ctx, "/api/users/notes", b, &notes); err != nil {
-		return nil, err
-	}
-	sort.SliceStable(notes, func(i, j int) bool { return notes[i].CreatedAt.After(notes[j].CreatedAt) })
-	return notes, nil
-}
-
-// LatestNoteBefore returns the user's newest note older than beforeID (any
-// kind, including replies), or nil if none is visible. allowPartial:false
-// (see Timeline): an empty partial answer would read as "no note".
-func (c *Client) LatestNoteBefore(ctx context.Context, userID, beforeID string) (*Note, error) {
-	b := map[string]any{"userId": userID, "limit": 1, "untilId": beforeID, "withReplies": true, "withRenotes": true, "allowPartial": false}
-	var notes []Note
-	if err := c.post(ctx, "/api/users/notes", b, &notes); err != nil {
-		return nil, err
-	}
-	if len(notes) == 0 {
-		return nil, nil
-	}
-	return &notes[0], nil
-}
-
-// ---- mute / block lists (user token: read:account, read:mutes, read:blocks) ----
-
-// MeFilters is the part of /api/i fedisum reads for filtering. Entries of
-// mutedWords are either ["a","b"] (all keywords) or "/regex/flags".
-type MeFilters struct {
-	ID             string            `json:"id"`
-	MutedWords     []json.RawMessage `json:"mutedWords"`
-	HardMutedWords []json.RawMessage `json:"hardMutedWords"`
-	MutedInstances []string          `json:"mutedInstances"`
-}
-
-func (c *Client) MeFilters(ctx context.Context) (*MeFilters, error) {
-	var m MeFilters
-	if err := c.post(ctx, "/api/i", nil, &m); err != nil {
-		return nil, err
-	}
-	return &m, nil
-}
-
-type relation struct {
-	ID      string `json:"id"`
-	Mutee   *User  `json:"mutee"`
-	Blockee *User  `json:"blockee"`
-}
-
-func (c *Client) relationList(ctx context.Context, path string, maxPages int) ([]User, error) {
-	var out []User
-	until := ""
-	for page := 0; page < maxPages; page++ {
-		b := map[string]any{"limit": 100}
-		if until != "" {
-			b["untilId"] = until
-		}
-		var rs []relation
-		if err := c.post(ctx, path, b, &rs); err != nil {
-			return nil, err
-		}
-		for _, r := range rs {
-			if r.Mutee != nil {
-				out = append(out, *r.Mutee)
-			}
-			if r.Blockee != nil {
-				out = append(out, *r.Blockee)
-			}
-		}
-		if len(rs) < 100 {
-			break
-		}
-		until = rs[len(rs)-1].ID
-	}
-	return out, nil
-}
-
-// MuteList returns the users the token owner mutes (up to maxPages*100).
-func (c *Client) MuteList(ctx context.Context, maxPages int) ([]User, error) {
-	return c.relationList(ctx, "/api/mute/list", maxPages)
-}
-
-// BlockingList returns the users the token owner blocks (up to maxPages*100).
-func (c *Client) BlockingList(ctx context.Context, maxPages int) ([]User, error) {
-	return c.relationList(ctx, "/api/blocking/list", maxPages)
-}
-
-// RenoteMuteList returns the users whose renotes the token owner mutes
-// (renote-mute/list, read:mutes; up to maxPages*100).
-func (c *Client) RenoteMuteList(ctx context.Context, maxPages int) ([]User, error) {
-	return c.relationList(ctx, "/api/renote-mute/list", maxPages)
-}
-
-// Channel is the part of a packed channel fedisum reads.
-type Channel struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-}
-
-// ChannelMuteList returns the channels the token owner mutes
-// (channels/mute/list, read:channels; Misskey 2025.x+ / CherryPick with the
-// same endpoint). The endpoint returns the whole list, without paging.
-func (c *Client) ChannelMuteList(ctx context.Context) ([]Channel, error) {
-	var out []Channel
-	if err := c.post(ctx, "/api/channels/mute/list", nil, &out); err != nil {
-		return nil, err
-	}
-	return out, nil
 }
 
 // RevokeToken asks the server to revoke token (POST /api/i/revoke-token),

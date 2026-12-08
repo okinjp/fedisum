@@ -356,15 +356,6 @@ func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, host, api, 
 		return
 	}
 	acc.TokenEnc = enc
-	// Read the user's mutes and blocks now, so a passive summary page can be
-	// filtered right away (Misskey only). Best effort: the page retries.
-	if s.passive() && api == store.APIMisskey {
-		fctx, fcancel := context.WithTimeout(ctx, 20*time.Second)
-		if _, err := s.fetchFilters(fctx, acc); err != nil {
-			s.Log.Warn("filters at registration", "account", id, "err", err)
-		}
-		fcancel()
-	}
 	if old := s.sessionID(r); old != "" {
 		_ = s.Store.DeleteWebSession(ctx, old)
 	}

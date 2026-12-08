@@ -27,7 +27,7 @@ type RunsOptions struct {
 type RunRow struct {
 	ID          string     `json:"id"`
 	Owner       string     `json:"owner"`
-	Kind        string     `json:"kind"`  // web, bot, daily, passive
+	Kind        string     `json:"kind"`  // web, bot, daily
 	State       string     `json:"state"` // the step, or done / failed
 	Phase       string     `json:"phase"` // running, due, deferred, done, failed
 	Attempts    int        `json:"attempts"`
@@ -147,7 +147,6 @@ func (r *Runs) Text(w io.Writer) error {
 // RunDetail is fedisum runs show.
 type RunDetail struct {
 	RunRow
-	Mode        string         `json:"mode"`
 	PeriodKind  string         `json:"period_kind,omitempty"`
 	PeriodSince *time.Time     `json:"period_since"`
 	PeriodUntil *time.Time     `json:"period_until"`
@@ -163,19 +162,8 @@ type RunDetail struct {
 	Notes       map[string]int `json:"notes_stored,omitempty"`
 	Excluded    int            `json:"notes_excluded,omitempty"`
 	Chunks      *ChunkSummary  `json:"chunks,omitempty"`
-	Followees   *Followees     `json:"followees,omitempty"`
 
 	e *Env
-}
-
-// Followees is a passive run's progress over the follow graph.
-type Followees struct {
-	Total   int `json:"total"`
-	Local   int `json:"local"`
-	Remote  int `json:"remote"`
-	Fetched int `json:"fetched"`
-	Skipped int `json:"skipped"`
-	Errors  int `json:"errors"`
 }
 
 // ChunkSummary is the map step's progress.
@@ -196,7 +184,7 @@ func BuildRunDetail(ctx context.Context, e *Env, id string) (*RunDetail, error) 
 	if err != nil {
 		return nil, fmt.Errorf("run %s: %w", id, err)
 	}
-	d := &RunDetail{e: e, RunRow: e.runRow(e.owners(ctx), r), Mode: r.Mode, PeriodKind: r.PeriodKind,
+	d := &RunDetail{e: e, RunRow: e.runRow(e.owners(ctx), r), PeriodKind: r.PeriodKind,
 		PeriodSince: e.T(r.SinceMs), PeriodUntil: e.T(r.UntilMs), Lang: r.Lang, Updated: e.T(r.UpdatedMs),
 		Notice: r.Notice, FeedShort: r.FeedShort, HasResult: r.HasResult}
 	if r.LeaseUntil > e.nowMs() && isUnfinished(r.State) {
@@ -248,15 +236,6 @@ func BuildRunDetail(ctx context.Context, e *Env, id string) (*RunDetail, error) 
 			}
 			d.Chunks = cs
 		}
-		if r.Mode == store.ModePassive {
-			fs, err := e.Store.FolloweeStats(ctx, r.ID)
-			if err != nil {
-				return nil, err
-			}
-			if fs.Total > 0 {
-				d.Followees = &Followees{fs.Total, fs.Local, fs.Remote, fs.Fetched, fs.Skipped, fs.Errors}
-			}
-		}
 	}
 	return d, nil
 }
@@ -267,7 +246,7 @@ func (d *RunDetail) Text(w io.Writer) error {
 	line := func(k, v string) { fmt.Fprintf(tw, "%s\t%s\n", k, v) }
 	line("run", d.ID)
 	line("owner", d.Owner)
-	line("kind", d.Kind+" ("+d.Mode+")")
+	line("kind", d.Kind)
 	line("state", d.State+" / "+d.Phase)
 	line("attempts", fmt.Sprint(d.Attempts))
 	line("period", fmtT(d.PeriodSince)+" – "+fmtT(d.PeriodUntil)+" ("+dash(d.PeriodKind)+")")
@@ -313,10 +292,6 @@ func (d *RunDetail) Text(w io.Writer) error {
 	}
 	if d.Notes != nil {
 		line("notes stored", fmt.Sprintf("timeline %d, mentions %d, excluded %d", d.Notes["tl"], d.Notes["mention"], d.Excluded))
-	}
-	if d.Followees != nil {
-		f := d.Followees
-		line("followees", fmt.Sprintf("%d (local %d, remote %d): fetched %d, skipped %d, errors %d", f.Total, f.Local, f.Remote, f.Fetched, f.Skipped, f.Errors))
 	}
 	if d.Chunks != nil {
 		c := d.Chunks

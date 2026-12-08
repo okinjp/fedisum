@@ -116,7 +116,7 @@ func TestUpgradeFrom1a75ece(t *testing.T) {
 
 	a, err := s.GetAccount(ctx, "acc-old")
 	if err != nil || a.Host != "mi.example" || a.Username != "olduser" || a.TokenEnc == "" ||
-		!a.FiltersJSON.Valid || a.LastUntilMs.Int64 != 1764986400000 || a.DailyHour.Valid {
+		a.LastUntilMs.Int64 != 1764986400000 || a.DailyHour.Valid {
 		t.Fatalf("account: %v %+v", err, a)
 	}
 	if a2, err := s.FindAccountByAcct(ctx, "mi.example", "OldUser"); err != nil || a2.ID != "acc-old" {
@@ -149,8 +149,16 @@ func TestUpgradeFrom1a75ece(t *testing.T) {
 	if v, err := s.GetKV(ctx, "bot_since"); err != nil || v != "n0" {
 		t.Errorf("bot_state: %q %v", v, err)
 	}
-	if pu, err := s.GetPassiveUser(ctx, "pas-old"); err != nil || pu.BotUserID != "bot-u1" {
-		t.Errorf("passive user: %v %+v", err, pu)
+	// step 3: passive mode is gone — its tables and columns are dropped
+	for _, q := range []string{
+		`SELECT COUNT(*) FROM sqlite_master WHERE name IN ('passive_users','run_followees')`,
+		`SELECT COUNT(*) FROM pragma_table_info('accounts') WHERE name IN ('filters_json','filters_ms')`,
+		`SELECT COUNT(*) FROM pragma_table_info('runs') WHERE name='mode'`,
+	} {
+		var n int
+		if err := s.DB.QueryRow(q).Scan(&n); err != nil || n != 0 {
+			t.Errorf("passive leftovers %q: %d %v", q, n, err)
+		}
 	}
 
 	// export, and import into a fresh database
@@ -340,5 +348,60 @@ func TestStepsNumbered(t *testing.T) {
 	}
 	if SchemaVersion() < BaselineVersion {
 		t.Fatal(SchemaVersion())
+	}
+}
+
+// Step 3 on a version-2 database that still holds passive data: passive
+// runs (a delivering one holding active_key included), the passive tables
+// and the filter/mode columns go; active runs stay.
+func TestRemovePassiveStep(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTest(t) // fresh, current version
+	for _, q := range []string{
+		`CREATE TABLE passive_users (id VARCHAR(32) PRIMARY KEY, host VARCHAR(255), username VARCHAR(128), bot_user_id VARCHAR(32), created_ms BIGINT)`,
+		`CREATE TABLE run_followees (run_id VARCHAR(32), user_id VARCHAR(32), acct VARCHAR(300), is_local SMALLINT, state VARCHAR(8), notes INT)`,
+		`ALTER TABLE accounts ADD COLUMN filters_json TEXT`,
+		`ALTER TABLE accounts ADD COLUMN filters_ms BIGINT`,
+		`ALTER TABLE runs ADD COLUMN mode VARCHAR(8) NOT NULL DEFAULT 'active'`,
+		`INSERT INTO passive_users VALUES('p1','h.example','bob','b1',1)`,
+		`INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,mode,active_key,owner_key) VALUES('pr','p1',0,1,'delivering',0,0,1,1,'passive','h.example/b1','h.example/b1')`,
+		`INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,mode) VALUES('pr2','p1',0,1,'done',0,0,1,1,'active')`,
+		`INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,mode) VALUES('ar','a1',0,1,'done',0,0,1,1,'active')`,
+		`INSERT INTO run_notes(run_id,note_id,kind,created_ms,author_id,norm_json) VALUES('pr','n','tl',1,'x','{}'),('ar','n','tl',1,'x','{}')`,
+		`INSERT INTO run_followees VALUES('pr','f','@f',1,'pending',0)`,
+		`UPDATE schema_meta SET version=2 WHERE id=1`,
+	} {
+		if _, err := s.DB.Exec(q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	for i := 0; i < 2; i++ { // idempotent
+		if err := s.Migrate(ctx); err != nil {
+			t.Fatalf("migrate #%d: %v", i, err)
+		}
+	}
+	if v, _ := metaRow(t, s); v != SchemaVersion() || v != 3 {
+		t.Errorf("version %d", v)
+	}
+	for _, id := range []string{"pr", "pr2"} {
+		if _, err := s.GetRun(ctx, id); !errors.Is(err, ErrNotFound) {
+			t.Errorf("passive run %s kept: %v", id, err)
+		}
+	}
+	if _, err := s.GetRun(ctx, "ar"); err != nil {
+		t.Errorf("active run deleted: %v", err)
+	}
+	var n int
+	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM run_notes`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("run_notes %d %v", n, err)
+	}
+	for _, q := range []string{
+		`SELECT COUNT(*) FROM sqlite_master WHERE name IN ('passive_users','run_followees')`,
+		`SELECT COUNT(*) FROM pragma_table_info('accounts') WHERE name LIKE 'filters%'`,
+		`SELECT COUNT(*) FROM pragma_table_info('runs') WHERE name='mode'`,
+	} {
+		if err := s.DB.QueryRow(q).Scan(&n); err != nil || n != 0 {
+			t.Errorf("leftovers %q: %d %v", q, n, err)
+		}
 	}
 }

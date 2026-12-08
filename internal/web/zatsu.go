@@ -11,7 +11,7 @@ import (
 // 雑まとめ settings live in accounts.settings_json: {"zatsu":bool,
 // "zatsu_mode":"long"|"short"}. Generation always happens at finish
 // time; the setting only opens display and sharing on the summary page,
-// so passive runs and older summaries can show it once turned on.
+// so older summaries can show it once turned on.
 type accountSettings struct {
 	Zatsu     bool   `json:"zatsu"`
 	ZatsuMode string `json:"zatsu_mode"`
@@ -72,14 +72,7 @@ func (s *Server) fillZatsu(view *summaryView, r *http.Request, run *store.Run) {
 	if view.Zatsu == "" && len(view.ZatsuShorts) == 0 {
 		return
 	}
-	var owner *store.Account
-	if run.Mode == store.ModePassive {
-		if u, err := s.Store.GetPassiveUser(r.Context(), run.AccountID); err == nil {
-			owner, _ = s.Store.FindAccountByAcct(r.Context(), u.Host, u.Username)
-		}
-	} else {
-		owner, _ = s.Store.GetAccount(r.Context(), run.AccountID)
-	}
+	owner, _ := s.Store.GetAccount(r.Context(), run.AccountID)
 	st := settingsOf(owner)
 	if owner == nil || !st.Zatsu {
 		return
@@ -99,7 +92,7 @@ func (s *Server) fillZatsu(view *summaryView, r *http.Request, run *store.Run) {
 		texts = view.ZatsuShorts
 	}
 	viewer := s.account(r)
-	isOwner := viewer != nil && s.owns(r.Context(), viewer, run)
+	isOwner := s.owns(viewer, run)
 	view.ZatsuOn = true
 	view.ZatsuMode = mode
 	view.ZatsuHasShorts = len(view.ZatsuShorts) > 0

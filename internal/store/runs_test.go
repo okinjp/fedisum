@@ -137,7 +137,7 @@ func TestCreateRunOnceConcurrent(t *testing.T) {
 }
 
 // A run is leased to one worker at a time; an expired lease can be taken
-// over; passive runs past queued are capped.
+// over.
 func TestClaimDueRun(t *testing.T) {
 	ctx := context.Background()
 	s1, path := openTest(t)
@@ -197,17 +197,6 @@ func TestClaimDueRun(t *testing.T) {
 		t.Fatalf("wins=%d", wins)
 	}
 
-	// passive cap
-	_ = s1.Advance(ctx, "a", StateDone, nil, 0)
-	_ = s1.CreateRun(ctx, Run{ID: "p1", AccountID: "x", Mode: ModePassive, OwnerKey: "k1"})
-	_ = s1.CreateRun(ctx, Run{ID: "p2", AccountID: "y", Mode: ModePassive, OwnerKey: "k2"})
-	_ = s1.Advance(ctx, "p1", StateFollowing, nil, Now()+3600_000) // running, not due
-	if _, err := s1.ClaimDueRun(ctx, ClaimOptions{Owner: "w", Lease: time.Minute, MaxPassive: 1}); !errors.Is(err, ErrNotFound) {
-		t.Errorf("queued passive run must wait while the cap is reached: %v", err)
-	}
-	if r, err := s1.ClaimDueRun(ctx, ClaimOptions{Owner: "w", Lease: time.Minute, MaxPassive: 2}); err != nil || r.ID != "p2" {
-		t.Errorf("under the cap: %v %v", r, err)
-	}
 }
 
 func TestDMAndNoticeOnce(t *testing.T) {
@@ -350,8 +339,11 @@ func TestMigrateBackfillsOwnerKeys(t *testing.T) {
 	if active["r1"].Valid && active["r2"].Valid {
 		t.Errorf("two unfinished runs hold the slot: %v", active)
 	}
-	if active["r3"].Valid || active["r4"].String != "h.example/b1" {
-		t.Errorf("done / passive: %v", active)
+	if active["r3"].Valid {
+		t.Errorf("done run holds the slot: %v", active)
+	}
+	if _, ok := active["r4"]; ok {
+		t.Errorf("passive run survived the upgrade: %v", active)
 	}
 	if st, _ := s.ClaimMention(ctx, "old-mention", time.Minute); st != MentionDone {
 		t.Errorf("mentions seen before the upgrade count as done: %d", st)
@@ -394,9 +386,6 @@ func TestStoreErrorsOnClosedDB(t *testing.T) {
 	}
 	if err := s.DeleteAccount(ctx, "a"); err == nil {
 		t.Error("DeleteAccount")
-	}
-	if _, err := s.DeletePassiveUser(ctx, "b"); err == nil {
-		t.Error("DeletePassiveUser")
 	}
 	if err := s.DeleteRun(ctx, "r"); err == nil {
 		t.Error("DeleteRun")
@@ -446,9 +435,8 @@ func TestRecentResults(t *testing.T) {
 	ctx := context.Background()
 	id, _ := s.UpsertAccount(ctx, Account{ID: "a", Host: "h.example", RemoteUserID: "u", Username: "Alice", TokenEnc: "e"})
 	for _, q := range []string{
-		`INSERT INTO passive_users(id,host,username,bot_user_id,created_ms) VALUES('p1','H.example','alice','u',1)`,
 		`INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,public_id,result_json) VALUES('r1','` + id + `',0,1,'done',0,0,1,1,'P1','{}')`,
-		`INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,public_id,result_json,mode) VALUES('r2','p1',0,1,'done',0,0,2,2,'P2','{}','passive')`,
+		`INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,public_id,result_json) VALUES('r2','` + id + `',0,1,'done',0,0,2,2,'P2','{}')`,
 		`INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,public_id) VALUES('r3','` + id + `',0,1,'done',0,0,3,3,'P3')`,
 		`INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms,public_id,result_json) VALUES('r4','other',0,1,'done',0,0,4,4,'P4','{}')`,
 		`INSERT INTO runs(id,account_id,since_ms,until_ms,state,next_ms,attempts,created_ms,updated_ms) VALUES('r5','` + id + `',0,1,'mapping',0,0,5,5)`,
@@ -467,6 +455,6 @@ func TestRecentResults(t *testing.T) {
 		got = append(got, r.ID)
 	}
 	if strings.Join(got, ",") != "r2,r1" {
-		t.Errorf("recent = %v (want the kept results, passive included, newest first)", got)
+		t.Errorf("recent = %v (want the kept results, newest first)", got)
 	}
 }

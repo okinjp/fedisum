@@ -1,5 +1,6 @@
 # 取得段階の抽象化+キャッシュと、Mistral / Groq のモデル割り振り
 
+> **2026-12-08 追記: passive モードは廃止した。** `MaxPassive` やフォロー先取得を前提にした記述・将来計画は取り消す。
 > **合流時の注記 (2026-12-06 21:15)**: main へ合流した時点の実装との差分。
 > - 本文中の「未push3コミット」(Reader 抽象 / mkreader / mdreader) は main に入っている。
 >   `fedi.Reader` は Me / Home / Mentions / Authors の読み取り専用で、passive は Reader の外のまま (本文の前提どおり)。

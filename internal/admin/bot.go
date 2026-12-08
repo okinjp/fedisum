@@ -23,7 +23,6 @@ type BotReport struct {
 	// AtCap: owners who used their whole runs_per_day in the last 24 hours.
 	AtCap      int          `json:"owners_at_daily_cap"`
 	RunsPerDay int          `json:"runs_per_day"`
-	Passive    int          `json:"passive_requesters"`
 	Online     *OnlineCheck `json:"online,omitempty"`
 
 	e *Env
@@ -71,9 +70,6 @@ func BuildBot(ctx context.Context, e *Env, since time.Duration, online bool) (*B
 			b.AtCap++
 		}
 	}
-	if b.Passive, err = e.Store.PassiveCount(ctx); err != nil {
-		return nil, err
-	}
 	if online {
 		b.Online = e.checkBotToken(ctx)
 	}
@@ -118,7 +114,6 @@ func (b *BotReport) Text(w io.Writer) error {
 	line("delivery DMs (last "+Dur(time.Duration(b.WindowSec)*time.Second)+")",
 		fmt.Sprintf("sent %d, unknown %d, recipient not found %d", b.DM[store.DMSent], b.DM[store.DMUnknown], b.DM[store.DMUnresolved]))
 	line("at the daily cap", fmt.Sprintf("%d requester(s) (runs_per_day %d, last 24h)", b.AtCap, b.RunsPerDay))
-	line("passive requesters", fmt.Sprint(b.Passive))
 	if b.Online != nil {
 		v := "OK: " + b.Online.Detail
 		if !b.Online.OK {
