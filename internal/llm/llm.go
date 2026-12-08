@@ -28,7 +28,7 @@ type ProviderConfig struct {
 	// /about drops the preventAiLearning caveat (there is no training
 	// to refuse). Default false keeps the caveat.
 	NoTraining bool `json:"no_training,omitempty"`
-	JSONMode  bool   `json:"json_mode"`             // send response_format json_object
+	JSONMode   bool `json:"json_mode"` // send response_format json_object
 
 	// RPM / TPM space requests within one process (in memory): after a
 	// request of t tokens the next waits 60/RPM s and 60*t/TPM s. 0 = no
@@ -68,6 +68,17 @@ type ProviderConfig struct {
 	// parameter may answer 400, so auto sends it only where it is known to
 	// be accepted.
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+
+	// ExtraBody is merged into the request body as written, for the
+	// provider-specific switches fedisum has no setting for: pinning a
+	// routing provider with zero data retention (OpenRouter / NanoGPT
+	// "provider"), turning reasoning off where reasoning_effort does
+	// not reach (OpenRouter "reasoning", chat_template_kwargs
+	// enable_thinking). The keys fedisum sets itself (model, messages,
+	// temperature, max_tokens, response_format, reasoning_effort,
+	// stream) are refused by ValidateConfig and always win, so
+	// extra_body cannot change what is asked or how the reply is read.
+	ExtraBody map[string]any `json:"extra_body,omitempty"`
 
 	MaxInputTokens  int `json:"max_input_tokens,omitempty"` // per request input budget
 	MaxOutputTokens int `json:"max_output_tokens,omitempty"`
@@ -343,8 +354,9 @@ func (c *Chain) Complete(ctx context.Context, r Request) (*Response, error) {
 }
 
 // httpError is a non-2xx reply. verdict is set for the replies that stop
-// the provider for a while: 429 (read by the provider's RateLimitParser)
-// and 401/403 (the key is wrong or lacks access: a day). The reply body is
+// the provider for a while: 429 (read by the provider's RateLimitParser),
+// 401/403 (the key is wrong or lacks access: a day) and 402 (balance or
+// quota exhausted: a day). The reply body is
 // never kept: provider error texts can echo request content, so logs,
 // runs.error and pages get only the status and the classification.
 type httpError struct {
@@ -366,19 +378,27 @@ func (c *Chain) logStop(p *Provider, he *httpError, until, now time.Time) {
 	args := []any{"provider", p.cfg.Name, "status", he.status, "kind", he.verdict.Kind.String(), "reason", he.verdict.Reason,
 		"until", until.UTC().Format(time.RFC3339), "wait", until.Sub(now).Round(time.Second).String()}
 	if he.verdict.Kind == VerdictDisabled {
-		c.Log.Warn("llm provider stopped for a day (check key, model name and access)", args...)
+		c.Log.Warn("llm provider stopped for a day (check key, model name, access and balance)", args...)
 		return
 	}
 	c.Log.Info("llm provider rate limited", args...)
 }
 
 func (p *Provider) complete(ctx context.Context, msgs []Message, maxOut int) (*Response, error) {
-	body := map[string]any{
-		"model":       p.cfg.Model,
-		"messages":    msgs,
-		"temperature": 0.2,
-		"max_tokens":  maxOut,
+	body := make(map[string]any, len(p.cfg.ExtraBody)+6)
+	for k, v := range p.cfg.ExtraBody {
+		body[k] = v
 	}
+	// fedisum's own keys win over extra_body (ValidateConfig refuses
+	// them there; this keeps a config that skipped validation honest,
+	// including reasoning_effort "off" and json_mode off).
+	delete(body, "reasoning_effort")
+	delete(body, "response_format")
+	delete(body, "stream")
+	body["model"] = p.cfg.Model
+	body["messages"] = msgs
+	body["temperature"] = 0.2
+	body["max_tokens"] = maxOut
 	if re := p.cfg.EffectiveReasoningEffort(); re != "" {
 		body["reasoning_effort"] = re
 	}
@@ -406,6 +426,14 @@ func (p *Provider) complete(ctx context.Context, msgs []Message, maxOut int) (*R
 		return nil, &httpError{status: res.StatusCode, verdict: &v}
 	case res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden:
 		v := Verdict{Kind: VerdictDisabled, Reason: "authentication / permission denied"}
+		return nil, &httpError{status: res.StatusCode, verdict: &v}
+	case res.StatusCode == http.StatusPaymentRequired:
+		// Balance or quota exhausted (a prepaid provider used up, a
+		// key's monthly cap, Mistral's free tier ending 2027-01-01):
+		// retrying within the day will not refill it, so stop for a
+		// day like a bad key and let the next provider take over.
+		// Topping up is picked up when the stop passes.
+		v := Verdict{Kind: VerdictDisabled, Reason: "payment required (balance / quota exhausted?)"}
 		return nil, &httpError{status: res.StatusCode, verdict: &v}
 	case modelGone(res.StatusCode, data):
 		v := Verdict{Kind: VerdictDisabled, Reason: "model not found (renamed or retired?)"}

@@ -110,6 +110,12 @@ func ValidateConfig(cfg ProviderConfig) error {
 	if cfg.BackoffBaseSec < 0 {
 		return fmt.Errorf("provider %s: backoff_base_sec must be >= 0", cfg.Name)
 	}
+	for k := range cfg.ExtraBody {
+		switch k {
+		case "model", "messages", "temperature", "max_tokens", "response_format", "reasoning_effort", "stream":
+			return fmt.Errorf("provider %s: extra_body must not set %q (fedisum sets it itself)", cfg.Name, k)
+		}
+	}
 	return nil
 }
 
