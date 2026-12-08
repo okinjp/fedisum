@@ -51,7 +51,11 @@ func TestAboutPage(t *testing.T) {
 		{"empty text", &config.Config{Web: config.Web{About: config.About{Text: []string{}}}}, nil,
 			[]string{"<h2>これは何か</h2>", "<h2>データの扱いと、まとめ対象について</h2>"}, []string{"Misskey 系と Mastodon 系"}},
 		{"no training", &config.Config{Providers: []llm.ProviderConfig{{Name: "a", NoTraining: true}, {Name: "b", NoTraining: true}}}, nil,
-			[]string{"bot、#nobot設定のユーザーのノートも除外します"}, []string{"preventAiLearning"}},
+			[]string{"bot、#nobot設定のユーザーのノートも除外します"},
+			// The bot/#nobot exclusion is stated once, and the thinning
+			// note is not promised on the summary page (meta notes were
+			// removed there except for partial failures).
+			[]string{"preventAiLearning", "bot、#nobot設定のユーザーのノートは除きます", "そのことはまとめページに書きます"}},
 		{"one provider may train", &config.Config{Providers: []llm.ProviderConfig{{Name: "a", NoTraining: true}, {Name: "b"}}}, nil,
 			[]string{"preventAiLearning"}, nil},
 	} {

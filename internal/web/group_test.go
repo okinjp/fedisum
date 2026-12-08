@@ -247,7 +247,8 @@ func TestGroupDisabled(t *testing.T) {
 		strings.Contains(rec.Body.String(), `href="/?target=group"`) {
 		t.Errorf("top page still offers the group:\n%s", rec.Body)
 	}
-	if rec := e.do("GET", "/about", nil, nil, dc); strings.Contains(rec.Body.String(), "グループに紐付けると") {
+	if rec := e.do("GET", "/about", nil, nil, dc); strings.Contains(rec.Body.String(), "グループに紐付けると") ||
+		strings.Contains(rec.Body.String(), "グループのまとめはメンバー全員") {
 		t.Errorf("about still offers the group:\n%s", rec.Body)
 	}
 	for _, tc := range []struct {
