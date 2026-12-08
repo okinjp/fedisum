@@ -46,18 +46,23 @@ type exportNotable struct {
 }
 
 type exportDoc struct {
-	Version   int             `json:"version"`
-	Account   string          `json:"account"`
-	Since     string          `json:"since"`
-	Until     string          `json:"until"`
-	Made      string          `json:"made"`
-	Expires   string          `json:"expires"`
-	Headline  string          `json:"headline"`
-	Topics    []exportTopic   `json:"topics"`
-	Notable   []exportNotable `json:"notable"`
-	Mentions  []exportNote    `json:"mentions,omitempty"`
-	Fetched   int             `json:"fetched"`
-	Summarize int             `json:"summarized"`
+	Version int `json:"version"`
+	// ID, Zatsu and ZatsuShorts are set only by the API
+	// (GET /api/v1/summaries/{pid}); downloads leave them out.
+	ID          string          `json:"id,omitempty"`
+	Zatsu       string          `json:"zatsu,omitempty"`
+	ZatsuShorts []string        `json:"zatsu_shorts,omitempty"`
+	Account     string          `json:"account"`
+	Since       string          `json:"since"`
+	Until       string          `json:"until"`
+	Made        string          `json:"made"`
+	Expires     string          `json:"expires"`
+	Headline    string          `json:"headline"`
+	Topics      []exportTopic   `json:"topics"`
+	Notable     []exportNotable `json:"notable"`
+	Mentions    []exportNote    `json:"mentions,omitempty"`
+	Fetched     int             `json:"fetched"`
+	Summarize   int             `json:"summarized"`
 	// FeedFrom: the home timeline held nothing older than this (the
 	// period's earlier part is missing); absent when it reached the start.
 	FeedFrom string `json:"feed_from,omitempty"`

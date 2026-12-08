@@ -1,0 +1,29 @@
+{{template "head"}}<title>APIトークン - {{.AppName}}</title></head><body>
+<h1><span>{{.AppName}}<span class="sub">APIトークン</span></span></h1>
+{{with .NewToken}}<div class="card notice" role="status">
+<p><strong>トークンを発行しました。</strong></p>
+<code class="tok">{{.}}</code>
+<p class="muted">この表示は一度だけです。閉じると二度と表示されません。</p>
+</div>{{end}}
+{{with .Error}}<div class="card"><p class="err">{{.}}</p></div>{{end}}
+<div class="card">
+<h2>新しいトークン</h2>
+<p class="muted">自分のまとめをスクリプトなどから取得するためのトークンです。読み取り専用で、有効なトークンは{{.Max}}本までです。</p>
+<form class="issue" method="post" action="/tokens"><input type="hidden" name="csrf" value="{{.CSRF}}">
+<label class="col grow">名前 <input type="text" name="name" placeholder="例: 日記スクリプト" maxlength="64" required></label>
+<label class="col">期限 <select name="days"><option value="30">30日</option><option value="90">90日</option><option value="365" selected>365日</option><option value="0">無期限</option></select></label>
+<button class="pri"{{if frozen}} disabled{{end}}>発行する</button>
+</form>
+</div>
+<div class="card">
+<h2>発行済みトークン</h2>
+{{if .List}}<ul class="devs">{{range .List}}
+<li><div class="dv"><span class="name">{{.Name}}</span>{{if .Revoked}} <span class="tag">失効済み</span>{{else if .Expired}} <span class="tag">期限切れ</span>{{end}} <span class="muted">{{.Prefix}}…</span><br>
+<span class="muted"><span class="nw">作成 {{ms .CreatedMs}}</span> ・ <span class="nw">期限 {{if .ExpiresMs}}{{ms .ExpiresMs}}{{else}}無期限{{end}}</span> ・ <span class="nw">最終使用 {{if .LastUsedMs}}{{ms .LastUsedMs}}{{else}}なし{{end}}</span></span></div>
+<form method="post" action="/tokens/revoke"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">
+{{if or .Revoked .Expired}}<button{{if frozen}} disabled{{end}}>削除</button>{{else}}<button class="danger"{{if frozen}} disabled{{end}}>失効</button>{{end}}</form></li>{{end}}
+</ul>{{else}}<p class="muted">まだ発行していません。</p>{{end}}
+<p class="muted">失効すると、そのトークンはすぐに使えなくなります。トークンを知っている人はあなたのまとめを読めるので、秘密として保管してください。</p>
+</div>
+<p><a href="/">トップページへ戻る</a></p>
+{{template "foot"}}

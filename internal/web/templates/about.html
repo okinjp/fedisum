@@ -30,6 +30,15 @@
 {{if not .NoTraining}}<li>AI 学習を拒否する設定（preventAiLearning）は、API で判定できないため、その設定だけでは除外できません。拒否したい場合は、プロフィールに #nobot と書いてください</li>
 {{end}}</ul>
 </div>
+<div class="card">
+<h2>API</h2>
+<p>自分のまとめを、スクリプトなどから取得できます。ログインして<a href="/tokens">APIトークン</a>を発行し、<code>Authorization: Bearer</code> ヘッダーで送ってください。読み取り専用で、ブラウザからは使えません。</p>
+<ul>
+<li><code>GET /api/v1/me</code>: アカウントと、今日あと何回まとめられるか</li>
+<li><code>GET /api/v1/summaries</code>: 自分のまとめの一覧</li>
+<li><code>GET /api/v1/summaries/{id}</code>: まとめの本文</li>
+</ul>
+</div>
 {{with .Bot}}<div class="card">
 <h2>bot</h2>
 <p><a href="{{.URL}}" rel="noopener">{{.Acct}}</a></p>

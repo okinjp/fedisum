@@ -96,6 +96,7 @@ type Server struct {
 	// Notify sends the user a DM from the bot (nil without a bot): the
 	// notice of a login from a new device.
 	Notify func(ctx context.Context, acc *store.Account, text string) error
+	api    *apiBuckets
 	tmpl   *template.Template
 	// tmplFrozen is tmpl with "frozen" true: pages rendered while the
 	// server is frozen disable the buttons that change data.
@@ -165,6 +166,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /run/{id}", s.runStatus)
 	mux.HandleFunc("GET /s/{pid}", s.summary)
 	mux.HandleFunc("GET /about", s.about)
+	mux.HandleFunc("GET /tokens", s.tokensPage)
+	mux.HandleFunc("POST /tokens", s.issueToken)
+	mux.HandleFunc("POST /tokens/revoke", s.revokeToken)
+	s.api = &apiBuckets{read: newRateBucket(60), authFail: newRateBucket(20)}
+	mux.HandleFunc("GET /api/v1/me", s.apiMe)
+	mux.HandleFunc("GET /api/v1/summaries", s.apiSummaries)
+	mux.HandleFunc("GET /api/v1/summaries/{pid}", s.apiSummary)
+	mux.HandleFunc("/api/", s.apiNotFound)
 	mux.HandleFunc("POST /s/{pid}/delete", s.deleteSummary)
 	for path := range staticFiles {
 		mux.HandleFunc("GET "+path, serveStatic)
@@ -185,7 +194,7 @@ func secure(h http.Handler, origin string) http.Handler {
 		// "Origin: null" on POST (Fetch spec, serializing a request origin),
 		// which the check below rejects. Other sites still get no referrer.
 		w.Header().Set("Referrer-Policy", "same-origin")
-		if r.Method == http.MethodPost { // CSRF: same-origin POSTs only
+		if r.Method == http.MethodPost && !strings.HasPrefix(r.URL.Path, "/api/") { // CSRF: same-origin POSTs only (the API uses Bearer tokens, no cookie)
 			if o := r.Header.Get("Origin"); o != "" && !strings.EqualFold(o, origin) {
 				// says what was expected: a base_url that does not match the
 				// URL in the browser (behind a proxy, or a local test) is the
@@ -213,6 +222,11 @@ func (s *Server) frozen(h http.Handler) http.Handler {
 		writes := (r.Method != http.MethodGet && r.Method != http.MethodHead && r.URL.Path != "/theme" && r.URL.Path != "/logout") || r.URL.Path == "/callback"
 		if writes {
 			if m, err := s.readMaintenance(r.Context()); err == nil && m.On {
+				if strings.HasPrefix(r.URL.Path, "/api/") {
+					w.Header().Set("Retry-After", "600")
+					writeAPIError(w, http.StatusServiceUnavailable, "maintenance", "メンテナンス中です")
+					return
+				}
 				s.maintenancePage(w, r)
 				return
 			}

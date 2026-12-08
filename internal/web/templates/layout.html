@@ -44,6 +44,10 @@ ol.toc{padding-left:1.4rem;margin:.5rem 0}ol.toc li{margin:.15rem 0}ul.toc2{list
 details.tocsp summary{cursor:pointer;font-weight:bold}.tocpc{display:none}[id]{scroll-margin-top:1rem}
 @media (min-width:900px){body.wide{max-width:64rem}.cols{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:0 1.5rem;align-items:start}.cols.sum{grid-template-columns:minmax(0,7fr) minmax(0,4fr);grid-template-rows:auto 1fr}.sum>.main{grid-column:1;grid-row:1/span 2}.sum>.side{grid-column:2;grid-row:1}.cols.sum{grid-template-rows:auto 1fr auto}.sum>.main{grid-row:1/span 3}.sum>.sidecol{grid-column:2;grid-row:2}.sum>.side2{grid-column:2;grid-row:3}.stickystack{position:sticky;top:1rem;max-height:calc(100vh - 2rem);overflow:auto}.stickystack>.tocpc{display:block}details.tocsp{display:none}}
 @media (max-width:899px){.cols.sum{display:flex;flex-direction:column}.sum>.side{order:1}.sum>.main{order:2}.sum>.sidecol,.stickystack{display:contents}.zatsuside{order:3}.sum>.side2{order:4}}
+code.tok{display:block;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.85rem;background:var(--bg);border:1px solid var(--bd);border-radius:6px;padding:.5rem .7rem;overflow-wrap:anywhere;margin:.5rem 0}
+label.col{display:flex;flex-direction:column;align-items:stretch;gap:.2rem}
+form.issue{display:flex;flex-wrap:wrap;gap:.6rem;align-items:flex-end}
+form.issue .grow{flex:1 1 12rem}form.issue input{width:100%;box-sizing:border-box}
 @media (max-width:599px){h1{font-size:1.3rem}h1 .sub{display:block;font-size:.8rem;font-weight:400;color:var(--mu);line-height:1.4}h1 .sub::before{content:none}button.pri{width:100%;min-height:44px}.row .end{margin-left:0}}
 </style>{{emailoff}}{{end}}
 {{define "maint"}}<div class="maint" role="status"><p class="mh">メンテナンス中({{.Since}} から)</p><p>サーバー移行のため、まとめの作成・ログイン・設定の変更を止めています。これまでのまとめは読めます。</p>{{if .Message}}<p>管理者より: {{linkify .Message}}</p>{{end}}</div>{{end}}
