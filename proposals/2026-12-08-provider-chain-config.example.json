@@ -1,0 +1,55 @@
+{
+  "providers": [
+    {"name": "syn-ds", "base_url": "https://api.synthetic.new/openai/v1",
+     "model": "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017", "api_key_env": "SYNTHETIC_API_KEY",
+     "json_mode": true, "no_training": true, "reasoning_effort": "none",
+     "max_input_tokens": 12000, "max_output_tokens": 3000, "timeout_sec": 180},
+
+    {"name": "ng-ds", "base_url": "https://nano-gpt.com/api/v1",
+     "model": "deepseek/deepseek-v4.1-flash-1017", "api_key_env": "NANOGPT_API_KEY",
+     "json_mode": true, "no_training": true, "reasoning_effort": "none",
+     "extra_body": {"provider": {"only": ["cloudflare"], "allow_fallbacks": false, "zdr": true}},
+     "use_when_wait_over_sec": 120,
+     "max_input_tokens": 12000, "max_output_tokens": 3000, "timeout_sec": 180},
+
+    {"name": "ch-gemma", "base_url": "https://llm.chutes.ai/v1",
+     "model": "google/gemma-4-26B-A4B-it-TEE", "api_key_env": "CHUTES_API_KEY",
+     "json_mode": true, "no_training": true, "reasoning_effort": "off",
+     "extra_body": {"chat_template_kwargs": {"enable_thinking": false}},
+     "use_when_wait_over_sec": 120,
+     "max_input_tokens": 12000, "max_output_tokens": 3000, "timeout_sec": 180},
+
+    {"name": "syn-oss", "base_url": "https://api.synthetic.new/openai/v1",
+     "model": "hf:openai/gpt-oss-120b", "api_key_env": "SYNTHETIC_API_KEY",
+     "json_mode": true, "no_training": true, "reasoning_effort": "low",
+     "use_when_wait_over_sec": 600,
+     "max_input_tokens": 12000, "max_output_tokens": 3000, "timeout_sec": 180},
+
+    {"name": "or-ds", "base_url": "https://openrouter.ai/api/v1",
+     "model": "deepseek/deepseek-v4.1-flash-1017", "api_key_env": "OPENROUTER_API_KEY",
+     "json_mode": true, "no_training": true, "reasoning_effort": "off",
+     "extra_body": {"reasoning": {"effort": "none"},
+                    "provider": {"order": ["sail-research"], "allow_fallbacks": false, "zdr": true, "data_collection": "deny"}},
+     "use_when_wait_over_sec": 600,
+     "max_input_tokens": 12000, "max_output_tokens": 3000, "timeout_sec": 180},
+
+    {"name": "cf-gemma", "base_url": "https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1",
+     "model": "@cf/google/gemma-4-26b-a4b-it", "api_key_env": "CF_API_TOKEN",
+     "json_mode": true, "no_training": true, "reasoning_effort": "off",
+     "extra_body": {"chat_template_kwargs": {"enable_thinking": false}},
+     "use_when_wait_over_sec": 600,
+     "max_input_tokens": 12000, "max_output_tokens": 3000, "timeout_sec": 180},
+
+    {"name": "groq-qwen", "base_url": "https://api.groq.com/openai/v1",
+     "model": "qwen/qwen3.8-27b", "api_key_env": "GROQ_API_KEY",
+     "json_mode": true, "no_training": true, "rpm": 30, "tpm": 8000,
+     "use_when_wait_over_sec": 600,
+     "max_input_tokens": 5500, "max_output_tokens": 1500, "timeout_sec": 120},
+
+    {"name": "mistral-14b", "base_url": "https://api.mistral.ai/v1",
+     "model": "ministral-14b-latest", "api_key_env": "MISTRAL_API_KEY",
+     "json_mode": true, "no_training": true, "rpm": 2,
+     "use_when_wait_over_sec": 600,
+     "max_input_tokens": 12000, "max_output_tokens": 3000, "timeout_sec": 180}
+  ]
+}

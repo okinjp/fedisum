@@ -32,6 +32,7 @@ fedisum の要約(map / reduce)に使う LLM とプロバイダの検証結果�
 | [evals/2026-12-08-oss-map-ds-reduce.md](evals/2026-12-08-oss-map-ds-reduce.md) | gpt-oss で map、DeepSeek で reduce(Synthetic)。組み合わせは動くが、大きなチャンクでは粗くなる。小さなチャンクなら DeepSeek だけの場合に近く、枠の消費は約 1/3.6(推定) |
 | [proposals/2026-12-08-budget-aware-routing.md](proposals/2026-12-08-budget-aware-routing.md) | 提案: 残量(Synthetic の週枠 %、NanoGPT 残高)を見てプロバイダを切り替える |
 | [proposals/2026-12-08-provider-chain-config.md](proposals/2026-12-08-provider-chain-config.md) | 提案: 現行チェーン(並び順 + `use_when_wait_over_sec`)での設定案。Synthetic → NanoGPT/Chutes 使い切り → OpenRouter → 無料。`extra_body` の改修が前提 |
+| [proposals/2026-12-08-provider-chain-config.example.json](proposals/2026-12-08-provider-chain-config.example.json) | 設定例(改訂版): 門付きプロバイダチェーンの `providers` そのまま使える形 |
 | [providers-and-pricing.md](providers-and-pricing.md) | 無料枠・定額・従量のプロバイダ比較と費用試算、データの扱い |
 
 ## 評価の共通条件(12/6 以降)

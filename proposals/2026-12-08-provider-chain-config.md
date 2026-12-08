@@ -138,6 +138,20 @@ max_tokens / response_format / reasoning_effort / stream)を検証で弾き、
 出る(値は出さない)。設定案の syn-ds / or-ds / cf-gemma の3件で
 check が通ることを確認済み。402 は 401/403 と同じく1日停止+警告。
 
+## 設定例(改訂版、2026-12-08)
+
+レビューと決定を反映した、そのまま使える `providers` の設定例:
+[2026-12-08-provider-chain-config.example.json](2026-12-08-provider-chain-config.example.json)
+
+- 控え全部に門(ng-ds / ch-gemma は120秒、syn-oss / or-ds / cf-gemma /
+  groq-qwen / mistral-14b は600秒)、syn-oss は or-ds より前
+- 全件 `no_training: true`(決定 2026-12-08)
+- cf-gemma の `<ACCOUNT_ID>` は自分の Cloudflare アカウント ID に置き換える
+- キーは環境変数で渡す。OpenRouter のキーは月上限 $1 を付ける前提
+- 前提改修(`extra_body`、402 の1日停止、backlog 推定)は main 合流済み
+- `fedisum check` で通ることを確認済み(2026-12-08)。rpm/tpm 無しの
+  警告は門付き控えにも出るが、門が開く場面は限られるので許容
+
 ## レビューと改訂案(2026-12-08、てんぷろん。おき承認: 設定+改修2)
 
 設定案を実装の挙動と突き合わせたレビュー。最大の問題は、**map の並行配分が
