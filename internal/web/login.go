@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"gitlab.com/okin-jp-group/fedisum/internal/apierr"
 	"gitlab.com/okin-jp-group/fedisum/internal/mastodon"
 	"gitlab.com/okin-jp-group/fedisum/internal/misskey"
 	"gitlab.com/okin-jp-group/fedisum/internal/netguard"
@@ -31,6 +32,16 @@ const (
 	hostCookie       = "fedisum_host"   // the host of the last login, the form's initial value
 	deviceDays       = 400              // browsers cap cookie lifetimes at 400 days
 )
+
+// logServerErr logs a failed call to a user's server at Warn; the error
+// string carries at most 200 runes of the server's own text, the full
+// text (apierr.DetailOf) goes to Debug only.
+func (s *Server) logServerErr(msg, host string, err error) {
+	s.Log.Warn(msg, "host", host, "err", err)
+	if d := apierr.DetailOf(err); d != "" {
+		s.Log.Debug(msg+": server error text", "host", host, "text", d)
+	}
+}
 
 // loginTimeout bounds POST /login's outbound work (probing the server and,
 // for the Mastodon API, registering fedisum there); loginWriteMargin is
@@ -208,7 +219,7 @@ func (s *Server) oauthApp(ctx context.Context, host string, o *signin.OAuth) (*s
 func (s *Server) startOAuth(w http.ResponseWriter, r *http.Request, ctx context.Context, host, input string, o *signin.OAuth) {
 	app, err := s.oauthApp(ctx, host, o)
 	if err != nil {
-		s.Log.Warn("login: oauth app registration", "host", host, "err", err)
+		s.logServerErr("login: oauth app registration", host, err)
 		var rl *mastodon.RateLimitError
 		if errors.As(err, &rl) {
 			s.loginFormError(w, r, http.StatusServiceUnavailable, input, "あなたのサーバーが混み合っています。少し待ってからもう一度お試しください。")
@@ -300,13 +311,13 @@ func (s *Server) oauthCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		s.Log.Warn("oauth: token", "host", host, "err", err)
+		s.logServerErr("oauth: token", host, err)
 		back("failed")
 		return
 	}
 	me, err := s.newMastodon(host, token).VerifyCredentials(ctx)
 	if err != nil || me.ID == "" {
-		s.Log.Warn("oauth: verify_credentials", "host", host, "err", err)
+		s.logServerErr("oauth: verify_credentials", host, err)
 		back("failed")
 		return
 	}

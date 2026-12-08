@@ -33,7 +33,13 @@ type OAuthError struct {
 	Code     string
 	Endpoint string
 	Body     string
+	// Detail is the server's "error" as sent, cut to apierr.MaxDetail,
+	// for Debug logs only; Code and Endpoint are apierr.Snippet.
+	Detail string
 }
+
+// ServerDetail implements apierr.Detailed.
+func (e *OAuthError) ServerDetail() string { return e.Detail }
 
 func (e *OAuthError) Error() string {
 	msg := e.Code
@@ -100,7 +106,7 @@ func (c *Client) RevokeToken(ctx context.Context, endpoint, clientID, clientSecr
 func (c *Client) postOAuth(ctx context.Context, endpoint, ctype string, body io.Reader, out any) error {
 	u, err := url.Parse(endpoint)
 	if err != nil || (u.Scheme != "https" && !(u.Scheme == "http" && c.Scheme == "http")) || u.Host == "" {
-		return fmt.Errorf("mastodon: bad endpoint %q", endpoint)
+		return fmt.Errorf("mastodon: bad endpoint %q", apierr.Snippet(endpoint))
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, body)
 	if err != nil {
@@ -126,8 +132,11 @@ func (c *Client) postOAuth(ctx context.Context, endpoint, ctype string, body io.
 			Error string `json:"error"`
 		}
 		_ = json.Unmarshal(data, &e)
-		oe := &OAuthError{Status: res.StatusCode, Code: e.Error,
-			Endpoint: http.MethodPost + " " + u.Path}
+		oe := &OAuthError{Status: res.StatusCode, Code: apierr.Snippet(e.Error),
+			Endpoint: apierr.Snippet(http.MethodPost + " " + u.Path)}
+		if oe.Code != e.Error {
+			oe.Detail = apierr.Detail(e.Error)
+		}
 		if oe.Code == "" {
 			oe.Body = apierr.EmptyNote(data, res.Header.Get("Content-Type"))
 		}

@@ -106,7 +106,14 @@ type APIError struct {
 	Msg      string
 	Endpoint string
 	Body     string
+	// Detail is the server's error.message as sent, cut to
+	// apierr.MaxDetail, for Debug logs only; Msg and Code are
+	// apierr.Snippet (flattened, at most 200 runes).
+	Detail string
 }
+
+// ServerDetail implements apierr.Detailed.
+func (e *APIError) ServerDetail() string { return e.Detail }
 
 // HTTPStatus implements fedi's error classification.
 func (e *APIError) HTTPStatus() int { return e.Status }
@@ -228,8 +235,11 @@ func (c *Client) post(ctx context.Context, path string, body map[string]any, out
 			Error struct{ Code, Message string } `json:"error"`
 		}
 		_ = json.Unmarshal(data, &e)
-		ae := &APIError{Status: res.StatusCode, Code: e.Error.Code, Msg: e.Error.Message,
+		ae := &APIError{Status: res.StatusCode, Code: apierr.Snippet(e.Error.Code), Msg: apierr.Snippet(e.Error.Message),
 			Endpoint: http.MethodPost + " " + path}
+		if ae.Msg != e.Error.Message {
+			ae.Detail = apierr.Detail(e.Error.Message)
+		}
 		if ae.Msg == "" {
 			ae.Body = apierr.BodyNote(data, res.Header.Get("Content-Type"))
 		}

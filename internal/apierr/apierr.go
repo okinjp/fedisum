@@ -7,8 +7,6 @@ package apierr
 
 import (
 	"strings"
-	"unicode"
-	"unicode/utf8"
 )
 
 // MaxSnippet bounds the body excerpt kept in an error string. The body
@@ -22,15 +20,12 @@ const MaxSnippet = 200
 // (tags included): the point is recognising an error page, and the
 // excerpt is too short to be anything but a fingerprint.
 func BodyNote(data []byte, contentType string) string {
-	flat := flatten(string(data))
+	flat := Snippet(string(data)) // flattened and cut without copying the whole body
 	if flat == "" {
 		if ct := mediaType(contentType); ct != "" {
 			return "(empty body, content-type " + ct + ")"
 		}
 		return "(empty body)"
-	}
-	if utf8.RuneCountInString(flat) > MaxSnippet {
-		flat = string([]rune(flat)[:MaxSnippet]) + "…"
 	}
 	return "(body: " + flat + ")"
 }
@@ -49,25 +44,6 @@ func EmptyNote(data []byte, contentType string) string {
 		return "(unstructured body, content-type " + ct + ")"
 	}
 	return "(unstructured body)"
-}
-
-// flatten collapses every run of whitespace and control characters to
-// one space and trims the ends, so a body cannot inject log lines.
-func flatten(s string) string {
-	var b strings.Builder
-	space := false
-	for _, r := range s {
-		if unicode.IsSpace(r) || unicode.IsControl(r) {
-			space = b.Len() > 0
-			continue
-		}
-		if space {
-			b.WriteByte(' ')
-			space = false
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
 }
 
 // mediaType drops parameters ("text/html; charset=utf-8" -> "text/html").

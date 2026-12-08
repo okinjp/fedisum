@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"gitlab.com/okin-jp-group/fedisum/internal/apierr"
 	"gitlab.com/okin-jp-group/fedisum/internal/fedi"
 	"gitlab.com/okin-jp-group/fedisum/internal/llm"
 	"gitlab.com/okin-jp-group/fedisum/internal/mastodon"
@@ -369,7 +370,12 @@ func (e *Engine) handleErr(ctx context.Context, r *store.Run, src *htlSource, er
 		return nil
 	}
 	backoff := time.Duration(30*math.Pow(2, float64(r.Attempts))) * time.Second
+	// the error string carries at most 200 runes of a server's own text
+	// (apierr.Snippet); the full text goes to Debug only
 	e.Log.Warn("step failed", "run", r.ID, "state", r.State, "err", err)
+	if d := apierr.DetailOf(err); d != "" {
+		e.Log.Debug("step failed: server error text", "run", r.ID, "text", d)
+	}
 	failed, ferr := e.Store.Fail(ctx, r.ID, err.Error(), time.Now().Add(backoff).UnixMilli(), maxAttempts)
 	if ferr != nil {
 		return ferr
