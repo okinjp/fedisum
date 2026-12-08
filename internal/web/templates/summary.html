@@ -1,6 +1,6 @@
 {{define "toc"}}<ol class="toc">{{range $i, $t := .Topics}}<li><a href="#t{{$i}}">{{md $t.Title}}</a> <span class="imp">{{stars $t.Importance}}</span></li>{{end}}</ol>
 <ul class="toc2">{{if .Notable}}<li><a href="#notable">見逃すと惜しいノート</a> <span class="muted">{{len .Notable}}</span></li>{{end}}<li><a href="#mentions">あなた宛てのメンション</a> <span class="muted">{{.Stats.Mentions}}</span></li></ul>{{end}}
-{{template "head"}}<title>不在中のまとめ</title></head><body class="wide">
+{{template "head"}}<title>不在中のまとめ</title></head><body class="wide sumwide">
 <h1><span>不在中のまとめ{{if .MadeMs}}<span class="sub made">{{ms .MadeMs}} 作成</span>{{end}}</span></h1>
 <div class="row" style="justify-content:flex-end"><form method="get" action="/"><button>トップ</button></form></div>
 <div class="cols sum"><aside class="side card">
