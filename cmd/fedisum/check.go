@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strings"
 	"text/tabwriter"
 
@@ -47,12 +48,12 @@ func runCheck(path string, strict bool, out io.Writer) int {
 
 		fmt.Fprintln(out, "\nproviders (in order; the first that can take a request serves it):")
 		tw := tabwriter.NewWriter(out, 2, 4, 2, ' ', 0)
-		fmt.Fprintln(tw, "  name\tmodel\tstages\tlocal\tno_training\trpm\ttpm\tinput budget\tmax output\treasoning\ttimeout")
+		fmt.Fprintln(tw, "  name\tmodel\tstages\tlocal\tno_training\trpm\ttpm\tinput budget\tmax output\treasoning\textra_body\ttimeout")
 		for _, p := range r.Providers {
 			c := p.Config
-			fmt.Fprintf(tw, "  %s\t%s\t%s\t%v\t%v\t%s\t%s\t%d\t%d\t%s\t%ds\n",
+			fmt.Fprintf(tw, "  %s\t%s\t%s\t%v\t%v\t%s\t%s\t%d\t%d\t%s\t%s\t%ds\n",
 				c.Name, c.Model, p.Stages, c.Local, c.NoTraining, orDash(c.RPM), orDash(c.TPM),
-				p.InputBudget, c.MaxOutputTokens, reasoningLabel(c), c.TimeoutSec)
+				p.InputBudget, c.MaxOutputTokens, reasoningLabel(c), extraBodyLabel(c), c.TimeoutSec)
 		}
 		_ = tw.Flush()
 		fmt.Fprintf(out, "sizes (from the first provider of each step): map %s input %d / output %d, reduce %s input %d / output %d\n",
@@ -126,4 +127,19 @@ func reasoningLabel(c llm.ProviderConfig) string {
 		return re + " (auto)"
 	}
 	return re
+}
+
+// extraBodyLabel lists the extra_body keys a provider sends (values are
+// not shown), "-" for none, so a provider pinning that was meant to be
+// there is visible in the effective configuration.
+func extraBodyLabel(c llm.ProviderConfig) string {
+	if len(c.ExtraBody) == 0 {
+		return "-"
+	}
+	keys := make([]string, 0, len(c.ExtraBody))
+	for k := range c.ExtraBody {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return strings.Join(keys, ",")
 }

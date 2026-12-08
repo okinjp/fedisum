@@ -309,6 +309,7 @@ Docker: `docker compose exec fedisum /usr/local/bin/fedisum status -config /etc/
 | `local` / `json_mode` | このホストで完結するか / `response_format: json_object` を送るか |
 | `no_training` | 送った内容を学習に使わないことが保証されるプロバイダか(運営者の自己申告)。全プロバイダに付けると、about の AI 学習拒否設定 (preventAiLearning) に関する項目を出さない。既定は `false` で項目を出す |
 | `reasoning_effort` | 推論量(`reasoning_effort`)の送信: `auto`(既定。既知のホストとモデルの組だけ自動で送る。現在は `api.groq.com` の `gpt-oss` 系に `low`。それ以外には何も送らない)/ `off`(送らない)/ `none` / `minimal` / `low` / `medium` / `high`(書いたとおり送る)。モデル名だけでは判定しない(パラメータを知らないサーバーは 400 を返しうる)。gpt-oss に `none` は送れない(400。`fedisum check` が警告)。自動で送るものは `fedisum check` の表に `low (auto)` と出て、起動時ログ `llm reasoning_effort preset` にも出る |
+| `extra_body` | 要求の本文にそのまま合成するオブジェクト。プロバイダ固有の指定用(OpenRouter / NanoGPT の `provider` による ZDR 固定、`reasoning` や `chat_template_kwargs` による推論オフなど)。fedisum 自身が書くキー(`model` / `messages` / `temperature` / `max_tokens` / `response_format` / `reasoning_effort` / `stream`)は書けず、設定の検証で弾く |
 | `max_input_tokens` / `max_output_tokens` / `timeout_sec` | 1リクエストの入力上限(既定 6000)・出力上限(既定 1500)・タイムアウト(既定 180)。`tpm` があるときの入力上限は `min(max_input_tokens, tpm − max_output_tokens)`(先頭のプロバイダではチャンクの大きさもこれで決まる) |
 | `rpm` | 1プロセス内で次の送信まで 60/rpm 秒あける(0 = あけない) |
 | `tpm` | 1プロセス内で、t トークン(推定入力 + max_tokens)送ったら次まで 60×t/tpm 秒あける |
@@ -326,7 +327,7 @@ Docker: `docker compose exec fedisum /usr/local/bin/fedisum status -config /etc/
 - **非対称分割**: 先頭に合うプロバイダが全部埋まっていて、小さいプロバイダが空いているときは、チャンクの先頭からそのプロバイダに入る分だけを切り出して送り、残りは次に空いたプロバイダへ回します。reduce は割りません(入力が収まらないプロバイダは使わず、先頭が空くのを待ちます。話題を落としてまで小さいプロバイダには回しません)
 - **同時数は導出**: プロバイダごとの同時実行は、`rpm` / `tpm` の無いもの(ローカルなど)は 1、あるものは応答時間の移動平均 ÷ 開始間隔(最大 4)。1ステップで同時に飛ばす map の合計は最大 6(`parallel` で下げられる)。開始間隔は `rpm` / `tpm` の枠ちょうどではなく1割長く空ける(送信の揺らぎで境界を踏んで 429 になるのを避けるため。`rpm` は整数なので 1.8 のような指定ができない分)。429 の停止はこれまでどおり守る
 - **ステップ**: map の1ステップは 60秒まで新しい送信を始め、飛行中のものを待って終わります(他の run の順番が来る)。続きは次のステップで、空き時刻まで延期されるだけで sleep はしません。結果はチャンクの番号ごとに保存するので、同じチャンクなら完成するまとめは1件ずつ送った場合と同じです
-- **失敗時**: 429 / 401 / 403 / モデル消失のプロバイダは止めて(DB に記録)他へ回し、5xx や通信エラーのプロバイダはそのチャンクだけ外して他で再試行します。全プロバイダが待ちなら、一番早い空き時刻まで run を延期します
+- **失敗時**: 429 / 401 / 403 / 402 / モデル消失のプロバイダは止めて(DB に記録)他へ回し、5xx や通信エラーのプロバイダはそのチャンクだけ外して他で再試行します。全プロバイダが待ちなら、一番早い空き時刻まで run を延期します
 - **複数プロセス**(serve + cron の work)では、間隔と同時実行数はプロセスごとに数えるので、合計はプロセス数倍になり得ます(超過は提供元の 429 で止まる。従来と同じ割り切り)
 - フォロワー限定ノートを含むチャンクと、その run の reduce は `local: true` のプロバイダだけが担います(並行時も同じ)
 
@@ -367,7 +368,7 @@ Docker: `docker compose exec fedisum /usr/local/bin/fedisum status -config /etc/
 
 - モデル名は `model` の文字列だけなので、変わったら書き換えて再起動(`providers` は SIGHUP の対象外)。レート制限の状態は `name` に紐づくので、`name` を変えなければ引き継ぐ
 - `-latest` などの別名は提供元の更新に自動で追従するが、中身が黙って変わる(JSON の安定性や要約の質が変わりうる)。固定したいときは日付付きの ID を書く
-- モデルが無くなったとき(404、または 400 で `invalid_model` / `model_not_found` / `Invalid model` などを含む応答)は、401/403 と同じく 1日止めて警告ログ `llm provider stopped for a day (check key, model name and access)`(reason `model not found (renamed or retired?)`)を出し、次のプロバイダへ回す。すべて止まったら依頼者に一度だけ「遅れている」と通知し、ジョブは延期。応答本文は保存しない
+- モデルが無くなったとき(404、または 400 で `invalid_model` / `model_not_found` / `Invalid model` などを含む応答)は、401/403 と同じく 1日止めて警告ログ `llm provider stopped for a day (check key, model name, access and balance)`(reason `model not found (renamed or retired?)`)を出し、次のプロバイダへ回す。すべて止まったら依頼者に一度だけ「遅れている」と通知し、ジョブは延期。応答本文は保存しない
 - 起動時と以後 24時間ごとに各プロバイダの `GET {base_url}/models` を確認し、設定のモデルが一覧に無ければ `llm model not in the provider's model list: it may have been renamed or retired`、廃止予定日が載っていれば(Mistral の `deprecation`)`llm model is scheduled for retirement`(`retires` と `replacement`)を警告ログに出す。別名(`aliases`)と `models/` 接頭辞は一致とみなす。一覧の無いサーバー(ローカル等)は debug ログだけ。一覧に無くても応答するモデルがある(2026-12-05 時点の Mistral の `open-mistral-nemo`。ただし open-mistral-nemo は現在 ministral-8b に転送され、枠も共有する(2026-12-06 実測))ので、警告は「廃止の可能性」の意味で、送信は止めない
 - 複数のプロバイダを並べておけば、主のモデルが消えても要約は止まらない(止まったプロバイダは 1日使われず、他が受け持つ)
 
@@ -379,8 +380,8 @@ Docker: `docker compose exec fedisum /usr/local/bin/fedisum status -config /etc/
   - mistral: `x-ratelimit-limit-*` が 0(Free mode の主要モデル)→ 1日止めて警告ログ。`x-ratelimit-remaining-tokens-month` が 0 → 月の枠切れ(リセット日時が応答にないので 1日止める)。`Retry-After` があればそれ。`x-ratelimit-remaining-<req|tokens>-<窓>` が 0 → その窓の長さ(10秒・1分など)。どれもなければ(容量不足 3505 / 3801 を含む)下のバックオフ
   - openai(汎用): `Retry-After`(秒または HTTP-date)、`retry-after-ms`、`x-ratelimit-reset-requests` / `x-ratelimit-reset-tokens`(残り 0 の方を優先)
   - どれでも分からない 429: 60秒 → 120 → 240 … と倍にし、最大 1日、ただし次のリセット時刻(`reset_tz` の0時)で頭打ち。成功すると回数は 0 に戻る
-- 401 / 403 は 1日止めて警告ログ(キーの誤り・権限なし)
-- DB(`llm_state`)に書くのは状態が変わるときだけ: 429 / 401 / 403 を受けたときと、理由の分からない 429 のあと最初に成功したとき(回数を 0 に戻す)。普段の成功では書かない
+- 401 / 403 は 1日止めて警告ログ(キーの誤り・権限なし)。402 も同じく 1日止める(残高・枠の枯渇。プリペイドの使い切り、キーの月上限、無料枠の終了など。補充すれば停止が明けたときに自然に戻る)
+- DB(`llm_state`)に書くのは状態が変わるときだけ: 429 / 401 / 403 / 402 を受けたときと、理由の分からない 429 のあと最初に成功したとき(回数を 0 に戻す)。普段の成功では書かない
 - 旧版の `rpd` / `tpd`(日次の回数カウント)は廃止し、設定にあっても無視する。日次枠は 429 の解釈で扱う
 
 ## Bot モード
