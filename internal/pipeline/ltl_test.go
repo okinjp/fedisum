@@ -79,16 +79,3 @@ func TestLocalTimelineMisskey(t *testing.T) {
 		t.Errorf("last_until moved: %v, want %d", acc.LastUntilMs, mark)
 	}
 }
-
-// both cannot be started until the allocation stage.
-func TestBothNotYet(t *testing.T) {
-	e := newEnv(t, envOpt{})
-	acc, err := e.st.GetAccount(e.ctx, e.accID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, _, err := pipeline.StartActive(e.ctx, e.st, acc,
-		pipeline.Limits{MaxPeriodDays: 7, RunsPerDay: 3}, nil, 0, 0, store.TargetBoth); err != pipeline.ErrTargetNotYet {
-		t.Errorf("both start: %v", err)
-	}
-}

@@ -10,11 +10,11 @@
 <div class="row"><form method="get" action="/switch"><button{{if frozen}} disabled{{end}}>切り替え</button></form>
 <form method="post" action="/logout" class="end"><button>ログアウト</button></form></div>
 {{else}}<p>対象: <span class="seg"><a href="/?target=htl"{{if eq .Target "htl"}} class="on"{{end}}>ホーム</a><a href="/?target=ltl"{{if eq .Target "ltl"}} class="on"{{end}}>ローカル</a><a href="/?target=both"{{if eq .Target "both"}} class="on"{{end}}>ホーム＋ローカル</a></span></p>
-{{if eq .Target "both"}}<p class="muted">ホーム＋ローカルは、1日の実行回数を2回分使います(まだ準備中です)。</p>{{end}}
-<div class="row"><form method="post" action="/run"><input type="hidden" name="target" value="{{.Target}}"><button class="pri"{{if frozen}} disabled{{else if eq .Target "both"}} disabled{{else if .Quota}}{{if not .Quota.Left}} disabled{{end}}{{end}}>{{if eq .Target "htl"}}前回以降をまとめる{{else}}直近24時間をまとめる{{end}}</button></form>
+{{if eq .Target "both"}}<p class="muted">ホーム＋ローカルは、1日の実行回数を2回分使います。{{if .BothOneLeft}}あと1回分しか残っていないため、ホーム＋ローカルは選べません。{{end}}</p>{{end}}
+<div class="row"><form method="post" action="/run"><input type="hidden" name="target" value="{{.Target}}"><button class="pri"{{if frozen}} disabled{{else if .BothBlocked}} disabled{{else if .Quota}}{{if not .Quota.Left}} disabled{{end}}{{end}}>{{if eq .Target "htl"}}前回以降をまとめる{{else}}直近24時間をまとめる{{end}}</button></form>
 <form method="get" action="/switch" class="end"><button{{if frozen}} disabled{{end}}>切り替え</button></form>
 <form method="post" action="/logout"><button>ログアウト</button></form></div>{{end}}
-{{with .Quota}}<p class="muted">{{if .Left}}直近24時間で {{.Used}}/{{.Limit}}回使いました(あと{{.Left}}回)。{{else}}直近24時間の上限({{.Limit}}回)に達しました。次は {{ms .NextMs}} から使えます。{{end}}失敗した回は数えません。毎日のまとめは、ホーム＋ローカルの追加分を除いて数えません。</p>{{end}}
+{{with .Quota}}<p class="muted">{{if .Left}}直近24時間で {{.Used}}/{{.Limit}}回使いました(あと{{.Left}}回)。{{else}}直近24時間の上限({{.Limit}}回)に達しました。{{if .NextMs}}次は {{ms .NextMs}} から使えます。{{end}}{{end}}失敗した回は数えません。毎日のまとめは、ホーム＋ローカルの追加分を除いて数えません。</p>{{end}}
 </div>
 {{if not .Active}}<div class="card">
 <h2>期間を指定してまとめる</h2>
@@ -22,7 +22,7 @@
 <input type="hidden" name="target" value="{{.Target}}">
 <div class="row"><label>開始 <input type="datetime-local" name="since" required></label>
 <label>終了 <input type="datetime-local" name="until"></label>
-<button class="pri end"{{if frozen}} disabled{{else if eq .Target "both"}} disabled{{else if .Quota}}{{if not .Quota.Left}} disabled{{end}}{{end}}>まとめる</button></div>
+<button class="pri end"{{if frozen}} disabled{{else if .BothBlocked}} disabled{{else if .Quota}}{{if not .Quota.Left}} disabled{{end}}{{end}}>まとめる</button></div>
 </form>
 <p class="muted">終了を空にすると今までです({{.TZ}}{{if .MaxDays}}、最長{{.MaxDays}}日{{end}})。「前回以降」の起点は動かしませんが、1日の実行回数には数えます。</p>
 </div>{{end}}

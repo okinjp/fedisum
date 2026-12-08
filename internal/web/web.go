@@ -379,6 +379,9 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 				q := quotaView{Limit: lim.RunsPerDay, Used: min(used, lim.RunsPerDay), NextMs: next}
 				q.Left = q.Limit - q.Used
 				data["Quota"] = q
+				// both takes two slots: with one left it cannot start
+				data["BothBlocked"] = target == store.TargetBoth && q.Left < 2
+				data["BothOneLeft"] = target == store.TargetBoth && q.Left == 1
 			}
 		}
 	}
@@ -564,7 +567,10 @@ func (s *Server) setDaily(w http.ResponseWriter, r *http.Request) {
 	}
 	owner := store.OwnerKey(a.Host, a.RemoteUserID)
 	created := false
-	if hour >= 0 && target == store.TargetBoth {
+	// re-saving both while it is already on keeps the existing
+	// hold (or the no-re-reserve marker of a failed day)
+	alreadyBoth := pipeline.DailyTargetOf(a) == store.TargetBoth && a.DailyHour.Valid
+	if hour >= 0 && target == store.TargetBoth && !alreadyBoth {
 		var err error
 		created, err = s.Store.AcquireDailyReserve(r.Context(), a.ID, owner, s.Limits().RunsPerDay)
 		if errors.Is(err, store.ErrLimit) {
@@ -616,11 +622,7 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target := r.FormValue("target")
-	if target == store.TargetBoth {
-		http.Error(w, "ホーム＋ローカルはまだ準備中です。ホームかローカルを選んでください", http.StatusBadRequest)
-		return
-	}
-	if target != store.TargetLTL {
+	if target != store.TargetLTL && target != store.TargetBoth {
 		target = store.TargetHTL
 	}
 	run, _, created, err := pipeline.StartActive(r.Context(), s.Store, a, lim, nil, d, until, target)
@@ -794,11 +796,17 @@ type summaryView struct {
 	// counts (a feed that ended early; a local timeline cut at the cap).
 	FeedNote      string
 	TruncatedNote string
-	ExpiresMs     int64  // when retention deletes this result
-	MadeMs        int64  // when the summary was made (run finished; created while delivering)
-	DeleteURL     string // set when the viewer owns it and may delete it
-	DownloadURL   string // "/s/{pid}": ?dl=md / ?dl=json download the page
-	CSRF          string
+	// SourceNote is the per-source summarized counts (both/group);
+	// PartialNote says a source failed; ThinnedNote says the run
+	// was thinned by time buckets.
+	SourceNote  string
+	PartialNote string
+	ThinnedNote string
+	ExpiresMs   int64  // when retention deletes this result
+	MadeMs      int64  // when the summary was made (run finished; created while delivering)
+	DeleteURL   string // set when the viewer owns it and may delete it
+	DownloadURL string // "/s/{pid}": ?dl=md / ?dl=json download the page
+	CSRF        string
 	// 雑まとめ side card (see zatsu.go): shown only when the owner
 	// turned it on; ZatsuMode is "long" (大盛り一杯) or "short" (小鉢三つ).
 	ZatsuOn        bool
@@ -846,6 +854,36 @@ func fillTargetView(view *summaryView, run *store.Run) {
 		if ss.Truncated && ss.Kind == store.SourceLTL && ss.OldestMs > 0 {
 			view.TruncatedNote = "ローカルは流量が多いため、" + formatMs(ss.OldestMs) + " 以降のノートだけが対象になっています"
 		}
+	}
+	if len(view.Sources) > 1 {
+		var parts []string
+		for _, ss := range view.Sources {
+			parts = append(parts, fmt.Sprintf("%s %d件", ss.Label, ss.Summarized))
+		}
+		view.SourceNote = strings.Join(parts, "・")
+		if view.Stats.Deduped > 0 {
+			view.SourceNote += fmt.Sprintf("、重複 %d件を除く", view.Stats.Deduped)
+		}
+	}
+	for _, ss := range view.Sources {
+		if !ss.Failed {
+			continue
+		}
+		if ss.Fetched > 0 {
+			view.PartialNote = ss.Label + "の取得が途中で失敗したため、その分は一部だけ含まれています"
+		} else if len(view.Sources) == 2 {
+			other := view.Sources[0]
+			if other.Key == ss.Key {
+				other = view.Sources[1]
+			}
+			view.PartialNote = ss.Label + "の取得に失敗したため、" + other.Label + "だけのまとめになっています"
+		} else {
+			view.PartialNote = ss.Label + "の取得に失敗したため、その分は含まれていません"
+		}
+		break
+	}
+	if view.Stats.Thinned > 0 {
+		view.ThinnedNote = fmt.Sprintf("流量が多いため、期間全体から時間で均して抽出したノートを対象にしています(%d件を省略)", view.Stats.Thinned)
 	}
 }
 

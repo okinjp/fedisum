@@ -874,6 +874,12 @@ func (s *Store) DeleteAccount(ctx context.Context, id string) error {
 	if _, err := tx.ExecContext(ctx, `INSERT INTO token_revocations(id,host,api,token_enc,token_hash,due_ms,attempts,created_ms) SELECT t.id,a.host,a.api,t.token_enc,t.token_hash,?,0,? FROM account_tokens t JOIN accounts a ON a.id=t.account_id WHERE t.account_id=? AND NOT EXISTS (SELECT 1 FROM token_revocations r WHERE r.id=t.id)`, Now(), Now(), id); err != nil {
 		return err
 	}
+	// the daily both reservation goes with the account (the run
+	// quota rows stay, so re-registering does not reset the cap;
+	// a standing hold would otherwise deduct forever)
+	if _, err := tx.ExecContext(ctx, `DELETE FROM run_quota WHERE run_id=? AND kind=?`, ReserveRunID(id), QuotaReserve); err != nil {
+		return err
+	}
 	for _, q := range []string{
 		`DELETE FROM web_sessions WHERE account_id=?`,
 		`DELETE FROM account_tokens WHERE account_id=?`,

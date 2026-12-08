@@ -37,7 +37,7 @@
   ダウンロードには含まれない (Result の Zatsu はページの脇カード専用)。
 - quota は `store.QuotaUsage(ownerKey, limit)` で読める
   (直近24時間の counted run 数と、次に受け付ける時刻)。
-  既定 `runs_per_day` は3、daily は数えない。
+  既定 `runs_per_day` は3。daily は数えないが、daily both の追加1枠とその予約、手動 both の2枠は数える。
 - 一覧の材料は `store.RecentResults` (done で結果が残っている run を
   新しい順に)。トップページは上限30件で使っている。
 - access log はメソッド・ルート・短縮したパス・状態・バイト数・時間・
@@ -89,6 +89,7 @@
   "username": "user",
   "api": "misskey",
   "daily_hour": 7,
+  "daily_target": "htl",
   "quota": { "limit": 3, "used": 1, "left": 2, "next_at": null },
   "active_run": null,
   "result_days": 7,
@@ -96,7 +97,7 @@
 }
 ```
 
-- `daily_hour` は未設定なら null。`api` は accounts.api
+- `daily_hour` は未設定なら null。`daily_target` は毎日のまとめの対象 (`htl` / `ltl` / `both`)。`api` は accounts.api
   ("misskey" / "mastodon")。
 - `quota.next_at` は上限に達しているときだけ次回受付時刻、
   それ以外は null (`QuotaUsage` の nextMs が 0 のとき)。

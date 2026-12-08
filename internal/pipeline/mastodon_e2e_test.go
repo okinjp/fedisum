@@ -288,3 +288,85 @@ func TestLocalTimelineMastodon(t *testing.T) {
 		t.Error("a local run must not set last_until")
 	}
 }
+
+// A both run on a Mastodon account reads home and
+// timelines/public?local=true; the same statuses through both
+// merge by URI into one summary.
+func TestBothMastodon(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now()
+	md := newFakeMastodon(10, now.Add(-time.Minute))
+	ms := httptest.NewServer(md)
+	defer ms.Close()
+	var llmCalls int
+	var mu sync.Mutex
+	var sawFollowers bool
+	ls := httptest.NewServer(fakeLLM(t, &llmCalls, &mu, &sawFollowers))
+	defer ls.Close()
+	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	box, _ := secret.New([]byte(strings.Repeat("k", 32)))
+	enc, _ := box.Seal("tok")
+	host := strings.TrimPrefix(ms.URL, "http://")
+	accID, err := st.UpsertAccount(ctx, store.Account{ID: "acc1", Host: host, RemoteUserID: "me", Username: "alice", TokenEnc: enc, API: store.APIMastodon})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateRun(ctx, store.Run{ID: "run1", AccountID: accID, Target: store.TargetBoth,
+		SinceMs: now.Add(-time.Hour).UnixMilli(), UntilMs: now.UnixMilli()}); err != nil {
+		t.Fatal(err)
+	}
+	chain := &llm.Chain{Providers: []*llm.Provider{
+		llm.NewProvider(llm.ProviderConfig{Name: "tiny", BaseURL: ls.URL, Model: "m", MaxInputTokens: 2500, RPM: 1000}, ""),
+	}}
+	eng := &pipeline.Engine{Store: st, Box: box, LLM: chain,
+		Opt: pipeline.Options{PageDelay: time.Millisecond, BaseURL: "https://sum.example", Policy: norm.Policy{IncludeHome: true}},
+		NewClient: func(h, tok string) *misskey.Client {
+			t.Error("a Mastodon account must not use the Misskey client")
+			return misskey.New(h, tok)
+		},
+		NewMastodon: func(h, tok string) *mastodon.Client {
+			c := mastodon.New(h, tok)
+			c.Scheme = "http"
+			return c
+		}}
+	for i := 0; i < 200; i++ {
+		did, err := eng.Tick(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !did {
+			r, _ := st.GetRun(ctx, "run1")
+			if r.State == store.StateDone || r.State == store.StateFailed {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	r, _ := st.GetRun(ctx, "run1")
+	if r.State != store.StateDone {
+		t.Fatalf("state=%s err=%v", r.State, r.Error.String)
+	}
+	if md.paths["/api/v1/timelines/home"] == 0 || md.paths["/api/v1/timelines/public"] == 0 {
+		t.Errorf("paths %v, want both timelines read", md.paths)
+	}
+	var res pipeline.Result
+	if err := json.Unmarshal([]byte(r.ResultJSON.String), &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.Target != store.TargetBoth || len(res.Sources) != 2 {
+		t.Errorf("target %q sources %+v", res.Target, res.Sources)
+	}
+	if res.Stats.Deduped == 0 {
+		t.Errorf("stats %+v, want the overlap deduped by URI", res.Stats)
+	}
+	acc, _ := st.GetAccount(ctx, accID)
+	if acc.LastUntilMs.Valid {
+		t.Error("a both run must not set last_until")
+	}
+}

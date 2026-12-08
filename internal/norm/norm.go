@@ -54,6 +54,11 @@ type NormNote struct {
 	ThreadPrivate bool `json:"thread_private,omitempty"`
 	// ThreadCount: replies merged into this conversation head (0 = none).
 	ThreadCount int `json:"thread_count,omitempty"`
+	// ThreadLastMs: the latest reply's time in this conversation
+	// (the head's own time when there are no replies). Allocation
+	// and time-bucket thinning place a conversation by this time,
+	// so a still-going conversation is not thinned away as old.
+	ThreadLastMs int64 `json:"thread_last_ms,omitempty"`
 }
 
 // MaxThreadRunes caps a merged self-reply thread's text (3 notes' worth).
@@ -87,6 +92,9 @@ const (
 	ExcludedLow     = "low_signal"
 	// ExcludedThread: a reply merged into its conversation's first note.
 	ExcludedThread = "thread"
+	// ExcludedAllocated: included, but dropped by allocation /
+	// time-bucket thinning when the run overflowed its total cap.
+	ExcludedAllocated = "allocated_out"
 )
 
 // Policy controls which visibilities are summarized.
@@ -167,6 +175,7 @@ func Merge(old, cur NormNote) NormNote {
 		}
 	}
 	out.Sources = unionStrings(old.Sources, cur.Sources)
+	out.ThreadLastMs = max(old.ThreadLastMs, cur.ThreadLastMs)
 	if out.URI == "" {
 		out.URI = old.URI
 	}
@@ -194,17 +203,24 @@ const ExcludedDuplicate = "duplicate"
 // DedupByURI merges sightings of the same post across sources: notes
 // with the same canonical URI become one, keeping the first sighting's
 // text and time and uniting Sources and RenotedBy. A note without a
-// URI merges only with the same id from the same source (never across
-// sources: another server's note may carry the same id). It returns
-// the kept notes, their indexes in the input (so the caller can mark
-// the merged-away rows), and how many sightings were merged away.
-// Input order is kept.
-func DedupByURI(notes []NormNote) (kept []NormNote, keptIdx []int, merged int) {
+// URI merges only with the same id from the same source, unless
+// sameServer says every source reads the same server (both: one
+// account's home and local timelines, where a local post often has
+// no URI and the server-local id is the identity). Across servers
+// the same id may be a different post, so group runs pass false.
+// It returns the kept notes, their indexes in the input (so the
+// caller can mark the merged-away rows), and how many sightings
+// were merged away. Input order is kept.
+func DedupByURI(notes []NormNote, sameServer bool) (kept []NormNote, keptIdx []int, merged int) {
 	seen := map[string]int{} // identity -> index in kept
 	for i, n := range notes {
 		key := n.URI
 		if key == "" {
-			key = "\x00" + strings.Join(n.Sources, "\x00") + "\x00" + n.ID
+			if sameServer {
+				key = "\x00id\x00" + n.ID
+			} else {
+				key = "\x00" + strings.Join(n.Sources, "\x00") + "\x00" + n.ID
+			}
 		}
 		if j, ok := seen[key]; ok {
 			// keep the first sighting; take the union of attribution
@@ -367,6 +383,7 @@ func MergeThreads(notes []NormNote, decisions map[string]string) []NormNote {
 	byID := map[string]int{}
 	for i := range notes {
 		notes[i].ThreadText, notes[i].ThreadPrivate, notes[i].ThreadCount = "", false, 0
+		notes[i].ThreadLastMs = notes[i].CreatedMs
 		byID[notes[i].ID] = i
 	}
 	usable := func(n NormNote) bool {
@@ -409,6 +426,9 @@ func MergeThreads(notes []NormNote, decisions map[string]string) []NormNote {
 		})
 		multi := false
 		for _, c := range cs {
+			if notes[c].CreatedMs > notes[h].ThreadLastMs {
+				notes[h].ThreadLastMs = notes[c].CreatedMs
+			}
 			if notes[c].AuthorID != notes[h].AuthorID {
 				multi = true
 			}

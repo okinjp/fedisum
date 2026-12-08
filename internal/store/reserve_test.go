@@ -191,3 +191,21 @@ func TestDailyReserveRefusedAtCap(t *testing.T) {
 		t.Error("cleanup deleted the hold")
 	}
 }
+
+// Deleting the account drops the reservation (run quota rows stay).
+func TestDailyReserveDeletedWithAccount(t *testing.T) {
+	st, ctx := reserveStore(t)
+	owner := OwnerKey("h.example", "u1")
+	if _, err := st.AcquireDailyReserve(ctx, "acc1", owner, 3); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteAccount(ctx, "acc1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, ok := quotaRow(t, st, ReserveRunID("acc1")); ok {
+		t.Error("reserve row left after account deletion")
+	}
+	if u, _, _ := st.QuotaUsage(ctx, owner, 3); u != 0 {
+		t.Errorf("used %d after deletion, want 0", u)
+	}
+}

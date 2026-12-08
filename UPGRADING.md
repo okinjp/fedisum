@@ -117,7 +117,9 @@ PHP 版も同じ `schema_meta` 表と版番号を共有する方針です(同じ
 
 ## スキーマ版 5: 複数ソース run の土台(2026-12-08)
 
-**DB のスキーマが版 5 に上がります**(`fedisum migrate -dry-run` に `steps: 5 multi-source runs (ltl/both/group foundation)`)。ローカルタイムライン・両方合体・グループ機能に共通する土台で、この版自体では利用者向けの挙動は変わりません(まとめ対象はホームのまま)。設定項目の追加はありません。設計は `docs/COMMON_COMPONENTS_DESIGN.md`。
+**DB のスキーマが版 5 に上がります**(`fedisum migrate -dry-run` に `steps: 5 multi-source runs (ltl/both/group foundation)`)。ローカルタイムライン・両方合体・グループ機能に共通する土台です。設定項目の追加はありません。設計は `docs/COMMON_COMPONENTS_DESIGN.md`、`docs/LTL_DESIGN.md`。
+
+- まとめ対象にローカルタイムラインとホーム＋ローカル合体が増えます。手動の合体は1日の上限を2回分使い、毎日のまとめも対象を3モードから選べます(合体の毎日は無料分に加えて1回分を使い、設定時点で予約します。詳しくは README「毎日のまとめ」)
 
 - 追加される表: `run_sources`(取得元ごとの cursor・状態・統計。単体 run でも1行)、`groups` / `group_members`(グループ機能用。この版では未使用。1アカウントは1グループまで)
 - 追加される列: `runs.target`(まとめ対象。既存 run は `htl`)と `runs.group_id`、`run_notes.source_key`(取得元。既存のタイムラインノートは `htl`、メンションは空)、`run_quota.weight` / `kind`(1日の上限は weight の合計で数えます。既存行は `weight = counted`、`kind = 'run'`)

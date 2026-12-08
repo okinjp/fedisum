@@ -411,7 +411,13 @@ func (e *Engine) handleErr(ctx context.Context, r *store.Run, src *runSource, er
 	var bud *llm.ErrBudget
 	var be *BotError
 	wait, limited := fedi.RetryAfter(err)
+	var sfe *sourceFetchError
 	switch {
+	case errors.As(err, &sfe):
+		// one source of a multi-source run: partial success, not
+		// the whole run (a 403 here is that endpoint's permission,
+		// not the token's)
+		return e.handleSourceFetchErr(ctx, r, src, sfe)
 	case limited:
 		return e.Store.Defer(ctx, r.ID, time.Now().Add(wait).UnixMilli(), "server rate limited")
 	case errors.As(err, &bud):
@@ -575,6 +581,16 @@ func (e *Engine) stepFetch(ctx context.Context, src *runSource, r *store.Run) er
 	}
 	page, err := sp.Reader.Timeline(ctx, sp.Kind, cursor)
 	if err != nil {
+		// A multi-source run does not fail whole for one source:
+		// handleErr retries it a few times, then marks the source
+		// failed and moves on (partial success). A rate limit waits
+		// as usual, and a 401 goes through the token handling (the
+		// same token reads every source of both).
+		if len(src.specs) > 1 {
+			if _, limited := fedi.RetryAfter(err); !limited && !fedi.IsTokenRevoked(err) {
+				return &sourceFetchError{key: sp.Key, err: err}
+			}
+		}
 		return err
 	}
 	have, err := e.Store.CountSourceNotes(ctx, r.ID, sp.Key)
@@ -776,7 +792,16 @@ func (e *Engine) stepScreen(ctx context.Context, src *runSource, r *store.Run) e
 	// excluded as duplicates, and the kept note carries every source
 	// it was seen through. This runs on every screening pass, so a
 	// pass that stops for author lookups re-derives the same result.
-	notes, keptIdx, _ := norm.DedupByURI(all)
+	// both reads one server through two timelines, so a URI-less
+	// local post merges by server-local id; several accounts (a
+	// group) merge by URI only.
+	sameServer := true
+	for _, sp := range src.specs {
+		if sp.AccountID != src.acc.ID {
+			sameServer = false
+		}
+	}
+	notes, keptIdx, _ := norm.DedupByURI(all, sameServer)
 	keptRows := make([]store.RunNote, len(keptIdx))
 	isKept := make([]bool, len(all))
 	for i, j := range keptIdx {
@@ -838,10 +863,35 @@ func (e *Engine) stepScreen(ctx context.Context, src *runSource, r *store.Run) e
 	before := make([]norm.NormNote, len(notes))
 	copy(before, notes)
 	notes = norm.MergeThreads(notes, decisions)
+	// Allocation over the included conversation heads: each source
+	// keeps its guarantee, the total cap is max_notes × sources,
+	// and an overflow is thinned by time buckets (allocate.go).
+	// Normally the fetch caps keep this a no-op.
+	var included []norm.NormNote
+	for _, n := range notes {
+		if decisions[n.ID] == norm.Included {
+			included = append(included, n)
+		}
+	}
+	alloc := allocInput{Notes: included, TotalCap: e.Opt.MaxNotes * len(src.specs),
+		SinceMs: r.SinceMs, UntilMs: r.UntilMs}
+	for _, sp := range src.specs {
+		alloc.Sources = append(alloc.Sources, sourceAlloc{Key: sp.Key, Guarantee: sp.Guarantee})
+	}
+	if res := allocate(alloc); res.Dropped > 0 {
+		for _, n := range included {
+			if !res.Kept[n.ID] {
+				decisions[n.ID] = norm.ExcludedAllocated
+			}
+		}
+		e.Log.Info("allocation thinned an overflowing run", "run", r.ID,
+			"included", len(included), "kept", len(res.Kept), "cap", alloc.TotalCap)
+	}
 	var changed []store.RunNote
 	for i, n := range notes {
 		if n.ThreadText != before[i].ThreadText || n.ThreadPrivate != before[i].ThreadPrivate ||
-			n.ThreadCount != before[i].ThreadCount || len(n.Sources) != len(all[keptIdx[i]].Sources) {
+			n.ThreadCount != before[i].ThreadCount || n.ThreadLastMs != before[i].ThreadLastMs ||
+			len(n.Sources) != len(all[keptIdx[i]].Sources) {
 			j, _ := json.Marshal(n)
 			changed = append(changed, store.RunNote{NoteID: n.ID, SourceKey: keptRows[i].SourceKey,
 				Kind: "tl", CreatedMs: keptRows[i].CreatedMs, AuthorID: n.AuthorID, NormJSON: string(j)})
@@ -1363,8 +1413,10 @@ type Stats struct {
 	ExcludedPrivate int  `json:"excluded_private"`
 	ExcludedBot     int  `json:"excluded_bot"`
 	ExcludedLow     int  `json:"excluded_low"`
-	MergedReplies   int  `json:"merged_replies"`    // replies merged into their conversation's first note
-	Deduped         int  `json:"deduped,omitempty"` // sightings merged into the same post from another source
+	MergedReplies   int  `json:"merged_replies"`          // replies merged into their conversation's first note
+	Deduped         int  `json:"deduped,omitempty"`       // sightings merged into the same post from another source
+	AllocatedOut    int  `json:"allocated_out,omitempty"` // included units dropped by allocation
+	Thinned         int  `json:"thinned,omitempty"`       // of those, dropped by time-bucket thinning
 	Truncated       bool `json:"truncated"`
 	Mentions        int  `json:"mentions"`
 	MentionsHidden  int  `json:"mentions_hidden"`
@@ -1473,6 +1525,9 @@ func (e *Engine) finish(ctx context.Context, src *runSource, r *store.Run, out r
 			included = append(included, notes[i])
 		case norm.ExcludedDuplicate:
 			st.Deduped++
+		case norm.ExcludedAllocated:
+			st.AllocatedOut++
+			st.Thinned++
 		case norm.ExcludedThread:
 			st.MergedReplies++
 			private = private || notes[i].LoginOnly() // merged into a summarized conversation
@@ -1802,23 +1857,24 @@ func ActivePeriod(a *store.Account, lim Limits, d time.Duration, until int64) Pe
 	return p
 }
 
-// ErrTargetNotYet: the target cannot be started yet (both, until the
-// allocation stage; group, until the group stage).
+// ErrTargetNotYet: the target cannot be started yet (group, until
+// the group stage).
 var ErrTargetNotYet = errors.New("target not supported yet")
 
 // StartActive queues an active run of target (store.TargetHTL /
-// TargetLTL; "" = htl) over ActivePeriod(a, lim, d, until)
+// TargetLTL / TargetBoth; "" = htl) over ActivePeriod(a, lim, d, until)
 // (until <= 0 means now). The "since the last summary" mark belongs to
-// the home timeline, so a local run without an explicit period covers
-// the last 24 hours instead and does not move the mark. If the user
-// already has an unfinished run, that run is returned with
-// created=false; at the daily cap it returns a *store.LimitError
-// (errors.Is ErrLimit).
+// the home timeline, so a local or both run without an explicit period
+// covers the last 24 hours instead and does not move the mark. A both
+// run takes two slots of the daily cap, secured at start; with fewer
+// than two left it cannot start. If the user already has an
+// unfinished run, that run is returned with created=false; at the
+// daily cap it returns a *store.LimitError (errors.Is ErrLimit).
 func StartActive(ctx context.Context, st *store.Store, a *store.Account, lim Limits, bot *BotTrigger, d time.Duration, until int64, target string) (*store.Run, Period, bool, error) {
 	if target == "" {
 		target = store.TargetHTL
 	}
-	if target != store.TargetHTL && target != store.TargetLTL {
+	if target != store.TargetHTL && target != store.TargetLTL && target != store.TargetBoth {
 		return nil, Period{}, false, ErrTargetNotYet
 	}
 	if until <= 0 {
@@ -1856,8 +1912,11 @@ func StartDaily(ctx context.Context, st *store.Store, a *store.Account, until in
 func startRun(ctx context.Context, st *store.Store, ownerID, ownerKey string, p Period, lim Limits, bot *BotTrigger, lang, target string) (*store.Run, bool, error) {
 	run := store.Run{ID: secret.RandomID(12), AccountID: ownerID, SinceMs: p.Since, UntilMs: p.Until, TriggerKind: "web",
 		OwnerKey: ownerKey, PeriodKind: p.Kind, Lang: lang, NoQuota: p.Kind == store.PeriodDaily, Target: target}
-	if p.Kind == store.PeriodDaily && target == store.TargetBoth {
-		run.Weight = 1 // the free daily slot covers the other source
+	if target == store.TargetBoth {
+		run.Weight = 2 // one slot per source
+		if p.Kind == store.PeriodDaily {
+			run.Weight = 1 // the free daily slot covers the other source
+		}
 	}
 	if p.Kind == store.PeriodDaily {
 		run.TriggerKind = "daily"

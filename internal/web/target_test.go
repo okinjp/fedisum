@@ -9,9 +9,10 @@ import (
 	"gitlab.com/okin-jp-group/fedisum/internal/store"
 )
 
-// The top page offers ホーム / ローカル / ホーム＋ローカル; both is
-// shown but cannot be started yet; a local start makes an ltl run over
-// the last 24 hours and is remembered as the next initial selection.
+// The top page offers ホーム / ローカル / ホーム＋ローカル; both
+// starts with a two-slot note (and cannot start with one slot
+// left); a local start makes an ltl run over the last 24 hours and
+// is remembered as the next initial selection.
 func TestTargetSelection(t *testing.T) {
 	e := newWebEnv(t, nil)
 	a, c := e.login("dave")
@@ -27,13 +28,39 @@ func TestTargetSelection(t *testing.T) {
 		t.Errorf("ltl top: %s", body)
 	}
 	body = e.do("GET", "/?target=both", nil, nil, c).Body.String()
-	if !strings.Contains(body, "2回分使います(まだ準備中です)") || !strings.Contains(body, "disabled>直近24時間をまとめる") {
+	if !strings.Contains(body, "ホーム＋ローカルは、1日の実行回数を2回分使います。") ||
+		strings.Contains(body, "disabled>直近24時間をまとめる") {
 		t.Errorf("both top: %s", body)
 	}
-	if rec := e.do("POST", "/run", url.Values{"target": {"both"}}, nil, c); rec.Code != 400 {
-		t.Errorf("both start: %d", rec.Code)
+	rec := e.do("POST", "/run", url.Values{"target": {"both"}}, nil, c)
+	if rec.Code != 303 {
+		t.Fatalf("both start: %d %s", rec.Code, rec.Body)
 	}
-	rec := e.do("POST", "/run", url.Values{"target": {"ltl"}}, nil, c)
+	bothRun, err := e.st.GetRun(e.ctx, strings.TrimPrefix(rec.Header().Get("Location"), "/run/"))
+	if err != nil || bothRun.Target != store.TargetBoth {
+		t.Fatalf("both run %+v %v", bothRun, err)
+	}
+	if u, _, _ := e.st.QuotaUsage(e.ctx, store.OwnerKey(a.Host, a.RemoteUserID), 3); u != 2 {
+		t.Errorf("used %d, want 2", u)
+	}
+	if err := e.st.DeleteRun(e.ctx, bothRun.ID); err != nil {
+		t.Fatal(err)
+	}
+	// one slot left: both is shown with the reason and cannot start
+	body = e.do("GET", "/?target=both", nil, nil, c).Body.String()
+	if !strings.Contains(body, "あと1回分しか残っていないため、ホーム＋ローカルは選べません") ||
+		!strings.Contains(body, "disabled>直近24時間をまとめる") {
+		t.Errorf("both with one slot left: %s", body)
+	}
+	if rec := e.do("POST", "/run", url.Values{"target": {"both"}}, nil, c); rec.Code != 429 {
+		t.Errorf("both start with one slot left: %d", rec.Code)
+	}
+	// the quota rows stay (deleting a run does not refund); clear
+	// them so the local start below has room
+	if _, err := e.st.DB.Exec(`DELETE FROM run_quota`); err != nil {
+		t.Fatal(err)
+	}
+	rec = e.do("POST", "/run", url.Values{"target": {"ltl"}}, nil, c)
 	if rec.Code != 303 {
 		t.Fatalf("ltl start: %d %s", rec.Code, rec.Body)
 	}
@@ -87,7 +114,58 @@ func TestTargetDisplay(t *testing.T) {
 		t.Errorf("unexpected tags on top page")
 	}
 	about := e.do("GET", "/about", nil, nil, c).Body.String()
-	if !strings.Contains(about, "ローカルタイムラインを選ぶと、フォローしていない同じサーバーの人の公開ノートもまとめ対象になります") {
-		t.Error("about lacks the local-timeline line")
+	for _, want := range []string{
+		"ホームタイムライン、ローカルタイムライン、その両方から選べます",
+		"ローカルタイムラインを選ぶと、フォローしていない同じサーバーの人の公開ノートもまとめ対象になります",
+		"ホーム＋ローカルは2回分使います",
+		"片方の取得に失敗したときは、もう片方だけのまとめとしてお届けします",
+		"あなた宛てのメンションは、対象によらずまとめページの別枠に出します",
+	} {
+		if !strings.Contains(about, want) {
+			t.Errorf("about lacks %q", want)
+		}
+	}
+}
+
+// A both summary shows per-source counts and the dedup count; a
+// partial one says which side failed; a thinned one says so.
+func TestBothDisplay(t *testing.T) {
+	e := newWebEnv(t, nil)
+	a, c := e.login("dave")
+	e.finishedRun("r1", a.ID, "pub1", pipeline.Result{Headline: "both", Target: store.TargetBoth,
+		Stats: pipeline.Stats{Fetched: 10, Summarized: 8, Deduped: 2},
+		Sources: []pipeline.SourceStat{
+			{Key: "htl", Label: "ホーム", Kind: "htl", Fetched: 5, Summarized: 5},
+			{Key: "ltl", Label: "ローカル", Kind: "ltl", Fetched: 5, Summarized: 5},
+		}})
+	e.finishedRun("r2", a.ID, "pub2", pipeline.Result{Headline: "partial", Target: store.TargetBoth,
+		Stats: pipeline.Stats{Fetched: 3, Summarized: 3, Thinned: 7, AllocatedOut: 7},
+		Sources: []pipeline.SourceStat{
+			{Key: "htl", Label: "ホーム", Kind: "htl", Fetched: 3, Summarized: 3},
+			{Key: "ltl", Label: "ローカル", Kind: "ltl", Failed: true, Error: "403"},
+		}})
+	for _, id := range []string{"r1", "r2"} {
+		if err := e.st.Advance(e.ctx, id, store.StateDone, nil, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body := e.do("GET", "/s/pub1", nil, nil, c).Body.String()
+	for _, want := range []string{"ホーム＋ローカル", "(ホーム 5件・ローカル 5件、重複 2件を除く)"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("both summary lacks %q", want)
+		}
+	}
+	body = e.do("GET", "/s/pub2", nil, nil, c).Body.String()
+	for _, want := range []string{
+		"ローカルの取得に失敗したため、ホームだけのまとめになっています",
+		"期間全体から時間で均して抽出したノートを対象にしています(7件を省略)",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("partial summary lacks %q", want)
+		}
+	}
+	top := e.do("GET", "/", nil, nil, c).Body.String()
+	if !strings.Contains(top, `<span class="tag">ホーム＋ローカル</span>`) {
+		t.Error("recent list lacks the ホーム＋ローカル tag")
 	}
 }

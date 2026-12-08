@@ -9,7 +9,9 @@
 <dt>対象</dt><dd class="left">{{.TargetLabel}}</dd>
 <dt>期間</dt><dd class="left">{{ms .Period.SinceMs}} 〜 {{ms .Period.UntilMs}}</dd>
 <div class="sep"></div>
-<dt>要約</dt><dd>{{.Stats.Summarized}} / {{.Stats.Fetched}}件{{if .Stats.Truncated}} (上限に達したため一部を省略){{end}}</dd>
+<dt>要約</dt><dd>{{.Stats.Summarized}} / {{.Stats.Fetched}}件{{if .Stats.Truncated}} (上限に達したため一部を省略){{end}}{{with .SourceNote}}<br><span class="muted">({{.}})</span>{{end}}</dd>
+{{with .PartialNote}}<dt class="muted">取得</dt><dd class="muted left">{{.}}</dd>{{end}}
+{{with .ThinnedNote}}<dt class="muted">抽出</dt><dd class="muted left">{{.}}</dd>{{end}}
 <dt class="muted">対象外</dt><dd class="muted">{{.Stats.Excluded}}件 (非公開/短文等)</dd>
 {{if .Stats.FeedFromMs}}<dt class="muted">取得範囲</dt><dd class="muted left">{{ms .Stats.FeedFromMs}} より前のノートは、サーバーの{{.FeedNote}}</dd>{{end}}
 {{with .TruncatedNote}}<dt class="muted">取得範囲</dt><dd class="muted left">{{.}}</dd>{{end}}

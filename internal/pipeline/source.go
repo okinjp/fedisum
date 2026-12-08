@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/url"
@@ -151,6 +152,12 @@ func (s *runSource) Fetch(ctx context.Context, r *store.Run) (bool, error) {
 func (s *runSource) Deliver(ctx context.Context, r *store.Run, res *Result, link string) error {
 	e := s.e
 	body := fmt.Sprintf("%s\n(%d件中%d件を要約) %s", dmText(res.Headline, res, link), res.Stats.Fetched, res.Stats.Summarized, link)
+	for _, ss := range res.Sources {
+		if ss.Failed {
+			body += "\n(" + ss.Label + "の取得に失敗したため、一部だけのまとめになっています)"
+			break
+		}
+	}
 	header := e.Opt.NotifyHeader
 	if r.PeriodKind == store.PeriodDaily {
 		header = DailyHeader
@@ -195,4 +202,70 @@ func PeriodLabel(d time.Duration) string {
 		return fmt.Sprintf("%d日", h/24)
 	}
 	return fmt.Sprintf("%d日%d時間", h/24, h%24)
+}
+
+// sourceFetchError is one source's timeline fetch failing in a
+// multi-source run. The run does not fail whole for it: the source
+// is retried a few times, then marked failed and the run goes on
+// with the other sources (partial success, no quota refund). Only
+// when every source has failed does the run fail (and refund).
+type sourceFetchError struct {
+	key string
+	err error
+}
+
+func (e *sourceFetchError) Error() string { return "source " + e.key + ": " + e.err.Error() }
+func (e *sourceFetchError) Unwrap() error { return e.err }
+
+// sourceFetchAttempts is how many consecutive failures of one
+// source are retried before it is marked failed. A client refusal
+// (4xx, e.g. a missing permission for the local timeline) is not
+// retried: it will not heal by waiting.
+const sourceFetchAttempts = 3
+
+func (e *Engine) handleSourceFetchErr(ctx context.Context, r *store.Run, src *runSource, sfe *sourceFetchError) error {
+	if !isClientRefusal(sfe.err) && r.Attempts+1 < sourceFetchAttempts {
+		backoff := time.Duration(30<<r.Attempts) * time.Second
+		e.Log.Warn("source fetch failed; retrying", "run", r.ID, "source", sfe.key, "err", sfe.err)
+		_, err := e.Store.Fail(ctx, r.ID, sfe.Error(), time.Now().Add(backoff).UnixMilli(), 100)
+		return err
+	}
+	rows, err := e.Store.RunSources(ctx, r.ID)
+	if err != nil {
+		return err
+	}
+	anyDone, anyLeft := false, false
+	for i := range rows {
+		if rows[i].SourceKey == sfe.key {
+			rows[i].State = store.SourceFailed
+			rows[i].Error = sql.NullString{String: store.ClipError(sfe.err.Error()), Valid: true}
+			if err := e.Store.UpdateRunSource(ctx, rows[i]); err != nil {
+				return err
+			}
+			continue
+		}
+		switch rows[i].State {
+		case store.SourceDone:
+			anyDone = true
+		case store.SourcePending, store.SourceFetching:
+			anyLeft = true
+		}
+	}
+	e.Log.Warn("source fetch failed; continuing without it", "run", r.ID, "source", sfe.key, "err", sfe.err)
+	next := time.Now().Add(e.Opt.PageDelay).UnixMilli()
+	switch {
+	case anyLeft:
+		return e.Store.Advance(ctx, r.ID, store.StateFetching, nil, next)
+	case anyDone:
+		return e.Store.Advance(ctx, r.ID, store.StateMentions, nil, next)
+	default: // every source failed: the run fails and refunds
+		failed, err := e.Store.Fail(ctx, r.ID, sfe.Error(), store.Now(), 1)
+		if err != nil {
+			return err
+		}
+		if failed {
+			e.notifyFailed(ctx, r.ID, msgFailed)
+		}
+		return nil
+	}
 }

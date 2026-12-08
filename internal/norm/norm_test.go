@@ -208,7 +208,7 @@ func TestDedupByURI(t *testing.T) {
 		// no URI: same id, same source — the same sighting again
 		{ID: "b", Text: "別の投稿", Sources: []string{"htl"}},
 	}
-	kept, idx, merged := DedupByURI(notes)
+	kept, idx, merged := DedupByURI(notes, false)
 	if merged != 2 || len(kept) != 3 {
 		t.Fatalf("kept %d merged %d", len(kept), merged)
 	}
@@ -223,5 +223,15 @@ func TestDedupByURI(t *testing.T) {
 	}
 	if kept[0].ID != "a" || kept[2].Text != "同IDの別サーバー" {
 		t.Errorf("kept %+v", kept)
+	}
+	// same server (both): a URI-less local post seen through home
+	// and local is one note, by server-local id
+	kept, _, merged = DedupByURI([]NormNote{
+		{ID: "x", Text: "ローカルの投稿", Sources: []string{"htl"}},
+		{ID: "x", Text: "ローカルの投稿", Sources: []string{"ltl"}},
+		{ID: "y", Text: "別の投稿", Sources: []string{"ltl"}},
+	}, true)
+	if merged != 1 || len(kept) != 2 || len(kept[0].Sources) != 2 {
+		t.Errorf("sameServer kept %+v merged %d", kept, merged)
 	}
 }
