@@ -3,6 +3,8 @@ package llm
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -288,5 +290,63 @@ func TestNoProviderDetail(t *testing.T) {
 	_, err = ch.Reserve(context.Background(), Request{EstInputTokens: 100, Stage: StageReduce, RequireLocal: true}, nil)
 	if !errors.Is(err, ErrNoProvider) || !strings.Contains(err.Error(), "require_local=true") || !strings.Contains(err.Error(), "mistral-14b: not local") {
 		t.Errorf("require local: %v", err)
+	}
+}
+
+// probeState is a state store that reports, at the moment a stop is being
+// written, how many requests the provider still has in flight.
+type probeState struct {
+	*memState
+	p        *Provider
+	inflight chan int
+}
+
+func (s *probeState) UpdateLLMState(ctx context.Context, name string, fn func(*State) error) error {
+	select {
+	case s.inflight <- s.p.InFlight():
+	default:
+	}
+	return s.memState.UpdateLLMState(ctx, name, fn)
+}
+
+// A stop (429) is recorded while the request still holds its in-flight
+// place: there is no moment where the provider is free and not stopped, in
+// which a parallel map step could reserve it again
+// (pipeline TestParallelFailuresRedistributed was flaky on that, 2026-12-08).
+func TestStopRecordedBeforeRelease(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "3600")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":"slow down"}`))
+	}))
+	t.Cleanup(srv.Close)
+	p := NewProvider(ProviderConfig{Name: "a", BaseURL: srv.URL, Model: "m", RPM: 6000}, "")
+	ch := &Chain{Providers: []*Provider{p}}
+	st := &probeState{memState: newMemState(), p: p, inflight: make(chan int, 1)}
+	ch.UseState(st)
+	ctx := context.Background()
+	slot, err := ch.Reserve(ctx, Request{Stage: StageMap}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = slot.Send(ctx, []Message{{Role: "system", Content: "s"}, {Role: "user", Content: "u"}})
+	var se *SendError
+	if !errors.As(err, &se) || !se.Stopped {
+		t.Fatalf("want a stop: %v", err)
+	}
+	select {
+	case n := <-st.inflight:
+		if n != 1 {
+			t.Errorf("in flight while the stop was written: %d, want 1 (the place was given back first)", n)
+		}
+	default:
+		t.Fatal("the stop was not written")
+	}
+	if p.InFlight() != 0 {
+		t.Errorf("place not given back: %d", p.InFlight())
+	}
+	var b *ErrBudget
+	if _, err := ch.Reserve(ctx, Request{Stage: StageMap}, nil); !errors.As(err, &b) || time.Until(b.RetryAt) < 50*time.Minute {
+		t.Errorf("stopped provider reserved again: %v", err)
 	}
 }
