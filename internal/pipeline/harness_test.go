@@ -37,6 +37,7 @@ type srv struct {
 	failN    map[string]int    // path -> remaining injected failures
 	failSt   map[string]int    // path -> status of injected failures
 	failCode map[string]string // path -> error code of injected failures
+	failMsg  string            // error.message of injected failures ("" = "injected")
 	// createFail decides the status of a notes/create (0 = ok).
 	createFail func(body map[string]any) (int, string)
 	calls      map[string]int
@@ -75,7 +76,11 @@ func (f *srv) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.failN[r.URL.Path]--
 		}
 		w.WriteHeader(f.failSt[r.URL.Path])
-		enc.Encode(map[string]any{"error": map[string]any{"code": f.failCode[r.URL.Path], "message": "injected"}})
+		msg := "injected"
+		if f.failMsg != "" {
+			msg = f.failMsg
+		}
+		enc.Encode(map[string]any{"error": map[string]any{"code": f.failCode[r.URL.Path], "message": msg}})
 		return
 	}
 	if tok != "tok" && tok != "bottok" {

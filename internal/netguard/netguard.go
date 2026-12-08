@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -81,23 +82,59 @@ func Dialer(allowPrivate bool) *net.Dialer {
 // HTTPClient is an http.Client guarded by Dialer: no proxy (a proxy
 // would resolve and connect elsewhere, past the guard) and no
 // redirect following (a 3xx is returned to the caller as-is).
+//
+// Every client shares the one Transport of its allowPrivate setting
+// (Transport), so a client made per request or per run step costs no
+// connection pool of its own: before 2026-12-08 each client had its own
+// Transport, whose idle connections (a file descriptor and two goroutines
+// each) stayed until IdleConnTimeout, and every client redid TLS.
 func HTTPClient(timeout time.Duration, allowPrivate bool) *http.Client {
-	d := Dialer(allowPrivate)
 	return &http.Client{
-		Timeout: timeout,
-		Transport: &http.Transport{
-			Proxy:                 nil,
-			DialContext:           d.DialContext,
-			ForceAttemptHTTP2:     true,
-			MaxIdleConns:          10,
-			IdleConnTimeout:       90 * time.Second,
-			TLSHandshakeTimeout:   10 * time.Second,
-			ExpectContinueTimeout: time.Second,
-		},
+		Timeout:   timeout,
+		Transport: Transport(allowPrivate),
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
+}
+
+// Transport returns the process's shared transport for allowPrivate,
+// created on first use. The guard is in its dialer's Control hook, which
+// judges each address dialed and depends on nothing per host, so one
+// transport serves every host. Idle connections are capped in total
+// (MaxIdleConns) and per host (MaxIdleConnsPerHost) and closed after
+// IdleConnTimeout.
+func Transport(allowPrivate bool) *http.Transport {
+	i := 0
+	if allowPrivate {
+		i = 1
+	}
+	transports[i].once.Do(func() {
+		d := Dialer(allowPrivate)
+		transports[i].t = &http.Transport{
+			Proxy:                 nil,
+			DialContext:           d.DialContext,
+			ForceAttemptHTTP2:     true,
+			MaxIdleConns:          MaxIdleConns,
+			MaxIdleConnsPerHost:   MaxIdleConnsPerHost,
+			IdleConnTimeout:       90 * time.Second,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ExpectContinueTimeout: time.Second,
+		}
+	})
+	return transports[i].t
+}
+
+// Idle connection caps of the shared transports.
+const (
+	MaxIdleConns        = 64
+	MaxIdleConnsPerHost = 4
+)
+
+// transports are the shared transports: [0] guarded, [1] allowPrivate.
+var transports [2]struct {
+	once sync.Once
+	t    *http.Transport
 }
 
 // DialContext is Dialer(allowPrivate).DialContext, for callers that

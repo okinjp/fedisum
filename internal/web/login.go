@@ -6,12 +6,15 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	"gitlab.com/okin-jp-group/fedisum/internal/apierr"
 	"gitlab.com/okin-jp-group/fedisum/internal/mastodon"
 	"gitlab.com/okin-jp-group/fedisum/internal/misskey"
 	"gitlab.com/okin-jp-group/fedisum/internal/netguard"
@@ -30,6 +33,33 @@ const (
 	deviceCookie     = "fedisum_dev"    // signed device id: one token per device (store.PutDeviceToken)
 	hostCookie       = "fedisum_host"   // the host of the last login, the form's initial value
 	deviceDays       = 400              // browsers cap cookie lifetimes at 400 days
+)
+
+// logServerErr logs a failed call to a user's server at Warn; the error
+// string carries at most 200 runes of the server's own text, the full
+// text (apierr.DetailOf) goes to Debug only.
+func (s *Server) logServerErr(msg, host string, err error) {
+	s.Log.Warn(msg, "host", host, "err", err)
+	if d := apierr.DetailOf(err); d != "" {
+		s.Log.Debug(msg+": server error text", "host", host, "text", d)
+	}
+}
+
+// loginPerMinute is POST /login's rate per client IP (a burst of as many,
+// then one every 3 s), taken by the same IP as the access log
+// (web.client_ip_header).
+const loginPerMinute = 20
+
+// msgLoginBusy answers a login refused by the rate limit or by the cap
+// on sign-ins in progress (store.ErrTooManyPending).
+const msgLoginBusy = "ただいまログインが混み合っています。少し待ってからもう一度お試しください。"
+
+// loginTimeout bounds POST /login's outbound work (probing the server and,
+// for the Mastodon API, registering fedisum there); loginWriteMargin is
+// what extendWrite adds for rendering the answer.
+const (
+	loginTimeout     = 30 * time.Second
+	loginWriteMargin = 30 * time.Second
 )
 
 // The login form's two error messages (the only ones it shows).
@@ -105,6 +135,13 @@ func (s *Server) loginFormError(w http.ResponseWriter, r *http.Request, status i
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	input := strings.TrimSpace(r.FormValue("host"))
+	// each login probes the named server (and may register fedisum
+	// there and store a pending sign-in): limited per client IP
+	if ok, wait := s.loginLimit.allow(clientIP(r, s.Cfg.Web.ClientIPHeader), time.Now()); !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
+		s.loginFormError(w, r, http.StatusTooManyRequests, input, msgLoginBusy)
+		return
+	}
 	host, err := signin.LoginHost(input)
 	if err != nil {
 		s.loginFormError(w, r, http.StatusBadRequest, input, msgUnknownServer)
@@ -114,7 +151,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		s.loginFormError(w, r, http.StatusBadRequest, input, msgUnsupported)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	// the body is read by now (FormValue above); the probe and the
+	// registration below get their own window, so a slow body plus a slow
+	// server cannot run past the server's WriteTimeout
+	extendWrite(w, loginTimeout+loginWriteMargin)
+	ctx, cancel := context.WithTimeout(r.Context(), loginTimeout)
 	defer cancel()
 	res, err := s.detect(ctx, host)
 	switch {
@@ -144,7 +185,7 @@ func (s *Server) setNextCookie(w http.ResponseWriter, r *http.Request) {
 func (s *Server) startMiAuth(w http.ResponseWriter, r *http.Request, host string) {
 	session := secret.RandomID(18)
 	if err := s.Store.PutSession(r.Context(), session, host); err != nil {
-		http.Error(w, "internal error", 500)
+		s.pendingFailed(w, r, err)
 		return
 	}
 	s.setNextCookie(w, r)
@@ -153,6 +194,18 @@ func (s *Server) startMiAuth(w http.ResponseWriter, r *http.Request, host string
 	// redirect from the Misskey server).
 	http.SetCookie(w, &http.Cookie{Name: stateCookie, Value: s.Box.Sign(session), Path: "/callback", HttpOnly: true, Secure: s.secureCookies(), SameSite: http.SameSiteLaxMode, MaxAge: 15 * 60})
 	http.Redirect(w, r, s.MiAuthURL(host, session), http.StatusSeeOther)
+}
+
+// pendingFailed answers a sign-in that could not be stored: 503 with the
+// login form's busy message when too many are in progress, else 500.
+func (s *Server) pendingFailed(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, store.ErrTooManyPending) {
+		s.Log.Warn("login: too many sign-ins in progress", "max", store.MaxPendingSignins)
+		w.Header().Set("Retry-After", "60")
+		s.loginFormError(w, r, http.StatusServiceUnavailable, strings.TrimSpace(r.FormValue("host")), msgLoginBusy)
+		return
+	}
+	http.Error(w, "internal error", 500)
 }
 
 func (s *Server) redirectURI() string {
@@ -196,7 +249,7 @@ func (s *Server) oauthApp(ctx context.Context, host string, o *signin.OAuth) (*s
 func (s *Server) startOAuth(w http.ResponseWriter, r *http.Request, ctx context.Context, host, input string, o *signin.OAuth) {
 	app, err := s.oauthApp(ctx, host, o)
 	if err != nil {
-		s.Log.Warn("login: oauth app registration", "host", host, "err", err)
+		s.logServerErr("login: oauth app registration", host, err)
 		var rl *mastodon.RateLimitError
 		if errors.As(err, &rl) {
 			s.loginFormError(w, r, http.StatusServiceUnavailable, input, "あなたのサーバーが混み合っています。少し待ってからもう一度お試しください。")
@@ -216,7 +269,7 @@ func (s *Server) startOAuth(w http.ResponseWriter, r *http.Request, ctx context.
 		return
 	}
 	if err := s.Store.PutOAuthState(r.Context(), state, host, venc); err != nil {
-		http.Error(w, "internal error", 500)
+		s.pendingFailed(w, r, err)
 		return
 	}
 	s.setNextCookie(w, r)
@@ -288,13 +341,13 @@ func (s *Server) oauthCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		s.Log.Warn("oauth: token", "host", host, "err", err)
+		s.logServerErr("oauth: token", host, err)
 		back("failed")
 		return
 	}
 	me, err := s.newMastodon(host, token).VerifyCredentials(ctx)
 	if err != nil || me.ID == "" {
-		s.Log.Warn("oauth: verify_credentials", "host", host, "err", err)
+		s.logServerErr("oauth: verify_credentials", host, err)
 		back("failed")
 		return
 	}

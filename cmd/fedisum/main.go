@@ -338,7 +338,7 @@ func main() {
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
 	go reloadOnSignal(ctx, hup, live, *cfgPath, log)
-	hs := &http.Server{Addr: cfg.Listen, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	hs := web.NewHTTPServer(cfg.Listen, srv.Handler())
 	go workLoop(ctx, eng, st, cfg, log, cmd)
 	if b != nil {
 		go b.Run(ctx, time.Duration(cfg.Bot.PollSec)*time.Second)
@@ -442,6 +442,14 @@ func workLoop(ctx context.Context, eng *pipeline.Engine, st *store.Store, cfg *c
 				log.Error("cleanup", "err", err)
 			} else if cs != (store.CleanupStats{}) {
 				log.Info("cleanup", "runs_cancelled", cs.RunsExpired, "results_expired", cs.ResultsExpired, "runs_deleted", cs.RunsDeleted, "orphans", cs.Orphans)
+			}
+			if n := eng.PruneUsage(ctx); n > 0 {
+				log.Debug("usage entries dropped", "runs", n)
+			}
+			// SQLite: give the space of what was deleted back to the -wal
+			// file's zero size (not fatal: tried again next time)
+			if err := st.CheckpointWAL(ctx); err != nil && ctx.Err() == nil {
+				log.Warn("wal checkpoint", "err", err)
 			}
 			lastClean = time.Now()
 		}

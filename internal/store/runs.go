@@ -415,6 +415,7 @@ func (s *Store) Advance(ctx context.Context, id, state string, cursor *string, n
 // Defer postpones a run without counting it as a failure (budget waits).
 // An ended run is not touched (its error stays).
 func (s *Store) Defer(ctx context.Context, id string, until int64, note string) error {
+	note = ClipError(note)
 	_, err := s.DB.ExecContext(ctx, `UPDATE runs SET next_ms=?, error=?, updated_ms=? WHERE id=? AND state NOT IN ('done','failed')`, until, note, Now(), id)
 	return err
 }
@@ -423,6 +424,7 @@ func (s *Store) Defer(ctx context.Context, id string, until int64, note string) 
 // It reports whether the run is now failed. A run that was deleted or has
 // ended meanwhile is left alone: ErrRunGone.
 func (s *Store) Fail(ctx context.Context, id string, msg string, retryAt int64, maxAttempts int) (bool, error) {
+	msg = ClipError(msg)
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
@@ -692,4 +694,23 @@ func (s *Store) QuotaUsageAt(ctx context.Context, ownerKey string, limit int, no
 func (s *Store) MarkFeedShort(ctx context.Context, runID string) error {
 	_, err := s.DB.ExecContext(ctx, `UPDATE runs SET feed_short=1 WHERE id=?`, runID)
 	return err
+}
+
+// MaxErrorRunes caps runs.error as Fail and Defer write it. The text a
+// remote server sends is already cut to 200 runes where the error is made
+// (apierr.Snippet); this is the backstop for any error string, with room
+// for the endpoint and the wrapping around that excerpt.
+const MaxErrorRunes = 500
+
+// ClipError cuts s to MaxErrorRunes runes ("…" marks a cut) without
+// reading past the cut.
+func ClipError(s string) string {
+	n := 0
+	for i := range s {
+		if n == MaxErrorRunes {
+			return s[:i] + "…"
+		}
+		n++
+	}
+	return s
 }

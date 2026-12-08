@@ -75,7 +75,13 @@ type APIError struct {
 	Msg      string
 	Endpoint string
 	Body     string
+	// Detail is the server's "error" as sent, cut to apierr.MaxDetail,
+	// for Debug logs only; Msg is apierr.Snippet (at most 200 runes).
+	Detail string
 }
+
+// ServerDetail implements apierr.Detailed.
+func (e *APIError) ServerDetail() string { return e.Detail }
 
 func (e *APIError) Error() string {
 	msg := e.Msg
@@ -133,8 +139,11 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, out any) (s
 			Error string `json:"error"`
 		}
 		_ = json.Unmarshal(data, &e)
-		ae := &APIError{Status: res.StatusCode, Msg: e.Error,
-			Endpoint: http.MethodGet + " " + strings.TrimPrefix(u, c.base())}
+		ae := &APIError{Status: res.StatusCode, Msg: apierr.Snippet(e.Error),
+			Endpoint: apierr.Snippet(http.MethodGet + " " + strings.TrimPrefix(u, c.base()))}
+		if ae.Msg != e.Error {
+			ae.Detail = apierr.Detail(e.Error)
+		}
 		if ae.Msg == "" {
 			ae.Body = apierr.BodyNote(data, res.Header.Get("Content-Type"))
 		}

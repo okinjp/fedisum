@@ -589,6 +589,9 @@ func (s *Store) DeleteOAuthApp(ctx context.Context, host string) error {
 
 // PutOAuthState records an authorization in progress.
 func (s *Store) PutOAuthState(ctx context.Context, state, host, verifierEnc string) error {
+	if err := s.roomForPending(ctx, "oauth_states", OAuthStateTTL); err != nil {
+		return err
+	}
 	_, err := s.DB.ExecContext(ctx, `INSERT INTO oauth_states(state,host,verifier_enc,created_ms) VALUES(?,?,?,?)`, state, host, verifierEnc, Now())
 	return err
 }

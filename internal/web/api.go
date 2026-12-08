@@ -51,7 +51,9 @@ func writeAPIJSON(w http.ResponseWriter, status int, v any) {
 
 // rateBucket is an in-process token bucket per key. The API is served by
 // the serve process only, so no sharing between processes is needed; a
-// restart resetting the buckets is acceptable.
+// restart resetting the buckets is acceptable. Its memory is bounded: at
+// most bucketMaxKeys keys, those idle for bucketKeyTTL are dropped first,
+// then the longest idle one.
 type rateBucket struct {
 	mu     sync.Mutex
 	keys   map[string]*bucketState
@@ -64,6 +66,14 @@ type bucketState struct {
 	last   time.Time
 }
 
+// Bounds of a rateBucket's key table. An idle key is full again long
+// before bucketKeyTTL (60 s at the slowest rate here), so dropping it
+// changes nothing.
+const (
+	bucketMaxKeys = 10000
+	bucketKeyTTL  = 10 * time.Minute
+)
+
 func newRateBucket(perMinute int) *rateBucket {
 	return &rateBucket{keys: map[string]*bucketState{}, burst: float64(perMinute), perSec: float64(perMinute) / 60}
 }
@@ -75,11 +85,18 @@ func (b *rateBucket) allow(key string, now time.Time) (bool, time.Duration) {
 	defer b.mu.Unlock()
 	st, ok := b.keys[key]
 	if !ok {
-		if len(b.keys) > 10000 { // bound memory; stale keys go first
+		if len(b.keys) >= bucketMaxKeys { // bound memory; stale keys go first
+			var oldest string
+			var oldestAt time.Time
 			for k, v := range b.keys {
-				if now.Sub(v.last) > 10*time.Minute {
+				if now.Sub(v.last) > bucketKeyTTL {
 					delete(b.keys, k)
+				} else if oldest == "" || v.last.Before(oldestAt) {
+					oldest, oldestAt = k, v.last
 				}
+			}
+			if len(b.keys) >= bucketMaxKeys {
+				delete(b.keys, oldest)
 			}
 		}
 		st = &bucketState{tokens: b.burst, last: now}
@@ -92,6 +109,13 @@ func (b *rateBucket) allow(key string, now time.Time) (bool, time.Duration) {
 		return true, 0
 	}
 	return false, time.Duration((1 - st.tokens) / b.perSec * float64(time.Second))
+}
+
+// size is the number of keys held (tests).
+func (b *rateBucket) size() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.keys)
 }
 
 // apiAuth is the authenticated caller: the account and the token used.

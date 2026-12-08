@@ -170,6 +170,10 @@ const (
 	// (they are refreshed after a day anyway).
 	AuthorCacheKeep = 7 * 24 * time.Hour
 	miauthKeep      = 15 * time.Minute
+	// OAuthAppKeep: a Mastodon API host's client registration with no
+	// account, sign-in in progress or pending revocation there is deleted
+	// this long after it was made (a later login registers again).
+	OAuthAppKeep = 30 * 24 * time.Hour
 )
 
 // CleanupStats counts what one Cleanup deleted.
@@ -258,6 +262,13 @@ func cleanupRules(now int64, keep Retention) []cleanupRule {
 		{name: "expired login sessions", table: "web_sessions", where: `expires_ms < ? OR account_id NOT IN (SELECT id FROM accounts)`, args: []any{now}, stat: orphans},
 		{name: "MiAuth sessions not completed", table: "miauth_sessions", where: `created_ms < ?`, args: []any{now - miauthKeep.Milliseconds()}},
 		{name: "OAuth authorizations not completed", table: "oauth_states", where: `created_ms < ?`, args: []any{now - OAuthStateTTL.Milliseconds()}},
+		// fedisum's client registration on a Mastodon API host that nobody
+		// signed in from: no account there, no sign-in in progress and no
+		// token waiting for revocation (which needs the registration);
+		// anyone can make one by naming a host at login
+		{name: "OAuth app registrations unused for 30 days", table: "oauth_apps",
+			where: `created_ms < ? AND host NOT IN (SELECT host FROM accounts WHERE api='mastodon') AND host NOT IN (SELECT host FROM oauth_states WHERE created_ms >= ?) AND host NOT IN (SELECT host FROM token_revocations WHERE api='mastodon')`,
+			args:  []any{now - OAuthAppKeep.Milliseconds(), now - OAuthStateTTL.Milliseconds()}, stat: orphans},
 		// tokens of a deleted account (DeleteAccount queues them for
 		// revocation first; this catches what a crash left behind), and
 		// revocations that kept failing past RevokeKeep
