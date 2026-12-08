@@ -30,8 +30,8 @@ func TestDailyTargetSetting(t *testing.T) {
 	a, c := e.login("dave")
 	owner := store.OwnerKey(a.Host, a.RemoteUserID)
 	body := e.do("GET", "/", nil, nil, c).Body.String()
-	for _, want := range []string{`name="daily_target" value="htl" checked`, `name="daily_target" value="ltl"`,
-		`name="daily_target" value="both"`, "設定時から手動1回分を確保し、実行時に使用します"} {
+	for _, want := range []string{`<select name="daily_target">`, `<option value="htl" selected>ホーム</option>`, `<option value="ltl">ローカル</option>`,
+		`<option value="both">ホーム＋ローカル</option>`, "設定時から手動1回分を確保し、実行時に使用します"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("daily card lacks %q", want)
 		}
@@ -61,7 +61,7 @@ func TestDailyTargetSetting(t *testing.T) {
 		t.Errorf("used %d, want 1 (reserve)", used())
 	}
 	body = e.do("GET", "/", nil, nil, c).Body.String()
-	if !strings.Contains(body, `name="daily_target" value="both" checked`) ||
+	if !strings.Contains(body, `<option value="both" selected>ホーム＋ローカル</option>`) ||
 		!strings.Contains(body, "1/3回使いました。あと2回使えます") {
 		t.Errorf("top after both:\n%s", body)
 	}

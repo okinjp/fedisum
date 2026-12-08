@@ -402,10 +402,12 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 				q := quotaView{Limit: lim.RunsPerDay, Used: min(used, lim.RunsPerDay), NextMs: next}
 				q.Left = q.Limit - q.Used
 				data["Quota"] = q
-				// both takes two slots: with one left it cannot start
-				data["BothBlocked"] = target == store.TargetBoth && q.Left < 2
-				data["BothOneLeft"] = target == store.TargetBoth && q.Left == 1
-				if n, ok := data["GroupSources"].(int); ok && target == store.TargetGroup {
+				// both takes two slots and group takes one per
+				// source: with fewer left, those options are
+				// disabled in the target select
+				data["BothBlocked"] = q.Left < 2
+				data["BothOneLeft"] = q.Left == 1
+				if n, ok := data["GroupSources"].(int); ok {
 					data["GroupBlocked"] = q.Left < n
 				}
 			}
