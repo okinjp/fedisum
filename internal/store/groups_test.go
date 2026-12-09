@@ -111,3 +111,57 @@ func TestGroupMemberTarget(t *testing.T) {
 		t.Errorf("both kinds %v", got)
 	}
 }
+
+// Unregistering (DeleteAccount) keeps the group's summaries that hold
+// the account's timeline (user decision 2026-12-09, review M4): they
+// belong to the group and stay for the remaining members, while the
+// account's own runs go at once. Only the last member leaving takes
+// the group's summaries with it.
+func TestUnregisterKeepsGroupSummaries(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTest(t)
+	groupAccounts(t, s, "a", "b", "c")
+	g, err := s.LinkAccount(ctx, "g1", "a", "b", 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.LinkAccount(ctx, "g1x", "a", "c", 20); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []Run{
+		{ID: "gr", AccountID: "a", OwnerKey: "k", Target: TargetGroup, GroupID: g.ID},
+		{ID: "own-b", AccountID: "b", OwnerKey: "kb", Target: TargetHTL},
+		{ID: "own-a", AccountID: "a", OwnerKey: "ka", Target: TargetHTL},
+	} {
+		if err := s.CreateRun(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// a member unregisters: the group's summary stays, b's own goes
+	if err := s.DeleteAccount(ctx, "b"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetRun(ctx, "gr"); err != nil {
+		t.Errorf("group summary after a member unregistered: %v", err)
+	}
+	if _, err := s.GetRun(ctx, "own-b"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("the member's own run should be deleted: %v", err)
+	}
+	// the owner unregisters: the summary passes to c with the group
+	if err := s.DeleteAccount(ctx, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := s.GetRun(ctx, "gr"); err != nil || r.AccountID != "c" {
+		t.Errorf("group summary after the owner unregistered: %+v %v", r, err)
+	}
+	if _, err := s.GetRun(ctx, "own-a"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("the owner's own run should be deleted: %v", err)
+	}
+	// the last member unregisters: the group and its summaries go
+	if err := s.DeleteAccount(ctx, "c"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetRun(ctx, "gr"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("group summary after the last member: %v", err)
+	}
+}
