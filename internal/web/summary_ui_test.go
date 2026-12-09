@@ -29,6 +29,8 @@ func TestSummaryMetaAndDeleteUI(t *testing.T) {
 	for _, gone := range []string{
 		"ノートの本文は保存していません", "非公開 0 / bot", "このまとめを削除しますか",
 		"実行回数が戻らないことを確認しました",
+		// 2026-12-09: the delete card no longer mentions the bot's DMs.
+		"bot から届いたダイレクト投稿",
 	} {
 		if strings.Contains(page, gone) {
 			t.Errorf("page still shows %q", gone)
