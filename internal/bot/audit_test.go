@@ -272,3 +272,29 @@ func (c *codeTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	res.Body = io.NopCloser(bytes.NewReader(b))
 	return res, nil
 }
+
+// The help and the unregister reply say that group summaries stay only
+// while the server's group feature is on (spec §16).
+func TestHelpForgetGroupStays(t *testing.T) {
+	const stays = "参加していたグループのまとめは残ります。"
+	for _, on := range []bool{true, false} {
+		ctx := context.Background()
+		e := newBotEnv(t)
+		e.b.GroupEnabled = on
+		e.register(t, "alice")
+		e.f.mention("m100", "alice", "alice", nil, "@sum help", false)
+		e.f.mention("m101", "alice", "alice", nil, "@sum 登録解除", false)
+		if _, err := e.b.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		got := e.texts()
+		if len(got) != 2 || !strings.Contains(got[0], "「登録解除」で登録とトークン・まとめを削除します。") || !strings.Contains(got[1], "を削除しました。") {
+			t.Fatalf("group %v: replies %q", on, got)
+		}
+		for i, r := range got {
+			if strings.Contains(r, stays) != on {
+				t.Errorf("group %v: reply %d has the sentence: %v\n%s", on, i, !on, r)
+			}
+		}
+	}
+}

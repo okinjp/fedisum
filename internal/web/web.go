@@ -557,7 +557,7 @@ func (s *Server) unregister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1})
-	s.render(w, r, "unregistered.html", map[string]any{"AppName": s.Cfg.AppName, "Host": a.Host})
+	s.render(w, r, "unregistered.html", map[string]any{"AppName": s.Cfg.AppName, "Host": a.Host, "GroupEnabled": s.groupEnabled()})
 }
 
 func (s *Server) resultDays() int {

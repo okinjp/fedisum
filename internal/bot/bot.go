@@ -46,6 +46,9 @@ type Bot struct {
 	// ResultDays is how long a summary is kept (retention.result_days,
 	// default 7), told in the help text.
 	ResultDays int
+	// GroupEnabled is the server's group_enabled: the unregister reply
+	// and the help then say that group summaries stay.
+	GroupEnabled bool
 
 	selfID string
 	// selfName is the bot's username once Init has run (read by the web
@@ -75,6 +78,16 @@ func (b *Bot) days() string {
 		return strconv.Itoa(b.ResultDays)
 	}
 	return "7"
+}
+
+// groupStays is the sentence the unregister reply and the help add
+// while the group feature is on: the summaries of the groups the user
+// was in are kept (spec §16). "" while it is off.
+func (b *Bot) groupStays() string {
+	if b.GroupEnabled {
+		return "参加していたグループのまとめは残ります。"
+	}
+	return ""
 }
 
 type command int
@@ -284,7 +297,7 @@ func (b *Bot) handle(ctx context.Context, n misskey.Note) error {
 	trig := &pipeline.BotTrigger{NoteID: n.ID, UserID: n.UserID, Acct: acct}
 
 	if cmd == cmdHelp {
-		return b.reply(ctx, trig, "「まとめ」(または「要約」「summary」)とだけメンションすると、前回以降のあなたのホームタイムラインをまとめて返信します(公開・ホームのノートのみ)。「3時間」「2日」などで期間も指定できます。初回は登録が必要です: "+b.registerURL(home)+"\n「登録解除」で登録とトークン・まとめを削除します。まとめは作ってから"+b.days()+"日で削除します。")
+		return b.reply(ctx, trig, "「まとめ」(または「要約」「summary」)とだけメンションすると、前回以降のあなたのホームタイムラインをまとめて返信します(公開・ホームのノートのみ)。「3時間」「2日」などで期間も指定できます。初回は登録が必要です: "+b.registerURL(home)+"\n「登録解除」で登録とトークン・まとめを削除します。"+b.groupStays()+"まとめは作ってから"+b.days()+"日で削除します。")
 	}
 	if !b.allowed(home) {
 		return b.reply(ctx, trig, "このbotは "+home+" のアカウントには対応していません。")
@@ -303,7 +316,7 @@ func (b *Bot) handle(ctx context.Context, n misskey.Note) error {
 		if err := b.Store.DeleteAccount(ctx, acc.ID); err != nil {
 			return err
 		}
-		return b.reply(ctx, trig, "登録を解除し、トークン・まとめ(実行中のものを含む)を削除しました。bot からのダイレクト投稿は残るので、不要ならご自身で削除してください。アクセストークンはサーバーの設定(Misskey は「設定 → API」、Mastodon 系は「認証済みアプリ」)からも取り消せます。")
+		return b.reply(ctx, trig, "登録を解除し、トークン・まとめ(実行中のものを含む)を削除しました。"+b.groupStays()+"bot からのダイレクト投稿は残るので、不要ならご自身で削除してください。アクセストークンはサーバーの設定(Misskey は「設定 → API」、Mastodon 系は「認証済みアプリ」)からも取り消せます。")
 	}
 	if prev, err := b.Store.RunByTrigger(ctx, n.ID); err == nil {
 		// this mention already started a run (an earlier attempt failed
