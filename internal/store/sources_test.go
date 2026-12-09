@@ -48,8 +48,8 @@ func TestStepSourcesFromV4(t *testing.T) {
 	if err := s.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if v, _ := s.DatabaseVersion(ctx); v != 5 {
-		t.Errorf("version %d, want 5", v)
+	if v, _ := s.DatabaseVersion(ctx); v != SchemaVersion() {
+		t.Errorf("version %d, want %d", v, SchemaVersion())
 	}
 	r, err := s.GetRun(ctx, "r1")
 	if err != nil || r.Target != TargetHTL || r.GroupID != "" {

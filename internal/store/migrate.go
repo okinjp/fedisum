@@ -64,6 +64,7 @@ var steps = []Step{
 	{Version: 3, Name: "remove passive mode", Up: stepRemovePassive},
 	{Version: 4, Name: "api tokens", Up: stepAPITokens},
 	{Version: 5, Name: "multi-source runs (ltl/both/group foundation)", Up: stepSources},
+	{Version: 6, Name: "group member targets on early version 5", Up: stepMemberTarget},
 }
 
 // SchemaVersion is the newest schema version this build knows.
