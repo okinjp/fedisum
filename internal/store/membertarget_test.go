@@ -7,10 +7,13 @@ import (
 )
 
 // A database that reached schema version 5 on a build from before
-// group member targets has group_members without target. Step 5
-// does not run there again; step 6 adds the column (default htl),
-// keeps the members, and is a no-op on every other database.
-func TestStepMemberTargetFromEarlyV5(t *testing.T) {
+// group member targets has group_members without target, and no
+// version 5 database has the sign-in intent columns or
+// web_sessions.borrowed. Step 5 does not run there again; the one
+// step 6 adds all of them (target default htl, sessions not
+// borrowed), keeps the rows, runs twice without change, and is a
+// no-op on a current database.
+func TestStepGroupReviewFromV5(t *testing.T) {
 	ctx := context.Background()
 	s, err := Open(filepath.Join(t.TempDir(), "v5.db"))
 	if err != nil {
@@ -25,6 +28,9 @@ func TestStepMemberTargetFromEarlyV5(t *testing.T) {
 		`INSERT INTO accounts(id,host,remote_user_id,username,token_enc,settings_json,created_ms) VALUES('a1','h.example','u1','alice','enc','{}',1),('a2','h.example','u2','bob','enc','{}',1)`,
 		"INSERT INTO `groups`(id,owner_account_id,settings_json,created_ms) VALUES('g1','a1','{}',1)",
 		`ALTER TABLE group_members DROP COLUMN target`,
+		`ALTER TABLE miauth_sessions DROP COLUMN group_initiator`, `ALTER TABLE miauth_sessions DROP COLUMN group_session`,
+		`ALTER TABLE oauth_states DROP COLUMN group_initiator`, `ALTER TABLE oauth_states DROP COLUMN group_session`,
+		`ALTER TABLE web_sessions DROP COLUMN borrowed`,
 		`INSERT INTO group_members(group_id,account_id,joined_ms) VALUES('g1','a1',1),('g1','a2',2)`,
 		`UPDATE schema_meta SET version=5 WHERE id=1`,
 	} {
@@ -36,7 +42,7 @@ func TestStepMemberTargetFromEarlyV5(t *testing.T) {
 		t.Fatal("setup: the early version 5 shape should lack the column")
 	}
 	p, err := s.PlanMigration(ctx)
-	if err != nil || p.Current != 5 || len(p.Steps) != SchemaVersion()-5 || p.Steps[0].Version != 6 {
+	if err != nil || p.Current != 5 || p.Target != 6 || len(p.Steps) != 1 || p.Steps[0].Version != 6 {
 		t.Fatalf("plan %+v %v", p, err)
 	}
 	for i := 0; i < 2; i++ { // idempotent
@@ -56,8 +62,19 @@ func TestStepMemberTargetFromEarlyV5(t *testing.T) {
 			t.Errorf("member %s target %q, want htl", m.Account.ID, m.Target)
 		}
 	}
-	// the step alone on a database that has the column: nothing
-	if err := stepMemberTarget(ctx, s, s.DB); err != nil {
+	for _, c := range [][2]string{{"group_members", "target"},
+		{"miauth_sessions", "group_initiator"}, {"miauth_sessions", "group_session"},
+		{"oauth_states", "group_initiator"}, {"oauth_states", "group_session"},
+		{"web_sessions", "borrowed"}} {
+		if has, err := columnExists(ctx, s, s.DB, c[0], c[1]); err != nil || !has {
+			t.Errorf("%s.%s after step 6: %v %v", c[0], c[1], has, err)
+		}
+	}
+	// the step alone on a database that has every column: nothing
+	if err := stepGroupReview(ctx, s, s.DB); err != nil {
 		t.Errorf("step on a current database: %v", err)
+	}
+	if v, _ := s.DatabaseVersion(ctx); v != 6 {
+		t.Errorf("version %d after rerun, want 6", v)
 	}
 }

@@ -110,11 +110,11 @@ func (s *Store) ClearGroupIntents(ctx context.Context, sessionID string) error {
 	return nil
 }
 
-// stepGroupIntent is schema step 7: the linking intent columns of
-// the sign-ins in progress. Idempotent (tables created and columns
+// addGroupIntentColumns (part of schema step 6): the linking intent
+// columns of the sign-ins in progress. Idempotent (tables created and columns
 // added unless present; the baseline and step 2 normally made the
 // tables already).
-func stepGroupIntent(ctx context.Context, s *Store, q Querier) error {
+func addGroupIntentColumns(ctx context.Context, s *Store, q Querier) error {
 	for _, ddl := range []string{
 		`CREATE TABLE IF NOT EXISTS miauth_sessions (session VARCHAR(64) PRIMARY KEY, host VARCHAR(255) NOT NULL, created_ms BIGINT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS oauth_states (state VARCHAR(64) PRIMARY KEY, host VARCHAR(255) NOT NULL, verifier_enc ` + s.Dialect.textType() + ` NOT NULL, created_ms BIGINT NOT NULL)`,

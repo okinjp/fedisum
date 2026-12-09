@@ -512,9 +512,9 @@ func (s *Store) SessionBorrowed(ctx context.Context, sessionID string) (bool, er
 	return b != 0, err
 }
 
-// stepBorrowedSessions is schema step 8: web_sessions.borrowed.
+// addBorrowedColumn (part of schema step 6): web_sessions.borrowed.
 // Idempotent (added unless present; existing sessions are not borrowed).
-func stepBorrowedSessions(ctx context.Context, s *Store, q Querier) error {
+func addBorrowedColumn(ctx context.Context, s *Store, q Querier) error {
 	if _, err := q.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS web_sessions (id VARCHAR(64) PRIMARY KEY, account_id VARCHAR(32) NOT NULL, token_id VARCHAR(32), created_ms BIGINT NOT NULL, expires_ms BIGINT NOT NULL)`); err != nil {
 		return err
 	}

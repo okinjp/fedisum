@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// Step 7 adds the intent columns to a version 6 database; an intent
+// Step 6 adds the intent columns to a version 5 database; an intent
 // comes back with its sign-in only while its login session is alive
 // and the initiator's, and ClearGroupIntents leaves a plain sign-in.
 func TestGroupIntentOnSignins(t *testing.T) {
@@ -24,7 +24,7 @@ func TestGroupIntentOnSignins(t *testing.T) {
 	for _, q := range []string{
 		`ALTER TABLE miauth_sessions DROP COLUMN group_initiator`, `ALTER TABLE miauth_sessions DROP COLUMN group_session`,
 		`ALTER TABLE oauth_states DROP COLUMN group_initiator`, `ALTER TABLE oauth_states DROP COLUMN group_session`,
-		`UPDATE schema_meta SET version=6 WHERE id=1`,
+		`UPDATE schema_meta SET version=5 WHERE id=1`,
 	} {
 		if _, err := s.DB.Exec(q); err != nil {
 			t.Fatalf("%s: %v", q, err)

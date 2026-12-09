@@ -142,7 +142,7 @@ func stepSources(ctx context.Context, s *Store, q Querier) error {
 	}
 	// a database that reached version 5 before member targets
 	// existed has group_members without the column; step 5 does
-	// not run there again, so step 6 (stepMemberTarget) adds it
+	// not run there again, so step 6 (addMemberTarget) adds it
 	if _, err := addColumnIfMissing(ctx, s, q, "group_members", "target", "VARCHAR(8) NOT NULL DEFAULT 'htl'"); err != nil {
 		return err
 	}
@@ -397,12 +397,29 @@ func sourceRowsFor(r Run) []RunSource {
 	}
 }
 
-// stepMemberTarget is schema step 6: group_members.target for a
+// stepGroupReview is schema step 6, the changes of the group review
+// in one step (the PHP port shares the numbering, so they are not
+// split): group_members.target for a database that reached version 5
+// early (addMemberTarget), the linking intent columns of the sign-ins
+// in progress (addGroupIntentColumns) and web_sessions.borrowed
+// (addBorrowedColumn). Each part adds only what is missing, so the
+// step is idempotent on SQLite, MySQL (no transaction, may stop half
+// way) and PostgreSQL alike.
+func stepGroupReview(ctx context.Context, s *Store, q Querier) error {
+	for _, f := range []func(context.Context, *Store, Querier) error{addMemberTarget, addGroupIntentColumns, addBorrowedColumn} {
+		if err := f(ctx, s, q); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// addMemberTarget (part of step 6): group_members.target for a
 // database that reached version 5 on a build from before member
 // targets (between abbc921 and 2aa4816). Step 5 adds the column
 // too, but a database already at 5 never runs it again. Idempotent:
 // nothing happens when the column is there (every other database).
-func stepMemberTarget(ctx context.Context, s *Store, q Querier) error {
+func addMemberTarget(ctx context.Context, s *Store, q Querier) error {
 	_, err := addColumnIfMissing(ctx, s, q, "group_members", "target", "VARCHAR(8) NOT NULL DEFAULT 'htl'")
 	return err
 }
