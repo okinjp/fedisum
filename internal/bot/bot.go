@@ -49,6 +49,9 @@ type Bot struct {
 	// GroupEnabled is the server's group_enabled: the unregister reply
 	// and the help then say that group summaries stay.
 	GroupEnabled bool
+	// AppName is the service name (app_name, default "fedisum"), told in
+	// the unregister reply.
+	AppName string
 
 	selfID string
 	// selfName is the bot's username once Init has run (read by the web
@@ -88,6 +91,15 @@ func (b *Bot) groupStays() string {
 		return "参加していたグループのまとめは残ります。"
 	}
 	return ""
+}
+
+// appName is the service name the unregister reply names ("fedisum"
+// when unset, as in config).
+func (b *Bot) appName() string {
+	if b.AppName != "" {
+		return b.AppName
+	}
+	return "fedisum"
 }
 
 type command int
@@ -316,7 +328,7 @@ func (b *Bot) handle(ctx context.Context, n misskey.Note) error {
 		if err := b.Store.DeleteAccount(ctx, acc.ID); err != nil {
 			return err
 		}
-		return b.reply(ctx, trig, "登録を解除し、トークン・まとめ(実行中のものを含む)を削除しました。"+b.groupStays()+"bot からのダイレクト投稿は残るので、不要ならご自身で削除してください。アクセストークンはサーバーの設定(Misskey は「設定 → API」、Mastodon 系は「認証済みアプリ」)からも取り消せます。")
+		return b.reply(ctx, trig, "登録を解除し、トークン・まとめ(実行中のものを含む)を削除しました。アクセストークンは、"+b.appName()+"側から取り消します。もし残っている場合は、ご利用のサーバー側で消してください。"+b.groupStays())
 	}
 	if prev, err := b.Store.RunByTrigger(ctx, n.ID); err == nil {
 		// this mention already started a run (an earlier attempt failed

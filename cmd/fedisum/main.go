@@ -304,7 +304,7 @@ func main() {
 		bc := misskey.NewAllowPrivate(cfg.Bot.Host, cfg.Bot.Token, cfg.AllowPrivateHosts)
 		eng.Bot = bc
 		b = &bot.Bot{Client: bc, Host: cfg.Bot.Host, Store: st, BaseURL: cfg.BaseURL, AllowedHosts: cfg.AllowedHosts, Log: log,
-			MaxMentionAge: cfg.Bot.MentionAge, ResultDays: cfg.Retention.ResultDays, GroupEnabled: cfg.IsGroupEnabled(),
+			MaxMentionAge: cfg.Bot.MentionAge, ResultDays: cfg.Retention.ResultDays, GroupEnabled: cfg.IsGroupEnabled(), AppName: cfg.AppName,
 			LimitsFunc: limits}
 	}
 

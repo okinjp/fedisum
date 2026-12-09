@@ -281,6 +281,9 @@ func TestHelpForgetGroupStays(t *testing.T) {
 		ctx := context.Background()
 		e := newBotEnv(t)
 		e.b.GroupEnabled = on
+		if on {
+			e.b.AppName = "まとめくん" // app_name is named; unset falls back to "fedisum"
+		}
 		e.register(t, "alice")
 		e.f.mention("m100", "alice", "alice", nil, "@sum help", false)
 		e.f.mention("m101", "alice", "alice", nil, "@sum 登録解除", false)
@@ -290,6 +293,10 @@ func TestHelpForgetGroupStays(t *testing.T) {
 		got := e.texts()
 		if len(got) != 2 || !strings.Contains(got[0], "「登録解除」で登録とトークン・まとめを削除します。") || !strings.Contains(got[1], "を削除しました。") {
 			t.Fatalf("group %v: replies %q", on, got)
+		}
+		// the unregister reply names the service and no longer talks about the DMs
+		if !strings.Contains(got[1], "アクセストークンは、"+map[bool]string{true: "まとめくん", false: "fedisum"}[on]+"側から取り消します。もし残っている場合は、ご利用のサーバー側で消してください。") || strings.Contains(got[1], "ダイレクト投稿") {
+			t.Errorf("group %v: unregister reply %q", on, got[1])
 		}
 		for i, r := range got {
 			if strings.Contains(r, stays) != on {

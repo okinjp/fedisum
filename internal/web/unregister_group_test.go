@@ -13,6 +13,10 @@ import (
 // 2026-12-09): the group summaries stay.
 const groupStaysText = "参加していたグループのまとめは残ります"
 
+// tokenText is the done page's sentence on the token (user decision
+// 2026-12-09), with the service name (app_name) filled in.
+const tokenText = "アクセストークンは、fedisum側から取り消します。もし残っている場合は、ご利用のサーバー側で消してください。"
+
 // The sentence shows on the top page's unregister card, the page after
 // unregistering and /about only while group_enabled is on (the
 // default); with it off the pages read as before.
@@ -42,6 +46,10 @@ func TestUnregisterGroupStaysText(t *testing.T) {
 			if !strings.Contains(card, "すぐに削除し、あなたのサーバーでもアクセストークンを取り消します。") {
 				t.Errorf("unregister card lost its text: %s", card)
 			}
+			// fedisum deletes no one's posts: neither page talks about the bot's DMs
+			if strings.Contains(card, "ダイレクト投稿") {
+				t.Errorf("unregister card still mentions the DMs: %s", card)
+			}
 			if got := strings.Contains(e.do("GET", "/about", nil, nil).Body.String(), groupStaysText); got != c.want {
 				t.Errorf("/about has the sentence: %v, want %v", got, c.want)
 			}
@@ -49,6 +57,9 @@ func TestUnregisterGroupStaysText(t *testing.T) {
 			done := rec.Body.String()
 			if rec.Code != 200 || !strings.Contains(done, "登録を解除し") {
 				t.Fatalf("unregister: %d %s", rec.Code, done)
+			}
+			if !strings.Contains(done, tokenText) || strings.Contains(done, "ダイレクト投稿") {
+				t.Errorf("done page text: %s", done)
 			}
 			if got := strings.Contains(done, groupStaysText); got != c.want {
 				t.Errorf("done page has the sentence: %v, want %v\n%s", got, c.want, done)

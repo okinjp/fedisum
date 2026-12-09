@@ -538,8 +538,8 @@ func (s *Server) csrfToken(r *http.Request) string {
 
 // unregister deletes the logged-in user's registration at once: the
 // account with its token, every login session, and all their results and
-// intermediate data (an unfinished run included). The bot's DMs stay on
-// the Misskey servers; the page says how to delete them and the token.
+// intermediate data (an unfinished run included). The token is revoked on
+// the user's server from here; the page says to delete it there if it stays.
 func (s *Server) unregister(w http.ResponseWriter, r *http.Request) {
 	a := s.account(r)
 	if a == nil {
@@ -557,7 +557,7 @@ func (s *Server) unregister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1})
-	s.render(w, r, "unregistered.html", map[string]any{"AppName": s.Cfg.AppName, "Host": a.Host, "GroupEnabled": s.groupEnabled()})
+	s.render(w, r, "unregistered.html", map[string]any{"AppName": s.Cfg.AppName, "GroupEnabled": s.groupEnabled()})
 }
 
 func (s *Server) resultDays() int {

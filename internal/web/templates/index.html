@@ -82,7 +82,7 @@
 </div>
 <div class="card">
 <h2>登録の解除</h2>
-<p class="muted">アクセストークン・まとめ・実行中のまとめをすぐに削除し、あなたのサーバーでもアクセストークンを取り消します。{{if .GroupEnabled}}参加していたグループのまとめは残ります。{{end}}bot から届いたダイレクト投稿はあなたのサーバー側に残るので、不要ならご自身で削除してください。取り消しに対応していないサーバーもあるので、トークンはサーバーの設定(Misskey は「設定 → API」、Mastodon 系は「認証済みアプリ」)からも確認・取り消しできます。</p>
+<p class="muted">アクセストークン・まとめ・実行中のまとめをすぐに削除し、あなたのサーバーでもアクセストークンを取り消します。{{if .GroupEnabled}}参加していたグループのまとめは残ります。{{end}}</p>
 <form method="post" action="/unregister">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <button class="danger"{{if frozen}} disabled{{end}}>登録を解除してデータを削除</button>
