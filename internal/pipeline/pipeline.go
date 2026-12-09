@@ -57,6 +57,10 @@ type Options struct {
 	// (default mapStepWindow); it then waits for the ones in flight and
 	// ends, so other runs get their turn. Not a config key (tests shorten it).
 	MapStepWindow time.Duration
+	// MutePacing waits between the pages of a group member's mute
+	// list (fedi.MutePacing: 0 = fedi.DefaultMutePageDelay). Not a
+	// config key; tests inject the wait.
+	MutePacing fedi.MutePacing
 }
 
 type Engine struct {
@@ -85,6 +89,13 @@ type Engine struct {
 	// finished in another process, or older than usageMaxAge.
 	usageMu sync.Mutex
 	usage   map[string]*runUsage
+	// mutes holds group mute lists in this process's memory only
+	// (never in the database): each run's lists, fetched once per
+	// member and reused by every screening pass, and each account's
+	// last complete list, the fallback when a fetch fails (group.go).
+	mutesMu   sync.Mutex
+	runMutes  map[string]*runMuteLists
+	lastMutes map[string]lastMuteList
 	// now is the clock of the usage entries (nil: time.Now); tests set it.
 	now func() time.Time
 }
@@ -843,13 +854,17 @@ func (e *Engine) stepScreen(ctx context.Context, src *runSource, r *store.Run) e
 		repSpec[i] = src.spec(keptRows[i].SourceKey)
 	}
 	// The group mute union (group runs only; both is one
-	// account, whose server already applied its mutes). Fetched
-	// on the screening pass that decides; a pass that stops for
-	// author lookups fetches it again next time and the warning
-	// rows dedupe by text.
+	// account, whose server already applied its mutes). Each
+	// member's list is fetched once per run and kept in memory
+	// for the later screening passes (muteUnion); a list that
+	// cannot be read stops the step rather than letting that
+	// member's mutes go missing (fail-closed), unless an earlier
+	// complete list of that account is at hand.
 	var union map[string]bool
 	if r.Target == store.TargetGroup {
-		union = e.muteUnion(ctx, src, r)
+		if union, err = e.muteUnion(ctx, src, r); err != nil {
+			return err
+		}
 	}
 	muted := make([]bool, len(notes))
 	for i, n := range notes {
@@ -955,6 +970,8 @@ func (e *Engine) stepScreen(ctx context.Context, src *runSource, r *store.Run) e
 		// stay in screening; next step continues with the rest
 		return e.Store.Advance(ctx, r.ID, store.StateScreening, nil, time.Now().Add(e.Opt.PageDelay).UnixMilli())
 	}
+	// the deciding pass: the run's mute lists are not needed again
+	e.dropRunMutes(r.ID)
 	decisions := map[string]string{}
 	for i, n := range notes {
 		host := src.acc.Host

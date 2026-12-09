@@ -65,9 +65,11 @@ type Reader interface {
 	// owner's own server filled in for its local users). It needs
 	// the mute-list permission (Misskey read:mutes, Mastodon
 	// read:mutes), which only the group-linking login asks for:
-	// a token without it gets an auth error. The list is used
-	// once, at screening, and never stored (the group mute
-	// union, docs/COMMON_COMPONENTS_DESIGN.md C6).
+	// a token without it gets an auth error. The list is read
+	// once per run, at screening, kept in memory only and never
+	// stored (the group mute union, docs/COMMON_COMPONENTS_DESIGN.md
+	// C6). Pages are paced (MutePacing); a list past the pages read
+	// returns what was read with ErrMutesTruncated.
 	Mutes(ctx context.Context) ([]string, error)
 }
 

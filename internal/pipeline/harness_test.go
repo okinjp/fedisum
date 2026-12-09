@@ -119,11 +119,12 @@ func (f *srv) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/api/notes/mentions":
 		enc.Encode(page(f.mentions))
 	case "/api/mute/list":
-		out := []map[string]any{}
+		// newest first by id (mu9999 down to mu0000), untilId/limit paged
+		all := []map[string]any{}
 		for i, u := range f.mutes {
-			out = append(out, map[string]any{"id": fmt.Sprintf("mu%d", i), "muteeId": u["id"], "mutee": u})
+			all = append(all, map[string]any{"id": fmt.Sprintf("mu%04d", 9999-i), "muteeId": u["id"], "mutee": u})
 		}
-		enc.Encode(out)
+		enc.Encode(page(all))
 	case "/api/users/show":
 		if name, ok := body["username"].(string); ok {
 			if !f.users[name] {

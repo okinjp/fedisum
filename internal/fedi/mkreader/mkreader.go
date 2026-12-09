@@ -13,7 +13,11 @@ import (
 // PageSize is the limit of every timeline request.
 const PageSize = 100
 
-type Reader struct{ C *misskey.Client }
+type Reader struct {
+	C *misskey.Client
+	// MutePacing waits between mute-list pages.
+	MutePacing fedi.MutePacing
+}
 
 var _ fedi.Reader = (*Reader)(nil)
 
@@ -101,16 +105,23 @@ func LastPage(notes []misskey.Note, cursor string) bool {
 }
 
 // mutePages caps mute/list paging (100 a page): a mute list past
-// this is not read whole, and screening says so by the error.
+// this is not read whole, and Mutes says so (fedi.ErrMutesTruncated).
 const mutePages = 100
 
 // Mutes lists the token owner's muted accounts as AuthorKeys.
-// Expired mutes are left out.
+// Expired mutes are left out. Pages are r.MutePacing apart; a list
+// longer than mutePages comes back as read so far with
+// fedi.ErrMutesTruncated.
 func (r *Reader) Mutes(ctx context.Context) ([]string, error) {
 	var out []string
 	until := ""
 	now := time.Now()
 	for page := 0; page < mutePages; page++ {
+		if page > 0 {
+			if err := r.MutePacing.Wait(ctx); err != nil {
+				return nil, err
+			}
+		}
 		ms, err := r.C.Mutes(ctx, until, PageSize)
 		if err != nil {
 			return nil, err
@@ -132,5 +143,5 @@ func (r *Reader) Mutes(ctx context.Context) ([]string, error) {
 		}
 		until = next
 	}
-	return out, nil
+	return out, fedi.ErrMutesTruncated
 }

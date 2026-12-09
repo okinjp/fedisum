@@ -30,8 +30,8 @@ import (
 // the weight.
 //
 // The mute union: every member's mute list applies to every
-// source. The lists are fetched at screening and thrown away,
-// never stored. Reading them needs the mute-list permission,
+// source. The lists are fetched at screening, once per run, kept
+// in this process's memory only and never stored (muteUnion). Reading them needs the mute-list permission,
 // which only the group-linking login asks for (settings_json
 // "mutes_ok" records that an account's last login asked); a
 // member without it is named in the summary's warnings instead
@@ -111,41 +111,172 @@ func (e *Engine) setMutesOK(ctx context.Context, acc *store.Account, ok bool) {
 	}
 }
 
-// muteUnion fetches every member's mute list and returns the
-// union of AuthorKeys. A member whose token never asked for the
-// permission, or whose list cannot be read, is warned about by
-// name and left out of the union (their own timeline already
-// had their mutes applied by their server; what is missing is
-// only the cross-account part). Nothing is stored.
-func (e *Engine) muteUnion(ctx context.Context, src *runSource, r *store.Run) map[string]bool {
+// muteListTTL bounds how long mute lists stay in memory: a run's
+// lists (a run lives at most max_run_hours, 24 h by default) and an
+// account's last complete list kept as the fallback.
+const muteListTTL = 24 * time.Hour
+
+// runMuteLists are one run's member mute lists, by account id.
+type runMuteLists struct {
+	lists map[string][]string
+	at    time.Time
+}
+
+// lastMuteList is an account's last complete mute list.
+type lastMuteList struct {
+	keys []string
+	at   time.Time
+}
+
+// runMuteList returns the list already resolved for the account in
+// this run, sweeping entries past muteListTTL.
+func (e *Engine) runMuteList(runID, accountID string) ([]string, bool) {
+	e.mutesMu.Lock()
+	defer e.mutesMu.Unlock()
+	now := e.clock()
+	for id, rm := range e.runMutes {
+		if now.Sub(rm.at) > muteListTTL {
+			delete(e.runMutes, id)
+		}
+	}
+	for id, lm := range e.lastMutes {
+		if now.Sub(lm.at) > muteListTTL {
+			delete(e.lastMutes, id)
+		}
+	}
+	rm := e.runMutes[runID]
+	if rm == nil {
+		return nil, false
+	}
+	l, ok := rm.lists[accountID]
+	return l, ok
+}
+
+// keepRunMuteList records the list the run uses for the account
+// (complete: also as the account's last complete list).
+func (e *Engine) keepRunMuteList(runID, accountID string, keys []string, complete bool) {
+	e.mutesMu.Lock()
+	defer e.mutesMu.Unlock()
+	now := e.clock()
+	if e.runMutes == nil {
+		e.runMutes = map[string]*runMuteLists{}
+	}
+	rm := e.runMutes[runID]
+	if rm == nil {
+		rm = &runMuteLists{lists: map[string][]string{}, at: now}
+		e.runMutes[runID] = rm
+	}
+	rm.lists[accountID] = keys
+	if complete {
+		if e.lastMutes == nil {
+			e.lastMutes = map[string]lastMuteList{}
+		}
+		e.lastMutes[accountID] = lastMuteList{keys: keys, at: now}
+	}
+}
+
+// lastMuteListOf is the account's last complete list in memory.
+func (e *Engine) lastMuteListOf(accountID string) ([]string, bool) {
+	e.mutesMu.Lock()
+	defer e.mutesMu.Unlock()
+	lm, ok := e.lastMutes[accountID]
+	if !ok || e.clock().Sub(lm.at) > muteListTTL {
+		return nil, false
+	}
+	return lm.keys, true
+}
+
+// dropRunMutes forgets a run's lists (its deciding screening pass
+// is done).
+func (e *Engine) dropRunMutes(runID string) {
+	e.mutesMu.Lock()
+	defer e.mutesMu.Unlock()
+	delete(e.runMutes, runID)
+}
+
+// muteUnion returns the union of every member's mute list as
+// AuthorKeys. Each member's list is fetched once per run (pages
+// Opt.MutePacing apart) and kept in this process's memory for the
+// run's later screening passes; nothing is stored in the database.
+//
+//   - A member whose token never asked for the permission is
+//     warned about by name and left out (their own timeline already
+//     had their mutes applied by their server; what is missing is
+//     only the cross-account part).
+//   - A list that cannot be read is never silently left out. With
+//     the account's last complete list in memory (an earlier run of
+//     this process, at most muteListTTL old), that list is used and
+//     the summary says so. Without one, a refused permission is
+//     treated as not re-authorized (warned, left out, as above), and
+//     any other failure (429, 5xx, network) returns the error: the
+//     screening step waits and retries (a 429 after its Retry-After)
+//     instead of going on without that member's mutes.
+//   - A list longer than the pages read (fedi.ErrMutesTruncated) is
+//     used as read, joined with the last complete list if any, and
+//     the summary says it is incomplete.
+func (e *Engine) muteUnion(ctx context.Context, src *runSource, r *store.Run) (map[string]bool, error) {
 	union := map[string]bool{}
 	seen := map[string]bool{} // one account may bring two sources
+	add := func(keys []string) {
+		for _, k := range keys {
+			union[k] = true
+		}
+	}
 	for i := range src.specs {
 		sp := &src.specs[i]
 		if sp.Reader == nil || sp.acc == nil || seen[sp.AccountID] {
 			continue // the failed source is already reported
 		}
 		seen[sp.AccountID] = true
+		if keys, ok := e.runMuteList(r.ID, sp.AccountID); ok {
+			add(keys)
+			continue
+		}
 		if !MutesOK(sp.acc) {
 			e.warn(ctx, r.ID, sp.Acct+" のミュートは、権限の再認可がまだのため、他のアカウント分への適用に入っていません(グループ画面から再認可できます)")
+			e.keepRunMuteList(r.ID, sp.AccountID, nil, false)
 			continue
 		}
 		keys, err := sp.Reader.Mutes(ctx)
-		if err != nil {
-			e.Log.Warn("mute list", "run", r.ID, "account", sp.Acct, "err", err)
-			if fedi.IsAuthError(err) {
-				e.setMutesOK(ctx, sp.acc, false)
-				e.warn(ctx, r.ID, sp.Acct+" のミュート一覧を読めなかったため、他のアカウント分への適用に入っていません(グループ画面から再認可してください)")
-			} else {
-				e.warn(ctx, r.ID, sp.Acct+" のミュート一覧の取得に失敗したため、他のアカウント分への適用に入っていません")
+		if errors.Is(err, fedi.ErrMutesTruncated) {
+			if last, ok := e.lastMuteListOf(sp.AccountID); ok {
+				keys = append(keys, last...)
 			}
+			e.warn(ctx, r.ID, sp.Acct+" のミュート一覧が長く、全部は読めなかったため、読めた分だけを他のアカウント分に適用しています")
+			e.keepRunMuteList(r.ID, sp.AccountID, keys, false)
+			add(keys)
 			continue
 		}
-		for _, k := range keys {
-			union[k] = true
+		if err == nil {
+			e.keepRunMuteList(r.ID, sp.AccountID, keys, true)
+			add(keys)
+			continue
 		}
+		e.Log.Warn("mute list", "run", r.ID, "account", sp.Acct, "err", err)
+		auth := fedi.IsAuthError(err)
+		if auth {
+			e.setMutesOK(ctx, sp.acc, false)
+		}
+		if last, ok := e.lastMuteListOf(sp.AccountID); ok {
+			if auth {
+				e.warn(ctx, r.ID, sp.Acct+" のミュート一覧を読めなかったため、前回読めた一覧を他のアカウント分に適用しています(グループ画面から再認可してください)")
+			} else {
+				e.warn(ctx, r.ID, sp.Acct+" のミュート一覧の取得に失敗したため、前回読めた一覧を他のアカウント分に適用しています")
+			}
+			e.keepRunMuteList(r.ID, sp.AccountID, last, false)
+			add(last)
+			continue
+		}
+		if auth {
+			e.warn(ctx, r.ID, sp.Acct+" のミュート一覧を読めなかったため、他のアカウント分への適用に入っていません(グループ画面から再認可してください)")
+			e.keepRunMuteList(r.ID, sp.AccountID, nil, false)
+			continue
+		}
+		// fail closed: the step waits and tries again (the lists
+		// already read this run are kept, so only this one is)
+		return nil, fmt.Errorf("mute list of %s: %w", sp.Acct, err)
 	}
-	return union
+	return union, nil
 }
 
 // mutedByUnion reports whether the note's author or a renoter

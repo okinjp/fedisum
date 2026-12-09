@@ -62,9 +62,13 @@ type sourceSpec struct {
 func (e *Engine) readerFor(acc *store.Account, tok string) (fedi.Reader, error) {
 	switch acc.API {
 	case "", store.APIMisskey:
-		return mkreader.New(e.NewClient(acc.Host, tok)), nil
+		rd := mkreader.New(e.NewClient(acc.Host, tok))
+		rd.MutePacing = e.Opt.MutePacing
+		return rd, nil
 	case store.APIMastodon:
-		return mdreader.New(e.NewMastodon(acc.Host, tok)), nil
+		rd := mdreader.New(e.NewMastodon(acc.Host, tok))
+		rd.MutePacing = e.Opt.MutePacing
+		return rd, nil
 	}
 	return nil, setupErr("unknown api " + acc.API)
 }

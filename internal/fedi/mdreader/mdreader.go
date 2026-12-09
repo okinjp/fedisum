@@ -24,6 +24,8 @@ type Reader struct {
 	// before 4.3, or an implementation that answers 501), look
 	// accounts up one by one.
 	noBatch bool
+	// MutePacing waits between mute-list pages.
+	MutePacing fedi.MutePacing
 }
 
 var _ fedi.Reader = (*Reader)(nil)
@@ -160,12 +162,19 @@ const (
 )
 
 // Mutes lists the token owner's muted accounts as AuthorKeys.
-// Expired mutes are left out.
+// Expired mutes are left out. Pages are r.MutePacing apart; a list
+// longer than mutePages comes back as read so far with
+// fedi.ErrMutesTruncated.
 func (r *Reader) Mutes(ctx context.Context) ([]string, error) {
 	var out []string
 	maxID := ""
 	now := time.Now()
 	for page := 0; page < mutePages; page++ {
+		if page > 0 {
+			if err := r.MutePacing.Wait(ctx); err != nil {
+				return nil, err
+			}
+		}
 		ms, next, err := r.C.Mutes(ctx, maxID, mutePageSize)
 		if err != nil {
 			return nil, err
@@ -183,5 +192,5 @@ func (r *Reader) Mutes(ctx context.Context) ([]string, error) {
 		}
 		maxID = next
 	}
-	return out, nil
+	return out, fedi.ErrMutesTruncated
 }
