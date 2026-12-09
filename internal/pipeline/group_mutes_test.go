@@ -87,9 +87,9 @@ func TestGroupMuteListFetchedOncePerRun(t *testing.T) {
 }
 
 // A 429 on a member's mute list with no earlier list at hand: the run
-// waits (it does not go on without bob's mutes) and, once the list is
-// read, mallory is excluded and nothing is warned.
-func TestGroupMuteListRateLimitedWaits(t *testing.T) {
+// goes on (it does not wait or retry), mallory is not excluded by
+// bob's mutes, and the summary warns that they may not be reflected.
+func TestGroupMuteListRateLimitedWarnsAndContinues(t *testing.T) {
 	e, f2, _ := groupEnv(t, envOpt{})
 	mallorySetup(e, f2)
 	f2.fail("/api/mute/list", 1, 429, "RATE_LIMIT_EXCEEDED")
@@ -99,27 +99,39 @@ func TestGroupMuteListRateLimitedWaits(t *testing.T) {
 		t.Fatalf("state %s err %s", r.State, r.Error.String)
 	}
 	res := result(t, r)
-	if res.Stats.ExcludedMuted != 1 || len(res.Warnings) != 0 {
-		t.Errorf("muted %d warnings %v", res.Stats.ExcludedMuted, res.Warnings)
+	if res.Stats.ExcludedMuted != 0 {
+		t.Errorf("muted %d, want 0 (bob's list was not read)", res.Stats.ExcludedMuted)
 	}
-	if n := f2.count("/api/mute/list"); n != 2 {
-		t.Errorf("bob's mute/list calls %d, want 2 (the refused one, then once)", n)
+	if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "@bob@") ||
+		!strings.Contains(res.Warnings[0], "ミュートは他のアカウント分に反映されていない可能性があります") {
+		t.Errorf("warnings %v", res.Warnings)
+	}
+	if n := f2.count("/api/mute/list"); n != 1 {
+		t.Errorf("bob's mute/list calls %d, want 1 (no retry)", n)
 	}
 }
 
-// A failing mute list (5xx) with no earlier list: the run never
-// finishes with bob's mutes missing; after its retries it fails.
-func TestGroupMuteListErrorFailsClosed(t *testing.T) {
+// A failing mute list (5xx) with no earlier list: the run still
+// finishes, with the same warning instead of failing.
+func TestGroupMuteListErrorWarnsAndContinues(t *testing.T) {
 	e, f2, _ := groupEnv(t, envOpt{})
 	mallorySetup(e, f2)
 	f2.fail("/api/mute/list", -1, 500, "INTERNAL_ERROR")
 	run := startGroup(t, e, 0)
 	r := e.drive(run.ID, true)
-	if r.State != store.StateFailed {
-		t.Fatalf("state %s, want failed (not done without bob's mutes)", r.State)
+	if r.State != store.StateDone {
+		t.Fatalf("state %s err %s, want done with a warning", r.State, r.Error.String)
 	}
-	if !strings.Contains(r.Error.String, "mute list of @bob@") {
-		t.Errorf("error %q", r.Error.String)
+	res := result(t, r)
+	if res.Stats.ExcludedMuted != 0 {
+		t.Errorf("muted %d, want 0 (bob's list was not read)", res.Stats.ExcludedMuted)
+	}
+	if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "@bob@") ||
+		!strings.Contains(res.Warnings[0], "ミュートは他のアカウント分に反映されていない可能性があります") {
+		t.Errorf("warnings %v", res.Warnings)
+	}
+	if n := f2.count("/api/mute/list"); n != 1 {
+		t.Errorf("bob's mute/list calls %d, want 1 (no retry)", n)
 	}
 }
 

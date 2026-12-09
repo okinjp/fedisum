@@ -206,15 +206,14 @@ func (e *Engine) dropRunMutes(runID string) {
 //   - A list that cannot be read is never silently left out. With
 //     the account's last complete list in memory (an earlier run of
 //     this process, at most muteListTTL old), that list is used and
-//     the summary says so. Without one, a refused permission is
-//     treated as not re-authorized (warned, left out, as above), and
-//     any other failure (429, 5xx, network) returns the error: the
-//     screening step waits and retries (a 429 after its Retry-After)
-//     instead of going on without that member's mutes.
+//     the summary says so. Without one, the run goes on without that
+//     member's cross-account mutes and the summary warns that they
+//     may not be reflected (a refused permission also points at
+//     re-authorization).
 //   - A list longer than the pages read (fedi.ErrMutesTruncated) is
 //     used as read, joined with the last complete list if any, and
 //     the summary says it is incomplete.
-func (e *Engine) muteUnion(ctx context.Context, src *runSource, r *store.Run) (map[string]bool, error) {
+func (e *Engine) muteUnion(ctx context.Context, src *runSource, r *store.Run) map[string]bool {
 	union := map[string]bool{}
 	seen := map[string]bool{} // one account may bring two sources
 	add := func(keys []string) {
@@ -269,14 +268,12 @@ func (e *Engine) muteUnion(ctx context.Context, src *runSource, r *store.Run) (m
 		}
 		if auth {
 			e.warn(ctx, r.ID, sp.Acct+" のミュート一覧を読めなかったため、他のアカウント分への適用に入っていません(グループ画面から再認可してください)")
-			e.keepRunMuteList(r.ID, sp.AccountID, nil, false)
-			continue
+		} else {
+			e.warn(ctx, r.ID, sp.Acct+" のミュート一覧の取得に失敗したため、その分のミュートは他のアカウント分に反映されていない可能性があります")
 		}
-		// fail closed: the step waits and tries again (the lists
-		// already read this run are kept, so only this one is)
-		return nil, fmt.Errorf("mute list of %s: %w", sp.Acct, err)
+		e.keepRunMuteList(r.ID, sp.AccountID, nil, false)
 	}
-	return union, nil
+	return union
 }
 
 // mutedByUnion reports whether the note's author or a renoter

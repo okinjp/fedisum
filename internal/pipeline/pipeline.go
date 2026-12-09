@@ -857,14 +857,12 @@ func (e *Engine) stepScreen(ctx context.Context, src *runSource, r *store.Run) e
 	// account, whose server already applied its mutes). Each
 	// member's list is fetched once per run and kept in memory
 	// for the later screening passes (muteUnion); a list that
-	// cannot be read stops the step rather than letting that
-	// member's mutes go missing (fail-closed), unless an earlier
-	// complete list of that account is at hand.
+	// cannot be read falls back to an earlier complete list of
+	// that account when one is at hand, and otherwise the run
+	// goes on with a warning on the summary page.
 	var union map[string]bool
 	if r.Target == store.TargetGroup {
-		if union, err = e.muteUnion(ctx, src, r); err != nil {
-			return err
-		}
+		union = e.muteUnion(ctx, src, r)
 	}
 	muted := make([]bool, len(notes))
 	for i, n := range notes {
