@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
+	"time"
 
 	"gitlab.com/okin-jp-group/fedisum/internal/pipeline"
 	"gitlab.com/okin-jp-group/fedisum/internal/secret"
@@ -20,10 +22,13 @@ import (
 // authorizes another; that authorization — and only that path —
 // also asks for the mute-list permission (read:mutes), because a
 // group run applies every member's mutes to every source. A plain
-// login never asks for it. The intent rides in a signed cookie
-// bound to the initiator account; finishLogin consumes it.
+// login never asks for it. The intent is recorded on the server,
+// on the sign-in the linking starts, with the initiator's account
+// and login session (store.GroupIntent); finishLogin acts on it only
+// while this browser still holds that live session, and only the
+// linking path ever records one.
 
-const groupIntentCookie = "fedisum_group" // signed "group-link:<initiator account id>"
+const groupIntentCookie = "fedisum_group" // the old intent cookie: deleted unread (the intent is on the sign-in now)
 
 // GroupPermissions is the MiAuth permission set of the linking /
 // re-authorization login: the plain login's plus the mute list.
@@ -207,9 +212,12 @@ func (s *Server) groupCSRF(w http.ResponseWriter, r *http.Request) *store.Accoun
 }
 
 // groupLinkStart begins the linking (or mute re-authorization)
-// login: it records the intent and then runs the ordinary login
-// probe, with the mute permission added. The form's host names
-// the account to add — or the viewer's own, to re-authorize.
+// login: it runs the ordinary login probe with the mute permission
+// added, and the sign-in it starts (the MiAuth session or OAuth
+// state, on the server) records the intent: this account, from this
+// login session (store.GroupIntent). Nothing is recorded when the
+// probe fails. The form's host names the account to add — or the
+// viewer's own, to re-authorize.
 func (s *Server) groupLinkStart(w http.ResponseWriter, r *http.Request) {
 	if s.groupOff(w) {
 		return
@@ -218,36 +226,52 @@ func (s *Server) groupLinkStart(w http.ResponseWriter, r *http.Request) {
 	if a == nil {
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: groupIntentCookie, Value: s.Box.Sign("group-link:" + a.ID),
-		Path: "/", HttpOnly: true, Secure: s.secureCookies(), SameSite: http.SameSiteLaxMode, MaxAge: 15 * 60})
-	r = r.WithContext(context.WithValue(r.Context(), groupLoginKey{}, true))
+	in := &store.GroupIntent{Initiator: a.ID, Session: s.sessionID(r)}
+	r = r.WithContext(context.WithValue(r.Context(), groupLoginKey{}, in))
 	s.login(w, r)
 }
 
 type groupLoginKey struct{}
 
-func groupLogin(r *http.Request) bool {
-	v, _ := r.Context().Value(groupLoginKey{}).(bool)
+// groupLogin is the linking intent of a login being started by
+// groupLinkStart (nil for a plain login).
+func groupLogin(r *http.Request) *store.GroupIntent {
+	v, _ := r.Context().Value(groupLoginKey{}).(*store.GroupIntent)
 	return v
 }
 
-// groupIntent reads and clears the linking intent: the initiator
-// account id, or "" for a plain login.
-func (s *Server) groupIntent(w http.ResponseWriter, r *http.Request) string {
-	c, err := r.Cookie(groupIntentCookie)
-	if err != nil {
-		return ""
+// dropOldIntentCookie deletes the linking intent cookie of the
+// builds before the intent moved to the server (review H1). It is
+// never read: a leftover one must not link anything.
+func dropOldIntentCookie(w http.ResponseWriter, r *http.Request) {
+	if _, err := r.Cookie(groupIntentCookie); err == nil {
+		http.SetCookie(w, &http.Cookie{Name: groupIntentCookie, Value: "", Path: "/", MaxAge: -1})
 	}
-	http.SetCookie(w, &http.Cookie{Name: groupIntentCookie, Value: "", Path: "/", MaxAge: -1})
-	v, ok := s.Box.Verify(c.Value)
-	if !ok {
-		return ""
+}
+
+// clearIntents drops the linking intents started from this
+// browser's login session (logout, switching, a plain login).
+func (s *Server) clearIntents(r *http.Request) {
+	if err := s.Store.ClearGroupIntents(r.Context(), s.sessionID(r)); err != nil {
+		s.Log.Warn("clear group intents", "err", err)
 	}
-	const prefix = "group-link:"
-	if len(v) <= len(prefix) || v[:len(prefix)] != prefix {
-		return ""
+}
+
+// intentHolds reports whether a linking intent taken with a
+// sign-in may be acted on in this request: the browser finishing
+// the sign-in still carries the initiator's live login session that
+// started it (the store already checked the session is alive and
+// the initiator's).
+func (s *Server) intentHolds(r *http.Request, in *store.GroupIntent) bool {
+	if in == nil {
+		return false
 	}
-	return v[len(prefix):]
+	sid := s.sessionID(r)
+	if sid == "" || sid != in.Session {
+		return false
+	}
+	a := s.account(r)
+	return a != nil && a.ID == in.Initiator
 }
 
 // groupLeave leaves the group. The account, its tokens and its
@@ -331,6 +355,7 @@ func (s *Server) finishGroupLogin(w http.ResponseWriter, r *http.Request, initia
 		_, err := s.Store.LinkAccount(ctx, secret.RandomID(12), initiator.ID, acc.ID, s.groupMaxMembers())
 		switch {
 		case err == nil:
+			s.notifyLinked(initiator, acc, r.UserAgent())
 		case errors.Is(err, store.ErrGroupFull):
 			dest = "/group?error=full"
 		case errors.Is(err, store.ErrInGroup):
@@ -356,6 +381,24 @@ func (s *Server) finishGroupLogin(w http.ResponseWriter, r *http.Request, initia
 	// (it becomes a switching candidate on this device)
 	http.Redirect(w, r, dest, http.StatusSeeOther)
 	return true
+}
+
+// notifyLinked tells the account just linked, by bot DM, that it
+// joined the initiator's group (like the new-device notice; nothing
+// is sent without a bot).
+func (s *Server) notifyLinked(initiator, acc *store.Account, ua string) {
+	if s.Notify == nil {
+		return
+	}
+	text := fmt.Sprintf("%s で、このアカウントが @%s@%s のグループに紐付けられました(%s、%s)。紐付けたアカウントからは、再認可なしにこのアカウントへ切り替えられます。心当たりがなければ、このアカウントでログインし、グループ画面から離脱してください: %s/group",
+		s.Cfg.AppName, initiator.Username, initiator.Host, time.Now().Format("2006-01-02 15:04 MST"), labelOrUnknown(deviceLabel(ua)), strings.TrimSuffix(s.Cfg.BaseURL, "/"))
+	go func(acc store.Account) {
+		nctx, ncancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer ncancel()
+		if err := s.Notify(nctx, &acc, text); err != nil {
+			s.Log.Warn("group link notice", "account", acc.ID, "err", err)
+		}
+	}(*acc)
 }
 
 // groupDailySettings sets the group daily summary's hour (owner

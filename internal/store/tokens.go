@@ -307,6 +307,16 @@ func (s *Store) EndToken(ctx context.Context, acc *Account, tokenID string) (rev
 	return revoked, tx.Commit()
 }
 
+// DeviceToken is accountID's live (not ended) token made by a login on
+// device, or ErrNotFound. Instant switching binds only to such a token:
+// one this browser was itself given.
+func (s *Store) DeviceToken(ctx context.Context, device, accountID string) (*AccountToken, error) {
+	if device == "" {
+		return nil, ErrNotFound
+	}
+	return scanToken(s.DB.QueryRowContext(ctx, `SELECT `+tokenCols+` FROM account_tokens WHERE device_id=? AND account_id=? AND ended=0`, device, accountID))
+}
+
 // DeviceAccount is one account this device has logged in as: a switch
 // candidate on the account-switching page.
 type DeviceAccount struct {
@@ -661,7 +671,9 @@ CREATE TABLE IF NOT EXISTS oauth_states (
   state VARCHAR(64) PRIMARY KEY,
   host VARCHAR(255) NOT NULL,
   verifier_enc {text} NOT NULL,
-  created_ms BIGINT NOT NULL
+  created_ms BIGINT NOT NULL,
+  group_initiator VARCHAR(32),
+  group_session VARCHAR(64)
 );
 `
 

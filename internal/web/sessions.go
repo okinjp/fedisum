@@ -128,7 +128,10 @@ func (s *Server) endSession(w http.ResponseWriter, r *http.Request) {
 // account's last token (store.EndToken). While the server is frozen only
 // the session is deleted.
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	dropOldIntentCookie(w, r)
 	if sid := s.sessionID(r); sid != "" {
+		// a linking started from this session must not outlive it
+		s.clearIntents(r)
 		frozen := false
 		if m, err := s.readMaintenance(r.Context()); err == nil && m.On {
 			frozen = true

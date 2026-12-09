@@ -4,7 +4,7 @@
 <p>@{{.Account.Username}}@{{.Account.Host}} でログイン中です。</p>
 {{if .Removed}}<p class="muted" role="status">候補から消しました。</p>{{end}}
 {{if .LoginError}}<p class="err" role="alert">{{.LoginError}}</p>{{end}}
-{{if .Linked}}<p class="muted">グループに紐付けられたアカウントです。再認可なしに切り替えられます。</p>
+{{if .Linked}}<p class="muted">グループに紐付けられ、この端末でログインしたことのあるアカウントです。再認可なしに切り替えられます。</p>
 <ul class="devs">{{range .Linked}}
 <li><div class="dv"><span class="name">{{.Acct}}</span></div>
 <form method="post" action="/switch/instant"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="account" value="{{.AccountID}}"><button class="pri"{{if frozen}} disabled{{end}}>切り替え</button></form></li>{{end}}

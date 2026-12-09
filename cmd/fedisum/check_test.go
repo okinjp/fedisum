@@ -28,7 +28,7 @@ func TestRunCheck(t *testing.T) {
 	}
 	for _, want := range []string{
 		"listen: 127.0.0.1:8080",
-		"schema version of this build: 6 (the database's: fedisum migrate -dry-run)",
+		"schema version of this build: 7 (the database's: fedisum migrate -dry-run)",
 		"base_url: https://sum.example",
 		"allowed_hosts: misskey.example",
 		"group_enabled: true",

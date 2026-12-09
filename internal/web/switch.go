@@ -19,7 +19,10 @@ import (
 // token stay until the new login succeeds, so a failed or abandoned
 // switch changes nothing. When group linking arrives, linked accounts
 // switch without authorization on this same page and unlinked ones
-// keep going through it.
+// keep going through it. Instant switching (switchInstant) is only
+// to a linked account whose token was made by a login on this very
+// device; a linked account without one goes through authorization
+// like any other.
 
 // switchCandidates is how many candidates the page lists.
 const switchCandidates = 5
@@ -34,14 +37,19 @@ func (s *Server) switchData(w http.ResponseWriter, r *http.Request, a *store.Acc
 			s.Log.Warn("switch: candidates", "account", a.ID, "err", err)
 		}
 	}
-	// linked accounts switch at once, without authorization;
-	// they are not repeated among the device candidates
+	// linked accounts with a token on this device switch at once,
+	// without authorization; they are not repeated among the device
+	// candidates
 	var linked []map[string]string
 	linkedIDs := map[string]bool{}
 	if _, members, err := s.Store.GroupOf(r.Context(), a.ID); s.groupEnabled() && err == nil {
+		dev := s.deviceID(r)
 		for _, m := range members {
 			if m.Account.ID == a.ID {
 				continue
+			}
+			if _, err := s.Store.DeviceToken(r.Context(), dev, m.Account.ID); err != nil {
+				continue // not given to this device: authorization
 			}
 			linkedIDs[m.Account.ID] = true
 			linked = append(linked, map[string]string{"AccountID": m.Account.ID,
@@ -101,10 +109,12 @@ func (s *Server) switchRemove(w http.ResponseWriter, r *http.Request) {
 
 // switchInstant switches to a group-linked account without
 // authorization: the linking already proved both accounts are
-// the same person's. The new session binds to the target's best
-// existing token (no new token is minted); the current session
-// stays, so switching back is the same one tap. Anyone outside
-// the group is refused — they keep the authorization path.
+// the same person's. The new session binds to the target's token
+// made by a login on this device (no new token is minted, and a
+// token of another device is never borrowed); without one the
+// switch goes through authorization. The current session stays,
+// so switching back is the same one tap. Anyone outside the group
+// is refused — they keep the authorization path.
 func (s *Server) switchInstant(w http.ResponseWriter, r *http.Request) {
 	if s.groupOff(w) {
 		return
@@ -127,12 +137,14 @@ func (s *Server) switchInstant(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "グループに紐付けられたアカウント同士でだけ、再認可なしに切り替えられます", http.StatusForbidden)
 		return
 	}
-	tok, err := s.Store.BestToken(r.Context(), target)
+	tok, err := s.Store.DeviceToken(r.Context(), s.deviceID(r), target)
 	if err != nil {
-		// no usable token: fall back to the authorization path
+		// no token of this device: the authorization path
 		http.Redirect(w, r, "/switch", http.StatusSeeOther)
 		return
 	}
+	// leaving this session: a linking it started ends here
+	s.clearIntents(r)
 	sid := secret.RandomID(24)
 	if err := s.Store.CreateTokenSession(r.Context(), sid, target, tok.ID, s.sessionTTL()); err != nil {
 		http.Error(w, "internal error", 500)

@@ -33,13 +33,16 @@ func TestGroupLinkAndView(t *testing.T) {
 	if len(perms) != 2 || perms[1] != "read:mutes" {
 		t.Errorf("linking permissions %v, want read:account + read:mutes", perms)
 	}
-	intent := cookie(rec, groupIntentCookie)
+	// the intent is on the server-side sign-in, not in a cookie
+	if cookie(rec, groupIntentCookie) != nil {
+		t.Error("linking should not issue an intent cookie")
+	}
 	state := cookie(rec, stateCookie)
-	if intent == nil || state == nil {
-		t.Fatalf("intent/state cookies missing")
+	if state == nil {
+		t.Fatalf("state cookie missing")
 	}
 	e.us.username = "erin"
-	cb := e.do("GET", "/callback?session="+e.session, nil, nil, dc, intent, state)
+	cb := e.do("GET", "/callback?session="+e.session, nil, nil, dc, state)
 	if cb.Code != 303 || cb.Header().Get("Location") != "/group?notice=linked" {
 		t.Fatalf("callback: %d %s", cb.Code, cb.Header().Get("Location"))
 	}
@@ -110,6 +113,12 @@ func TestGroupInstantSwitchAndDaily(t *testing.T) {
 		t.Fatal(err)
 	}
 	csrf := e.box.Sign("unregister:sess-dave")
+	// erin has logged in on this PC (a token of this device)
+	pc := &http.Cookie{Name: deviceCookie, Value: e.box.Sign("dev:pc")}
+	enc, _ := e.box.Seal("tok-erin-pc")
+	if _, _, err := e.st.PutDeviceToken(e.ctx, erin, "pc", enc, store.TokenHash("tok-erin-pc"), "PC"); err != nil {
+		t.Fatal(err)
+	}
 	// outside the group: refused
 	if rec := e.do("POST", "/switch/instant", url.Values{"csrf": {csrf}, "account": {eve.ID}}, nil, dc); rec.Code != 403 {
 		t.Errorf("instant switch to outsider: %d", rec.Code)
@@ -119,10 +128,19 @@ func TestGroupInstantSwitchAndDaily(t *testing.T) {
 		t.Errorf("instant switch without csrf: %d", rec.Code)
 	}
 	// the switch page lists erin as linked
-	if rec := e.do("GET", "/switch", nil, nil, dc); !strings.Contains(rec.Body.String(), "再認可なしに切り替えられます") {
+	if rec := e.do("GET", "/switch", nil, nil, dc, pc); !strings.Contains(rec.Body.String(), "再認可なしに切り替えられます") {
 		t.Errorf("switch page lacks the linked section:\n%s", rec.Body)
 	}
-	rec := e.do("POST", "/switch/instant", url.Values{"csrf": {csrf}, "account": {erin.ID}}, nil, dc)
+	// on another device (no token of erin's made there): not listed,
+	// and the instant switch goes to authorization instead
+	other := &http.Cookie{Name: deviceCookie, Value: e.box.Sign("dev:other")}
+	if rec := e.do("GET", "/switch", nil, nil, dc, other); strings.Contains(rec.Body.String(), "再認可なしに切り替えられます") {
+		t.Error("a linked account without a token of this device should not be offered for instant switching")
+	}
+	if rec := e.do("POST", "/switch/instant", url.Values{"csrf": {csrf}, "account": {erin.ID}}, nil, dc, other); rec.Code != 303 || rec.Header().Get("Location") != "/switch" || cookie(rec, cookieName) != nil {
+		t.Errorf("instant switch without a device token: %d %s", rec.Code, rec.Header().Get("Location"))
+	}
+	rec := e.do("POST", "/switch/instant", url.Values{"csrf": {csrf}, "account": {erin.ID}}, nil, dc, pc)
 	if rec.Code != 303 {
 		t.Fatalf("instant switch: %d %s", rec.Code, rec.Body)
 	}

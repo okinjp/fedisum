@@ -136,7 +136,7 @@ func (s *Server) newMastodon(host, token string) *mastodon.Client {
 // loginFormError shows the login form again with one of its two messages,
 // the input kept as typed.
 func (s *Server) loginFormError(w http.ResponseWriter, r *http.Request, status int, input, msg string) {
-	if groupLogin(r) {
+	if groupLogin(r) != nil {
 		s.Log.Info("group link login failed", "err", msg)
 		http.Redirect(w, r, "/group?error=failed", http.StatusSeeOther)
 		return
@@ -162,6 +162,11 @@ func (s *Server) loginFormError(w http.ResponseWriter, r *http.Request, status i
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	input := strings.TrimSpace(r.FormValue("host"))
+	if groupLogin(r) == nil {
+		// a plain login (or a switch) from this browser ends any
+		// linking it had started
+		s.clearIntents(r)
+	}
 	// each login probes the named server (and may register fedisum
 	// there and store a pending sign-in): limited per client IP
 	if ok, wait := s.loginLimit.allow(clientIP(r, s.Cfg.Web.ClientIPHeader), time.Now()); !ok {
@@ -211,7 +216,13 @@ func (s *Server) setNextCookie(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) startMiAuth(w http.ResponseWriter, r *http.Request, host string) {
 	session := secret.RandomID(18)
-	if err := s.Store.PutSession(r.Context(), session, host); err != nil {
+	var err error
+	if in := groupLogin(r); in != nil {
+		err = s.Store.PutGroupSession(r.Context(), session, host, *in)
+	} else {
+		err = s.Store.PutSession(r.Context(), session, host)
+	}
+	if err != nil {
 		s.pendingFailed(w, r, err)
 		return
 	}
@@ -220,7 +231,7 @@ func (s *Server) startMiAuth(w http.ResponseWriter, r *http.Request, host string
 	// this MiAuth session (SameSite=Lax cookies ride on the top-level GET
 	// redirect from the Misskey server).
 	http.SetCookie(w, &http.Cookie{Name: stateCookie, Value: s.Box.Sign(session), Path: "/callback", HttpOnly: true, Secure: s.secureCookies(), SameSite: http.SameSiteLaxMode, MaxAge: 15 * 60})
-	if groupLogin(r) {
+	if groupLogin(r) != nil {
 		// the linking login also asks for the mute list
 		if s.MiAuthURLPerms != nil {
 			http.Redirect(w, r, s.MiAuthURLPerms(host, session, GroupPermissions()), http.StatusSeeOther)
@@ -303,7 +314,8 @@ func (s *Server) oauthApp(ctx context.Context, host string, o *signin.OAuth, gro
 
 // startOAuth sends the browser to the server's authorization page.
 func (s *Server) startOAuth(w http.ResponseWriter, r *http.Request, ctx context.Context, host, input string, o *signin.OAuth) {
-	app, err := s.oauthApp(ctx, host, o, groupLogin(r))
+	in := groupLogin(r)
+	app, err := s.oauthApp(ctx, host, o, in != nil)
 	if err != nil {
 		s.logServerErr("login: oauth app registration", host, err)
 		var rl *mastodon.RateLimitError
@@ -322,13 +334,18 @@ func (s *Server) startOAuth(w http.ResponseWriter, r *http.Request, ctx context.
 	// the pending state carries the PKCE verifier and, for the
 	// group registration that is not stored, its credentials
 	blob, _ := json.Marshal(oauthPending{Verifier: verifier, ClientID: app.ClientID,
-		ClientSecretEnc: app.ClientSecretEnc, TokenEndpoint: app.TokenEndpoint, Group: groupLogin(r)})
+		ClientSecretEnc: app.ClientSecretEnc, TokenEndpoint: app.TokenEndpoint, Group: in != nil})
 	venc, err := s.Box.Seal(string(blob))
 	if err != nil {
 		http.Error(w, "internal error", 500)
 		return
 	}
-	if err := s.Store.PutOAuthState(r.Context(), state, host, venc); err != nil {
+	if in != nil {
+		err = s.Store.PutGroupOAuthState(r.Context(), state, host, venc, *in)
+	} else {
+		err = s.Store.PutOAuthState(r.Context(), state, host, venc)
+	}
+	if err != nil {
 		s.pendingFailed(w, r, err)
 		return
 	}
@@ -361,7 +378,7 @@ func (s *Server) oauthCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: oauthStateCookie, Value: "", Path: "/oauth/callback", MaxAge: -1})
-	host, venc, err := s.Store.TakeOAuthState(r.Context(), state)
+	host, venc, intent, err := s.Store.TakeOAuthStateIntent(r.Context(), state)
 	if err != nil {
 		http.Error(w, "セッションが無効か期限切れです", http.StatusBadRequest)
 		return
@@ -422,7 +439,7 @@ func (s *Server) oauthCallback(w http.ResponseWriter, r *http.Request) {
 		back("failed")
 		return
 	}
-	s.finishLogin(w, r, host, store.APIMastodon, me.ID, me.Username, token)
+	s.finishLogin(w, r, host, store.APIMastodon, me.ID, me.Username, token, intent)
 }
 
 func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
@@ -437,7 +454,7 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: stateCookie, Value: "", Path: "/callback", MaxAge: -1})
-	host, err := s.Store.TakeSession(r.Context(), session)
+	host, intent, err := s.Store.TakeSessionIntent(r.Context(), session)
 	if err != nil {
 		http.Error(w, "セッションが無効か期限切れです", http.StatusBadRequest)
 		return
@@ -449,14 +466,18 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "認可を確認できませんでした", http.StatusBadGateway)
 		return
 	}
-	s.finishLogin(w, r, host, store.APIMisskey, res.User.ID, res.User.Username, res.Token)
+	s.finishLogin(w, r, host, store.APIMisskey, res.User.ID, res.User.Username, res.Token, intent)
 }
 
 // finishLogin stores the account and this device's token, starts a login
 // session bound to that token, and tells the user by bot DM when the login
-// came from a new device.
-func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, host, api, remoteID, username, token string) {
+// came from a new device. intent is the linking intent the sign-in carried
+// (nil for a plain login): it links only when this browser still holds
+// the initiator's live session that started it (intentHolds); otherwise
+// the sign-in finishes as a plain login.
+func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, host, api, remoteID, username, token string, intent *store.GroupIntent) {
 	ctx := r.Context()
+	dropOldIntentCookie(w, r)
 	enc, err := s.Box.Seal(token)
 	if err != nil {
 		http.Error(w, "internal error", 500)
@@ -480,9 +501,13 @@ func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, host, api, 
 		return
 	}
 	acc.TokenEnc = enc
-	if initiator := s.groupIntent(w, r); initiator != "" {
-		if s.finishGroupLogin(w, r, initiator, acc) {
-			return
+	if intent != nil {
+		if s.intentHolds(r, intent) {
+			if s.finishGroupLogin(w, r, intent.Initiator, acc) {
+				return
+			}
+		} else {
+			s.Log.Info("group link intent dropped: the initiator's session is gone", "account", acc.ID)
 		}
 	}
 	// a plain login's token may not carry the mute permission

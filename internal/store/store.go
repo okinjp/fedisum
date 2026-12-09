@@ -43,7 +43,9 @@ const schemaTmpl = schemaMetaDDL + `
 CREATE TABLE IF NOT EXISTS miauth_sessions (
   session VARCHAR(64) PRIMARY KEY,
   host VARCHAR(255) NOT NULL,
-  created_ms BIGINT NOT NULL
+  created_ms BIGINT NOT NULL,
+  group_initiator VARCHAR(32),
+  group_session VARCHAR(64)
 );
 CREATE TABLE IF NOT EXISTS accounts (
   id VARCHAR(32) PRIMARY KEY,
