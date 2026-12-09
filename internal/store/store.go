@@ -146,7 +146,8 @@ CREATE TABLE IF NOT EXISTS web_sessions (
   account_id VARCHAR(32) NOT NULL,
   token_id VARCHAR(32),
   created_ms BIGINT NOT NULL,
-  expires_ms BIGINT NOT NULL
+  expires_ms BIGINT NOT NULL,
+  borrowed SMALLINT NOT NULL DEFAULT 0
 );
 ` + tokensDDL + apiTokensDDL + sourcesDDL
 

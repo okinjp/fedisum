@@ -126,7 +126,9 @@ func (s *Server) endSession(w http.ResponseWriter, r *http.Request) {
 // logout ends this browser's login: the session goes (a copied cookie
 // stops working too) and the device's token is revoked, unless it is the
 // account's last token (store.EndToken). While the server is frozen only
-// the session is deleted.
+// the session is deleted. A session borrowed by an instant switch is only
+// deleted too: the token it used belongs to the account's own login, and
+// nothing of the account's other sessions or devices is touched.
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	dropOldIntentCookie(w, r)
 	if sid := s.sessionID(r); sid != "" {
@@ -136,7 +138,8 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 		if m, err := s.readMaintenance(r.Context()); err == nil && m.On {
 			frozen = true
 		}
-		if tok, err := s.Store.SessionToken(r.Context(), sid); err == nil && tok != "" && !frozen {
+		borrowed, _ := s.Store.SessionBorrowed(r.Context(), sid)
+		if tok, err := s.Store.SessionToken(r.Context(), sid); err == nil && tok != "" && !frozen && !borrowed {
 			if a := s.account(r); a != nil {
 				if _, err := s.Store.EndToken(r.Context(), a, tok); err != nil && !errors.Is(err, store.ErrNotFound) {
 					s.Log.Warn("logout: end token", "err", err)

@@ -488,6 +488,40 @@ func (s *Store) CreateTokenSession(ctx context.Context, id, accountID, tokenID s
 	return err
 }
 
+// CreateBorrowedSession is CreateTokenSession for an instant switch
+// (review M2): the session borrows tokenID, a token an earlier login
+// left on this device, and logging out of it ends the session only
+// (SessionBorrowed), never the token or another device.
+func (s *Store) CreateBorrowedSession(ctx context.Context, id, accountID, tokenID string, ttl time.Duration) error {
+	now := Now()
+	if _, err := s.DB.ExecContext(ctx, `DELETE FROM web_sessions WHERE expires_ms < ?`, now); err != nil {
+		return err
+	}
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO web_sessions(id,account_id,token_id,created_ms,expires_ms,borrowed) VALUES(?,?,?,?,?,1)`, id, accountID, tokenID, now, now+ttl.Milliseconds())
+	return err
+}
+
+// SessionBorrowed reports whether a live session was made by an
+// instant switch (CreateBorrowedSession).
+func (s *Store) SessionBorrowed(ctx context.Context, sessionID string) (bool, error) {
+	var b int
+	err := s.DB.QueryRowContext(ctx, `SELECT borrowed FROM web_sessions WHERE id=? AND expires_ms>=?`, sessionID, Now()).Scan(&b)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	return b != 0, err
+}
+
+// stepBorrowedSessions is schema step 8: web_sessions.borrowed.
+// Idempotent (added unless present; existing sessions are not borrowed).
+func stepBorrowedSessions(ctx context.Context, s *Store, q Querier) error {
+	if _, err := q.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS web_sessions (id VARCHAR(64) PRIMARY KEY, account_id VARCHAR(32) NOT NULL, token_id VARCHAR(32), created_ms BIGINT NOT NULL, expires_ms BIGINT NOT NULL)`); err != nil {
+		return err
+	}
+	_, err := addColumnIfMissing(ctx, s, q, "web_sessions", "borrowed", "SMALLINT NOT NULL DEFAULT 0")
+	return err
+}
+
 // SessionToken returns the device token of a live session ("" for a
 // session from before per-device tokens, not attached yet).
 func (s *Store) SessionToken(ctx context.Context, sessionID string) (string, error) {

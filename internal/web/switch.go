@@ -113,8 +113,10 @@ func (s *Server) switchRemove(w http.ResponseWriter, r *http.Request) {
 // made by a login on this device (no new token is minted, and a
 // token of another device is never borrowed); without one the
 // switch goes through authorization. The current session stays,
-// so switching back is the same one tap. Anyone outside the group
-// is refused — they keep the authorization path.
+// so switching back is the same one tap. The new session is marked
+// borrowed: its ログアウト ends that session only, leaving the token
+// and the account's other sessions and devices alone. Anyone outside
+// the group is refused — they keep the authorization path.
 func (s *Server) switchInstant(w http.ResponseWriter, r *http.Request) {
 	if s.groupOff(w) {
 		return
@@ -146,7 +148,9 @@ func (s *Server) switchInstant(w http.ResponseWriter, r *http.Request) {
 	// leaving this session: a linking it started ends here
 	s.clearIntents(r)
 	sid := secret.RandomID(24)
-	if err := s.Store.CreateTokenSession(r.Context(), sid, target, tok.ID, s.sessionTTL()); err != nil {
+	// a borrowed session: logging out of it ends it alone, not
+	// the token (the account's own login on this device)
+	if err := s.Store.CreateBorrowedSession(r.Context(), sid, target, tok.ID, s.sessionTTL()); err != nil {
 		http.Error(w, "internal error", 500)
 		return
 	}

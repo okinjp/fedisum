@@ -66,6 +66,7 @@ var steps = []Step{
 	{Version: 5, Name: "multi-source runs (ltl/both/group foundation)", Up: stepSources},
 	{Version: 6, Name: "group member targets on early version 5", Up: stepMemberTarget},
 	{Version: 7, Name: "group link intent on sign-ins", Up: stepGroupIntent},
+	{Version: 8, Name: "borrowed sessions of instant switching", Up: stepBorrowedSessions},
 }
 
 // SchemaVersion is the newest schema version this build knows.
