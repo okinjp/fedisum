@@ -17,7 +17,7 @@ func TestTargetSelection(t *testing.T) {
 	e := newWebEnv(t, nil)
 	a, c := e.login("dave")
 	body := e.do("GET", "/", nil, nil, c).Body.String()
-	for _, want := range []string{`<select name="target">`, `<option value="htl" selected>ホーム</option>`, "ホーム＋ローカル", "ホームは前回以降、ローカルとホーム＋ローカルは直近24時間をまとめます"} {
+	for _, want := range []string{`<select name="target">`, `<option value="htl" selected>ホーム</option>`, "ホーム＋ローカル", "ホームは前回以降、ローカルとホーム＋ローカルは直近24時間です"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("top lacks %q", want)
 		}
@@ -27,7 +27,7 @@ func TestTargetSelection(t *testing.T) {
 		t.Errorf("ltl top: %s", body)
 	}
 	body = e.do("GET", "/?target=both", nil, nil, c).Body.String()
-	if !strings.Contains(body, "ホーム＋ローカルは、1日の実行回数を2回分使います。") ||
+	if !strings.Contains(body, "ホーム＋ローカルは2回分使います。") ||
 		strings.Contains(body, `<option value="both" disabled>`) {
 		t.Errorf("both top: %s", body)
 	}
@@ -48,7 +48,7 @@ func TestTargetSelection(t *testing.T) {
 	// one slot left: both is disabled in the select with the reason
 	// shown, and cannot start
 	body = e.do("GET", "/?target=both", nil, nil, c).Body.String()
-	if !strings.Contains(body, "あと1回分しか残っていないため、ホーム＋ローカルは選べません") ||
+	if !strings.Contains(body, "あと1回のため、ホーム＋ローカルは選べません") ||
 		!strings.Contains(body, `<option value="both" disabled>ホーム＋ローカル</option>`) {
 		t.Errorf("both with one slot left: %s", body)
 	}

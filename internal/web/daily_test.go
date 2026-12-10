@@ -62,7 +62,7 @@ func TestDailyTargetSetting(t *testing.T) {
 	}
 	body = e.do("GET", "/", nil, nil, c).Body.String()
 	if !strings.Contains(body, `<option value="both" selected>ホーム＋ローカル</option>`) ||
-		!strings.Contains(body, "1/3回使いました。あと2回使えます") {
+		!strings.Contains(body, "直近24時間であと2回使えます。1/3回使用済みです") {
 		t.Errorf("top after both:\n%s", body)
 	}
 

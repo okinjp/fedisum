@@ -61,8 +61,15 @@ func TestStartRunWithPeriod(t *testing.T) {
 func TestQuotaLine(t *testing.T) {
 	e := newWebEnv(t, nil) // runs_per_day 3
 	a, c := e.login("dave")
-	if body := e.do("GET", "/", nil, nil, c).Body.String(); !strings.Contains(body, "0/3回使いました。あと3回使えます") {
+	body := e.do("GET", "/", nil, nil, c).Body.String()
+	if !strings.Contains(body, "直近24時間であと3回使えます。0/3回使用済みです") {
 		t.Errorf("fresh: %s", body)
+	}
+	// account operations sit in their own card above the summary
+	// card, and the counting notes live on /about, not the top page
+	if strings.Index(body, "ログアウト") > strings.Index(body, `<select name="target">`) ||
+		strings.Contains(body, "失敗した回は数えません") {
+		t.Errorf("top card split: %s", body)
 	}
 	for i := 0; i < 3; i++ {
 		run, err := pipeline.StartRun(e.ctx, e.st, a, e.s.Limits(), nil)
@@ -73,7 +80,7 @@ func TestQuotaLine(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	body := e.do("GET", "/", nil, nil, c).Body.String()
+	body = e.do("GET", "/", nil, nil, c).Body.String()
 	if !strings.Contains(body, "上限3回に達しました。次は") || !strings.Contains(body, "disabled") {
 		t.Errorf("at cap: %s", body)
 	}

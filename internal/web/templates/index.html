@@ -6,9 +6,11 @@
 {{if .JustLoggedIn}}<div class="card notice" role="status"><p>ログインしました。</p><p class="muted">ログインは端末ごとに管理しています。{{if .BotDM}}新しい端末からログインしたときは、bot からダイレクト投稿でお知らせします。{{end}}<a href="/sessions">ログイン中の端末</a>で確認・終了できます。</p></div>{{end}}
 <div class="card">
 <p>@{{.Account.Username}}@{{.Account.Host}} でログイン中 <a class="muted nw" href="/sessions">ログイン中の端末</a> ・ <a class="muted nw" href="/tokens">APIトークン</a></p>
+<div class="row"><form method="get" action="/switch" class="end"><button{{if frozen}} disabled{{end}}>切り替え</button></form>
+<form method="post" action="/logout"><button>ログアウト</button></form></div>
+</div>
+<div class="card">
 {{if .Active}}<p>実行中のまとめがあります。 <a href="/run/{{.Active.ID}}">進行状況を見る</a></p>
-<div class="row"><form method="get" action="/switch"><button{{if frozen}} disabled{{end}}>切り替え</button></form>
-<form method="post" action="/logout" class="end"><button>ログアウト</button></form></div>
 {{else}}<form method="post" action="/run"><div class="row"><label>対象 <select name="target">
 <option value="htl"{{if eq .Target "htl"}} selected{{end}}>ホーム</option>
 <option value="ltl"{{if eq .Target "ltl"}} selected{{end}}>ローカル</option>
@@ -16,10 +18,8 @@
 {{if .InGroup}}<option value="group"{{if and (eq .Target "group") (not .GroupBlocked)}} selected{{end}}{{if .GroupBlocked}} disabled{{end}}>グループ</option>{{end}}
 </select></label>
 <button class="pri"{{if frozen}} disabled{{else if .Quota}}{{if not .Quota.Left}} disabled{{end}}{{end}}>まとめる</button></div></form>
-<p class="muted">ホーム{{if .InGroup}}とグループ{{end}}は前回以降、ローカルとホーム＋ローカルは直近24時間をまとめます。ホーム＋ローカルは、1日の実行回数を2回分使います。{{if .BothOneLeft}}あと1回分しか残っていないため、ホーム＋ローカルは選べません。{{end}}{{if .InGroup}}グループは{{.GroupMembers}}アカウントの対象タイムライン{{.GroupSources}}件分を合わせ、1日の実行回数を{{.GroupSources}}回分使います。{{.GroupEstimate}}{{if .GroupBlocked}}残り回数が足りないため、グループは選べません。{{end}}{{end}}</p>
-<div class="row"><form method="get" action="/switch" class="end"><button{{if frozen}} disabled{{end}}>切り替え</button></form>
-<form method="post" action="/logout"><button>ログアウト</button></form></div>{{end}}
-{{with .Quota}}<p class="muted">{{if .Left}}直近24時間で {{.Used}}/{{.Limit}}回使いました。あと{{.Left}}回使えます。{{else}}直近24時間の上限{{.Limit}}回に達しました。{{if .NextMs}}次は {{ms .NextMs}} から使えます。{{end}}{{end}}失敗した回は数えません。毎日のまとめは、ホーム＋ローカルの追加分を除いて数えません。</p>{{end}}
+<p class="muted">ホーム{{if .InGroup}}とグループ{{end}}は前回以降、ローカルとホーム＋ローカルは直近24時間です。ホーム＋ローカルは2回分使います。{{if .InGroup}}グループは対象タイムライン{{.GroupSources}}件分で、{{.GroupSources}}回分使います。{{.GroupEstimate}}{{end}}</p>{{end}}
+{{with .Quota}}<p class="muted">{{if .Left}}直近24時間であと{{.Left}}回使えます。{{.Used}}/{{.Limit}}回使用済みです。{{if and $.BothOneLeft (not $.Active)}}あと1回のため、ホーム＋ローカルは選べません。{{end}}{{if and $.GroupBlocked (not $.Active)}}残り回数が足りないため、グループは選べません。{{end}}{{else}}直近24時間の上限{{.Limit}}回に達しました。{{if .NextMs}}次は {{ms .NextMs}} から使えます。{{end}}{{end}}</p>{{end}}
 </div>
 {{if not .Active}}<div class="card">
 <h2>期間を指定してまとめる</h2>
