@@ -68,6 +68,8 @@ func TestQuotaLine(t *testing.T) {
 	// account operations sit in their own card above the summary
 	// card, and the counting notes live on /about, not the top page
 	if strings.Index(body, "ログアウト") > strings.Index(body, `<select name="target">`) ||
+		!strings.Contains(body, "<h2>アカウント</h2>") ||
+		!strings.Contains(body, "<h2>前回の続きからまとめる</h2>") ||
 		strings.Contains(body, "失敗した回は数えません") {
 		t.Errorf("top card split: %s", body)
 	}

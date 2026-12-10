@@ -5,11 +5,13 @@
 {{if .Deleted}}<div class="card"><p>まとめを削除しました。</p></div>{{end}}
 {{if .JustLoggedIn}}<div class="card notice" role="status"><p>ログインしました。</p><p class="muted">ログインは端末ごとに管理しています。{{if .BotDM}}新しい端末からログインしたときは、bot からダイレクト投稿でお知らせします。{{end}}<a href="/sessions">ログイン中の端末</a>で確認・終了できます。</p></div>{{end}}
 <div class="card">
+<h2>アカウント</h2>
 <p>@{{.Account.Username}}@{{.Account.Host}} でログイン中 <a class="muted nw" href="/sessions">ログイン中の端末</a> ・ <a class="muted nw" href="/tokens">APIトークン</a></p>
 <div class="row"><form method="get" action="/switch" class="end"><button{{if frozen}} disabled{{end}}>切り替え</button></form>
 <form method="post" action="/logout"><button>ログアウト</button></form></div>
 </div>
 <div class="card">
+<h2>前回の続きからまとめる</h2>
 {{if .Active}}<p>実行中のまとめがあります。 <a href="/run/{{.Active.ID}}">進行状況を見る</a></p>
 {{else}}<form method="post" action="/run"><div class="row"><label>対象 <select name="target">
 <option value="htl"{{if eq .Target "htl"}} selected{{end}}>ホーム（1回分）</option>
