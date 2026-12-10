@@ -17,17 +17,17 @@ func TestTargetSelection(t *testing.T) {
 	e := newWebEnv(t, nil)
 	a, c := e.login("dave")
 	body := e.do("GET", "/", nil, nil, c).Body.String()
-	for _, want := range []string{`<select name="target">`, `<option value="htl" selected>ホーム</option>`, "ホーム＋ローカル", "ホームは前回以降、ローカルとホーム＋ローカルは直近24時間です"} {
+	for _, want := range []string{`<select name="target">`, `<option value="htl" selected>ホーム（1回分）</option>`, "ホーム＋ローカル", "ホームは前回以降、ローカルとホーム＋ローカルは直近24時間です"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("top lacks %q", want)
 		}
 	}
 	body = e.do("GET", "/?target=ltl", nil, nil, c).Body.String()
-	if !strings.Contains(body, `<option value="ltl" selected>ローカル</option>`) {
+	if !strings.Contains(body, `<option value="ltl" selected>ローカル（1回分）</option>`) {
 		t.Errorf("ltl top: %s", body)
 	}
 	body = e.do("GET", "/?target=both", nil, nil, c).Body.String()
-	if !strings.Contains(body, "ホーム＋ローカルは2回分使います。") ||
+	if !strings.Contains(body, "ホーム＋ローカル（2回分）") ||
 		strings.Contains(body, `<option value="both" disabled>`) {
 		t.Errorf("both top: %s", body)
 	}
@@ -48,9 +48,9 @@ func TestTargetSelection(t *testing.T) {
 	// one slot left: both is disabled in the select with the reason
 	// shown, and cannot start
 	body = e.do("GET", "/?target=both", nil, nil, c).Body.String()
-	if !strings.Contains(body, "直近24時間であと1回使えます。2/3回使用済みです。ホーム＋ローカルは選べません。") ||
-		strings.Count(body, "あと1回") != 1 ||
-		!strings.Contains(body, `<option value="both" disabled>ホーム＋ローカル</option>`) {
+	if !strings.Contains(body, "直近24時間で2/3回分使いました。ホーム＋ローカルは選べません。") ||
+		strings.Contains(body, "あと1回") ||
+		!strings.Contains(body, `<option value="both" disabled>ホーム＋ローカル（2回分）</option>`) {
 		t.Errorf("both with one slot left: %s", body)
 	}
 	if rec := e.do("POST", "/run", url.Values{"target": {"both"}}, nil, c); rec.Code != 429 {
@@ -81,7 +81,7 @@ func TestTargetSelection(t *testing.T) {
 	}
 	// the remembered selection is the next visit's initial one
 	body = e.do("GET", "/", nil, nil, c).Body.String()
-	if !strings.Contains(body, `<option value="ltl" selected>ローカル</option>`) {
+	if !strings.Contains(body, `<option value="ltl" selected>ローカル（1回分）</option>`) {
 		t.Error("last_target not the initial selection")
 	}
 }

@@ -12,23 +12,23 @@
 <div class="card">
 {{if .Active}}<p>実行中のまとめがあります。 <a href="/run/{{.Active.ID}}">進行状況を見る</a></p>
 {{else}}<form method="post" action="/run"><div class="row"><label>対象 <select name="target">
-<option value="htl"{{if eq .Target "htl"}} selected{{end}}>ホーム</option>
-<option value="ltl"{{if eq .Target "ltl"}} selected{{end}}>ローカル</option>
-<option value="both"{{if and (eq .Target "both") (not .BothBlocked)}} selected{{end}}{{if .BothBlocked}} disabled{{end}}>ホーム＋ローカル</option>
-{{if .InGroup}}<option value="group"{{if and (eq .Target "group") (not .GroupBlocked)}} selected{{end}}{{if .GroupBlocked}} disabled{{end}}>グループ</option>{{end}}
+<option value="htl"{{if eq .Target "htl"}} selected{{end}}>ホーム（1回分）</option>
+<option value="ltl"{{if eq .Target "ltl"}} selected{{end}}>ローカル（1回分）</option>
+<option value="both"{{if and (eq .Target "both") (not .BothBlocked)}} selected{{end}}{{if .BothBlocked}} disabled{{end}}>ホーム＋ローカル（2回分）</option>
+{{if .InGroup}}<option value="group"{{if and (eq .Target "group") (not .GroupBlocked)}} selected{{end}}{{if .GroupBlocked}} disabled{{end}}>グループ（{{.GroupSources}}回分）</option>{{end}}
 </select></label>
 <button class="pri"{{if frozen}} disabled{{else if .Quota}}{{if not .Quota.Left}} disabled{{end}}{{end}}>まとめる</button></div></form>
-<p class="muted">ホーム{{if .InGroup}}とグループ{{end}}は前回以降、ローカルとホーム＋ローカルは直近24時間です。ホーム＋ローカルは2回分使います。{{if .InGroup}}グループは対象タイムライン{{.GroupSources}}件分で、{{.GroupSources}}回分使います。{{.GroupEstimate}}{{end}}</p>{{end}}
-{{with .Quota}}<p class="muted">{{if .Left}}直近24時間であと{{.Left}}回使えます。{{.Used}}/{{.Limit}}回使用済みです。{{if and $.BothOneLeft (not $.Active)}}ホーム＋ローカルは選べません。{{end}}{{if and $.GroupBlocked (not $.Active)}}グループは選べません。{{end}}{{else}}直近24時間の上限{{.Limit}}回に達しました。{{if .NextMs}}次は {{ms .NextMs}} から使えます。{{end}}{{end}}</p>{{end}}
+<p class="muted">ホーム{{if .InGroup}}とグループ{{end}}は前回以降、ローカルとホーム＋ローカルは直近24時間です。{{if .InGroup}}グループは対象タイムライン{{.GroupSources}}件分です。{{.GroupEstimate}}{{end}}</p>{{end}}
+{{with .Quota}}<p class="muted">直近24時間で{{.Used}}/{{.Limit}}回分使いました。{{if .Left}}{{if and $.BothOneLeft (not $.Active)}}ホーム＋ローカルは選べません。{{end}}{{if and $.GroupBlocked (not $.Active)}}グループは選べません。{{end}}{{else}}上限に達しました。{{if .NextMs}}次は {{ms .NextMs}} から使えます。{{end}}{{end}}</p>{{end}}
 </div>
 {{if not .Active}}<div class="card">
 <h2>期間を指定してまとめる</h2>
 <form method="post" action="/run">
 <div class="row"><label>対象 <select name="target">
-<option value="htl"{{if eq .Target "htl"}} selected{{end}}>ホーム</option>
-<option value="ltl"{{if eq .Target "ltl"}} selected{{end}}>ローカル</option>
-<option value="both"{{if and (eq .Target "both") (not .BothBlocked)}} selected{{end}}{{if .BothBlocked}} disabled{{end}}>ホーム＋ローカル</option>
-{{if .InGroup}}<option value="group"{{if and (eq .Target "group") (not .GroupBlocked)}} selected{{end}}{{if .GroupBlocked}} disabled{{end}}>グループ</option>{{end}}
+<option value="htl"{{if eq .Target "htl"}} selected{{end}}>ホーム（1回分）</option>
+<option value="ltl"{{if eq .Target "ltl"}} selected{{end}}>ローカル（1回分）</option>
+<option value="both"{{if and (eq .Target "both") (not .BothBlocked)}} selected{{end}}{{if .BothBlocked}} disabled{{end}}>ホーム＋ローカル（2回分）</option>
+{{if .InGroup}}<option value="group"{{if and (eq .Target "group") (not .GroupBlocked)}} selected{{end}}{{if .GroupBlocked}} disabled{{end}}>グループ（{{.GroupSources}}回分）</option>{{end}}
 </select></label>
 <label>開始 <input type="datetime-local" name="since" required></label>
 <label>終了 <input type="datetime-local" name="until"></label>

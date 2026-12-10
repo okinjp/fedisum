@@ -62,7 +62,7 @@ func TestQuotaLine(t *testing.T) {
 	e := newWebEnv(t, nil) // runs_per_day 3
 	a, c := e.login("dave")
 	body := e.do("GET", "/", nil, nil, c).Body.String()
-	if !strings.Contains(body, "直近24時間であと3回使えます。0/3回使用済みです") {
+	if !strings.Contains(body, "直近24時間で0/3回分使いました") {
 		t.Errorf("fresh: %s", body)
 	}
 	// account operations sit in their own card above the summary
@@ -81,7 +81,7 @@ func TestQuotaLine(t *testing.T) {
 		}
 	}
 	body = e.do("GET", "/", nil, nil, c).Body.String()
-	if !strings.Contains(body, "上限3回に達しました。次は") || !strings.Contains(body, "disabled") {
+	if !strings.Contains(body, "3/3回分使いました。上限に達しました。次は") || !strings.Contains(body, "disabled") {
 		t.Errorf("at cap: %s", body)
 	}
 }
