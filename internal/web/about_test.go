@@ -36,7 +36,8 @@ func TestAboutPage(t *testing.T) {
 			[]string{"公開・ホームのノートだけ", "外部の AI サービスに送ります", "5日で削除", "最長7日", "1日3回", `<a href="https://mi.example/@fedisum" rel="noopener">@fedisum@mi.example</a>`, "「@fedisum まとめ」",
 				"Misskey 系と Mastodon 系のアカウントで使えます", "毎日のまとめ", "読んだかどうかに関わらず毎日届き",
 				"「前回以降」の起点は動かしません", "毎日のまとめ自体は手動の回数に数えません",
-				"preventAiLearning", "まとめは本人だけが見られます"},
+				"preventAiLearning", "まとめは本人だけが見られます",
+				"<h2>このサービスについて</h2>", "<h2>仕様</h2>", "<th>対象タイムライン</th>", "<th>データの扱い</th>", "<th>API</th>"},
 			[]string{"運営者", "簡易モード", "(最長", "(グループのまとめ", "（preventAiLearning）", "ローカルタイムラインを選ぶと"}},
 		{"bot", &config.Config{Bot: &config.BotConfig{Host: "mi.example"}}, name,
 			[]string{"「@fedisum まとめ」"}, []string{"簡易モード"}},
@@ -47,11 +48,12 @@ func TestAboutPage(t *testing.T) {
 			[]string{"<h2>運営者</h2>", "<p>おきん&lt;b&gt;</p>", `<a href="https://mi.example/@okin" rel="noopener">Misskey</a> <span class="muted">連絡はこちら</span>`}, []string{"<h2>bot</h2>"}},
 		{"custom text", &config.Config{Web: config.Web{About: config.About{Text: []string{"一行目\n二行目 https://x.example/a", "  ", "<script>"}}}}, nil,
 			[]string{"<p>一行目<br>二行目 <a href=\"https://x.example/a\" rel=\"noopener nofollow\">https://x.example/a</a></p>", "<p>&lt;script&gt;</p>",
-				// The mandatory card stays even with custom text.
-				"<h2>データの扱いと、まとめ対象について</h2>", "外部の AI サービスに送ります", "#nobot", "preventAiLearning"},
+				// Custom text replaces only the first card; the spec
+				// table with the mandatory rows stays.
+				"<h2>このサービスについて</h2>", "<h2>仕様</h2>", "<th>まとめ対象</th>", "外部の AI サービスに送ります", "#nobot", "preventAiLearning"},
 			[]string{"<p></p>", "Misskey 系と Mastodon 系"}},
 		{"empty text", &config.Config{Web: config.Web{About: config.About{Text: []string{}}}}, nil,
-			[]string{"<h2>これは何か</h2>", "<h2>データの扱いと、まとめ対象について</h2>"}, []string{"Misskey 系と Mastodon 系"}},
+			[]string{"<h2>このサービスについて</h2>", "<h2>仕様</h2>"}, []string{"Misskey 系と Mastodon 系"}},
 		{"no training", &config.Config{Providers: []llm.ProviderConfig{{Name: "a", NoTraining: true}, {Name: "b", NoTraining: true}}}, nil,
 			[]string{"bot、#nobot設定のユーザーのノートは除外します"},
 			// The bot/#nobot exclusion is stated once, and the thinning

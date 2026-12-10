@@ -500,13 +500,14 @@ type Web struct {
 // About is what the /about page shows besides fedisum's built-in
 // explanation.
 type About struct {
-	// Text: paragraphs replacing the built-in explanation of what this
-	// instance does with notes. Absent (or null) = the built-in one, made
-	// from this config (runs_per_day, max_period_days, include_home,
-	// retention.result_days, whether every provider is local); [] = no
-	// explanation. Plain text: http(s) URLs become links and a newline
-	// inside a paragraph is a line break. At most MaxAboutText characters
-	// in all.
+	// Text: paragraphs replacing the body of the first /about card
+	// (the purpose and how to use this instance). Absent (or null) =
+	// the built-in one; [] = no explanation. The spec table below it
+	// is made from this config (runs_per_day, max_period_days,
+	// include_home, retention.result_days, whether every provider is
+	// local) and stays either way. Plain text: http(s) URLs become
+	// links and a newline inside a paragraph is a line break. At most
+	// MaxAboutText characters in all.
 	Text []string `json:"text"`
 	// Operator: who runs this instance (plain text, at most
 	// MaxAboutOperator characters). Empty = no name.

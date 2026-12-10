@@ -16,8 +16,9 @@ type aboutBot struct {
 	At   string // "@fedisum", as written in a mention on its own server
 }
 
-// about serves /about: what this instance is (the built-in explanation
-// made from the config, or web.about.text), the bot account (bot mode,
+// about serves /about: the purpose and how to use this instance (the
+// built-in text, or web.about.text replacing that card only), the spec
+// table made from the config, the bot account (bot mode,
 // web.about.bot) and the operator (web.about.operator / links).
 func (s *Server) about(w http.ResponseWriter, r *http.Request) {
 	ab := s.Cfg.Web.About
