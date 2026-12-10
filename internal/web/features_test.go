@@ -161,4 +161,10 @@ func TestRecentKindTags(t *testing.T) {
 	if strings.Count(body, `<span class="tag daily">毎日</span>`) != 1 || strings.Count(body, `<span class="tag">手動</span>`) != 1 {
 		t.Errorf("tags: %s", body)
 	}
+	// Each item puts the period link on its own line, with the tags and
+	// headline on the line below, so the narrow column does not crowd them.
+	if !strings.Contains(body, `</a><br><span class="tag daily">毎日</span>`) ||
+		!strings.Contains(body, `</a><br><span class="tag">手動</span>`) {
+		t.Errorf("recent item layout: %s", body)
+	}
 }

@@ -78,7 +78,7 @@
 {{if .Recent}}<div class="card">
 <h2>これまでのまとめ</h2>
 <ul class="recent">{{range .Recent}}
-<li>{{if .Daily}}<span class="tag daily">毎日</span>{{else}}<span class="tag">手動</span>{{end}}{{with .TargetTag}} <span class="tag">{{.}}</span>{{end}} <a href="{{.URL}}">{{ms .SinceMs}} 〜 {{ms .UntilMs}}</a><br><span class="muted">{{.Headline}}</span></li>{{end}}
+<li><a href="{{.URL}}">{{ms .SinceMs}} 〜 {{ms .UntilMs}}</a><br>{{if .Daily}}<span class="tag daily">毎日</span>{{else}}<span class="tag">手動</span>{{end}}{{with .TargetTag}} <span class="tag">{{.}}</span>{{end}} <span class="muted">{{.Headline}}</span></li>{{end}}
 </ul>
 </div>{{end}}
 </div>
