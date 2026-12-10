@@ -40,7 +40,7 @@
 </div>{{end}}
 <div class="card">
 <h2>毎日のまとめ</h2>
-{{if .InGroup}}<p class="muted">グループに参加中のため、個別の毎日のまとめは発火しません。グループ側の毎日のまとめが発火します。設定は残り、グループから離脱すると戻ります。グループの設定は<a href="/group">グループ画面</a>から。</p>{{end}}
+{{if .InGroup}}<p class="muted">グループ参加中は、個別の毎日のまとめは発火せず、グループ側が発火します。設定は<a href="/group">グループ画面</a>から。</p>{{end}}
 {{with .DailyError}}<p class="err" role="alert">{{.}}</p>{{end}}
 <form method="post" action="/daily">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -55,7 +55,7 @@
 </select></label>
 <button{{if frozen}} disabled{{end}}>保存</button>
 </form>
-<p class="muted">読んだかどうかに関わらず、毎日この時間帯に直近24時間をまとめて{{if .BotDM}}ダイレクト投稿{{else}}通知{{end}}でお送りします。時刻は{{.TZ}}です。混み具合や API の制限で、届くのが時間帯の終わりより遅れることがあります。「前回以降」の起点は動かしません。毎日のまとめは1日の実行回数に数えません。ただしホーム＋ローカルを選ぶと、設定時から手動1回分を確保し、実行時に使用します。残り回数が無いときはホーム＋ローカルを選べません。</p>
+<p class="muted">毎日この時間帯に直近24時間をまとめて{{if .BotDM}}ダイレクト投稿{{else}}通知{{end}}でお送りします。時刻は{{.TZ}}です。ホーム＋ローカルは設定時から手動1回分を確保します。残り回数が無いときはホーム＋ローカルを選べません。</p>
 </div>
 {{if .GroupEnabled}}<div class="card">
 <h2>グループ</h2>

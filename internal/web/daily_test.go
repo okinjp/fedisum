@@ -31,9 +31,15 @@ func TestDailyTargetSetting(t *testing.T) {
 	owner := store.OwnerKey(a.Host, a.RemoteUserID)
 	body := e.do("GET", "/", nil, nil, c).Body.String()
 	for _, want := range []string{`<select name="daily_target">`, `<option value="htl" selected>ホーム</option>`, `<option value="ltl">ローカル</option>`,
-		`<option value="both">ホーム＋ローカル</option>`, "設定時から手動1回分を確保し、実行時に使用します"} {
+		`<option value="both">ホーム＋ローカル</option>`, "ホーム＋ローカルは設定時から手動1回分を確保します"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("daily card lacks %q", want)
+		}
+	}
+	// The card keeps only what setting it needs; the rest lives on /about.
+	for _, gone := range []string{"読んだかどうかに関わらず", "時間帯の終わりより遅れる", "毎日のまとめは1日の実行回数に数えません"} {
+		if strings.Contains(body, gone) {
+			t.Errorf("daily card still carries %q", gone)
 		}
 	}
 	csrf := csrfOf(t, body)
