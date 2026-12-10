@@ -19,7 +19,7 @@
 </select></label>
 <button class="pri"{{if frozen}} disabled{{else if .Quota}}{{if not .Quota.Left}} disabled{{end}}{{end}}>まとめる</button></div></form>
 <p class="muted">ホーム{{if .InGroup}}とグループ{{end}}は前回以降、ローカルとホーム＋ローカルは直近24時間です。ホーム＋ローカルは2回分使います。{{if .InGroup}}グループは対象タイムライン{{.GroupSources}}件分で、{{.GroupSources}}回分使います。{{.GroupEstimate}}{{end}}</p>{{end}}
-{{with .Quota}}<p class="muted">{{if .Left}}直近24時間であと{{.Left}}回使えます。{{.Used}}/{{.Limit}}回使用済みです。{{if and $.BothOneLeft (not $.Active)}}あと1回のため、ホーム＋ローカルは選べません。{{end}}{{if and $.GroupBlocked (not $.Active)}}残り回数が足りないため、グループは選べません。{{end}}{{else}}直近24時間の上限{{.Limit}}回に達しました。{{if .NextMs}}次は {{ms .NextMs}} から使えます。{{end}}{{end}}</p>{{end}}
+{{with .Quota}}<p class="muted">{{if .Left}}直近24時間であと{{.Left}}回使えます。{{.Used}}/{{.Limit}}回使用済みです。{{if and $.BothOneLeft (not $.Active)}}ホーム＋ローカルは選べません。{{end}}{{if and $.GroupBlocked (not $.Active)}}グループは選べません。{{end}}{{else}}直近24時間の上限{{.Limit}}回に達しました。{{if .NextMs}}次は {{ms .NextMs}} から使えます。{{end}}{{end}}</p>{{end}}
 </div>
 {{if not .Active}}<div class="card">
 <h2>期間を指定してまとめる</h2>

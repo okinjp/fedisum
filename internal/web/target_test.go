@@ -48,7 +48,8 @@ func TestTargetSelection(t *testing.T) {
 	// one slot left: both is disabled in the select with the reason
 	// shown, and cannot start
 	body = e.do("GET", "/?target=both", nil, nil, c).Body.String()
-	if !strings.Contains(body, "あと1回のため、ホーム＋ローカルは選べません") ||
+	if !strings.Contains(body, "直近24時間であと1回使えます。2/3回使用済みです。ホーム＋ローカルは選べません。") ||
+		strings.Count(body, "あと1回") != 1 ||
 		!strings.Contains(body, `<option value="both" disabled>ホーム＋ローカル</option>`) {
 		t.Errorf("both with one slot left: %s", body)
 	}
