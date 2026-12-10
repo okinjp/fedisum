@@ -35,9 +35,9 @@ func TestAboutPage(t *testing.T) {
 			Providers: []llm.ProviderConfig{{Name: "m"}}}, name,
 			[]string{"公開・ホームのノートだけ", "外部の AI サービスに送ります", "5日で削除", "最長7日", "1日3回", `<a href="https://mi.example/@fedisum" rel="noopener">@fedisum@mi.example</a>`, "「@fedisum まとめ」",
 				"Misskey 系と Mastodon 系のアカウントで使えます", "毎日のまとめ", "読んだかどうかに関わらず毎日届き",
-				"「前回以降」の起点は動かしません", "毎日のまとめ自体は手動の回数に数えません",
+				"「前回以降」の起点は動かしません", "手動の回数にも数えません",
 				"preventAiLearning", "まとめは本人だけが見られます",
-				"<h2>このサービスについて</h2>", "<h3>役に立つ場面</h3>", "昨夜のホームで何が話題になっていたか", "流れには追いつきたいとき", "見落としがちなとき", "ローカルの話題を眺めたいとき", "それぞれのタイムラインを1つのまとめで見たいとき", "<h2>仕様</h2>", "<th>対象タイムライン</th>", "<th>データの扱い</th>", "<th>API</th>"},
+				"<h2>このサービスについて</h2>", "<h3>役に立つ場面</h3>", "昨夜のホームの話題を短時間で掴みたいとき", "流れに追いつきたいとき", "見落としがちなとき", "ローカルの話題を眺めたいとき", "1つのまとめで見たいとき", "<h2>仕様</h2>", "<h3>対象と回数</h3>", "<th>対象</th>", "<th>期間</th>", "<th>回数</th>", "<h3>まとめ対象とデータの扱い</h3>", "<h3>API</h3>", "<th>エンドポイント</th>"},
 			[]string{"運営者", "簡易モード", "<h3>使い方</h3>", "対象のタイムラインを選んで", "(最長", "(グループのまとめ", "（preventAiLearning）", "ローカルタイムラインを選ぶと"}},
 		{"bot", &config.Config{Bot: &config.BotConfig{Host: "mi.example"}}, name,
 			[]string{"「@fedisum まとめ」"}, []string{"簡易モード"}},
@@ -49,8 +49,8 @@ func TestAboutPage(t *testing.T) {
 		{"custom text", &config.Config{Web: config.Web{About: config.About{Text: []string{"一行目\n二行目 https://x.example/a", "  ", "<script>"}}}}, nil,
 			[]string{"<p>一行目<br>二行目 <a href=\"https://x.example/a\" rel=\"noopener nofollow\">https://x.example/a</a></p>", "<p>&lt;script&gt;</p>",
 				// Custom text replaces only the first card; the spec
-				// table with the mandatory rows stays.
-				"<h2>このサービスについて</h2>", "<h2>仕様</h2>", "<th>まとめ対象</th>", "外部の AI サービスに送ります", "#nobot", "preventAiLearning"},
+				// section with the mandatory items stays.
+				"<h2>このサービスについて</h2>", "<h2>仕様</h2>", "<h3>まとめ対象とデータの扱い</h3>", "外部の AI サービスに送ります", "#nobot", "preventAiLearning"},
 			[]string{"<p></p>", "Misskey 系と Mastodon 系"}},
 		{"empty text", &config.Config{Web: config.Web{About: config.About{Text: []string{}}}}, nil,
 			[]string{"<h2>このサービスについて</h2>", "<h2>仕様</h2>"}, []string{"Misskey 系と Mastodon 系"}},

@@ -11,7 +11,7 @@ h1 .sub::before{content:" — "}h1 .sub{font-weight:inherit}h1 .made{font-weight
 table.spec{width:100%;border-collapse:collapse;font-size:.95rem}
 table.spec th,table.spec td{border-top:1px solid var(--bd);padding:.55rem .4rem;vertical-align:top;text-align:left}
 table.spec tr:first-child th,table.spec tr:first-child td{border-top:0}
-table.spec th{width:8rem;color:var(--mu);font-weight:600}
+table.spec th{color:var(--mu);font-weight:600}table.spec th:first-child{width:8rem}table.spec code{overflow-wrap:anywhere}
 .card>:first-child{margin-top:0}.card>:last-child{margin-bottom:0}
 .row{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}.row form{margin:0}.row .end{margin-left:auto}
 .muted{color:var(--mu);font-size:.9rem}.tag{display:inline-block;font-size:.75rem;line-height:1.5;padding:0 .4em;border-radius:4px;border:1px solid var(--tagb);color:var(--tag)}.tag.daily{border-color:var(--dyb);color:var(--dy)}.imp{color:var(--imp);font-size:.8rem;letter-spacing:1px}
@@ -52,7 +52,7 @@ code.tok{display:block;font-family:ui-monospace,Menlo,Consolas,monospace;font-si
 label.col{display:flex;flex-direction:column;align-items:stretch;gap:.2rem}
 form.issue{display:flex;flex-wrap:wrap;gap:.6rem;align-items:flex-end}
 form.issue .grow{flex:1 1 12rem}form.issue input{width:100%;box-sizing:border-box}
-@media (max-width:599px){table.spec th{width:5.5rem}h1{font-size:1.3rem}h1 .sub{display:block;font-size:.8rem;font-weight:400;color:var(--mu);line-height:1.4}h1 .sub::before{content:none}button.pri{width:100%;min-height:44px}.row .end{margin-left:0}}
+@media (max-width:599px){table.spec{font-size:.9rem}table.spec th:first-child{width:4.8rem}h1{font-size:1.3rem}h1 .sub{display:block;font-size:.8rem;font-weight:400;color:var(--mu);line-height:1.4}h1 .sub::before{content:none}button.pri{width:100%;min-height:44px}.row .end{margin-left:0}}
 </style>{{emailoff}}{{end}}
 {{define "maint"}}<div class="maint" role="status"><p class="mh">メンテナンス中({{.Since}} から)</p><p>サーバー移行のため、まとめの作成・ログイン・設定の変更を止めています。これまでのまとめは読めます。</p>{{if .Message}}<p>管理者より: {{linkify .Message}}</p>{{end}}</div>{{end}}
 {{define "excerpt"}}{{if .Excerpt}} <span class="muted">{{if .CW}}[CW] {{end}}{{.Excerpt}}</span>{{end}}{{with .ConvSize}} <span class="tag conv">会話 {{.}}件</span>{{end}}{{end}}
