@@ -38,7 +38,3 @@ go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 - README・設計文書・UPGRADING・テストを同じ変更で揃えます
 - コミットメッセージは日本語で、何をしたか分かるように書きます
 - リリースはタグで切り、CI の成果物（linux/amd64・arm64 と sha256）を使います
-
-## 名義
-
-コミットは `okinjp <38905988+okinjp@users.noreply.github.com>` 名義で打ちます。AI が書いた変更も、責任を持つ運用者の代理としてこの名義に統一します。
