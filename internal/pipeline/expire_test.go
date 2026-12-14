@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/llm"
-	"gitlab.com/okin-jp-group/fedisum/internal/store"
+	"github.com/okinjp/fedisum/internal/llm"
+	"github.com/okinjp/fedisum/internal/store"
 )
 
 // A run still unfinished max_run_hours after it was created is cancelled

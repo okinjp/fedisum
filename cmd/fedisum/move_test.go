@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/config"
-	"gitlab.com/okin-jp-group/fedisum/internal/secret"
-	"gitlab.com/okin-jp-group/fedisum/internal/store"
+	"github.com/okinjp/fedisum/internal/config"
+	"github.com/okinjp/fedisum/internal/secret"
+	"github.com/okinjp/fedisum/internal/store"
 )
 
 func openStore(t *testing.T) *store.Store {

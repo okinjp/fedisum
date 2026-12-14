@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/store"
+	"github.com/okinjp/fedisum/internal/store"
 )
 
 // Maintenance banner (spec §22.2): while the server is frozen every page

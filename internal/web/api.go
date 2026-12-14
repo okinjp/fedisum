@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/pipeline"
-	"gitlab.com/okin-jp-group/fedisum/internal/store"
+	"github.com/okinjp/fedisum/internal/pipeline"
+	"github.com/okinjp/fedisum/internal/store"
 )
 
 // The user API (docs/API_DESIGN.md): read-only in stage 1. Authentication

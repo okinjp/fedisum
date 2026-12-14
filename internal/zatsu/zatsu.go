@@ -38,7 +38,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/norm"
+	"github.com/okinjp/fedisum/internal/norm"
 )
 
 // Bounds of the generated text. Lengths follow the fastnews original

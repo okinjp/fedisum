@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/config"
-	"gitlab.com/okin-jp-group/fedisum/internal/llm"
-	"gitlab.com/okin-jp-group/fedisum/internal/pipeline"
-	"gitlab.com/okin-jp-group/fedisum/internal/store"
+	"github.com/okinjp/fedisum/internal/config"
+	"github.com/okinjp/fedisum/internal/llm"
+	"github.com/okinjp/fedisum/internal/pipeline"
+	"github.com/okinjp/fedisum/internal/store"
 )
 
 // adminConfig writes a config whose database is dbPath.

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/mfm"
-	"gitlab.com/okin-jp-group/fedisum/internal/pipeline"
+	"github.com/okinjp/fedisum/internal/mfm"
+	"github.com/okinjp/fedisum/internal/pipeline"
 )
 
 // Downloads of a summary page (GET /s/{pid}?dl=md|json). They go through

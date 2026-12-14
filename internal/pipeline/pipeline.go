@@ -19,16 +19,16 @@ import (
 	"sync"
 	"time"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/apierr"
-	"gitlab.com/okin-jp-group/fedisum/internal/fedi"
-	"gitlab.com/okin-jp-group/fedisum/internal/llm"
-	"gitlab.com/okin-jp-group/fedisum/internal/mastodon"
-	"gitlab.com/okin-jp-group/fedisum/internal/mfm"
-	"gitlab.com/okin-jp-group/fedisum/internal/misskey"
-	"gitlab.com/okin-jp-group/fedisum/internal/norm"
-	"gitlab.com/okin-jp-group/fedisum/internal/secret"
-	"gitlab.com/okin-jp-group/fedisum/internal/store"
-	"gitlab.com/okin-jp-group/fedisum/internal/zatsu"
+	"github.com/okinjp/fedisum/internal/apierr"
+	"github.com/okinjp/fedisum/internal/fedi"
+	"github.com/okinjp/fedisum/internal/llm"
+	"github.com/okinjp/fedisum/internal/mastodon"
+	"github.com/okinjp/fedisum/internal/mfm"
+	"github.com/okinjp/fedisum/internal/misskey"
+	"github.com/okinjp/fedisum/internal/norm"
+	"github.com/okinjp/fedisum/internal/secret"
+	"github.com/okinjp/fedisum/internal/store"
+	"github.com/okinjp/fedisum/internal/zatsu"
 )
 
 type Options struct {

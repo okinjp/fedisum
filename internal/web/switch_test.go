@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/store"
+	"github.com/okinjp/fedisum/internal/store"
 )
 
 // switchEnv: alice logged in on device dev-x, bob also has a token on

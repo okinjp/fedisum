@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/pipeline"
-	"gitlab.com/okin-jp-group/fedisum/internal/store"
+	"github.com/okinjp/fedisum/internal/pipeline"
+	"github.com/okinjp/fedisum/internal/store"
 )
 
 func seedSummary(t *testing.T, e *webEnv, accountID string, id string, r pipeline.Result) {

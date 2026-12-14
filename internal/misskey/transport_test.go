@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/netguard"
+	"github.com/okinjp/fedisum/internal/netguard"
 )
 
 // Regression (leak audit 2026-12-08): every Client used to build its own

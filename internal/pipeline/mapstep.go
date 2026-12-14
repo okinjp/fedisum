@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/llm"
-	"gitlab.com/okin-jp-group/fedisum/internal/norm"
-	"gitlab.com/okin-jp-group/fedisum/internal/store"
+	"github.com/okinjp/fedisum/internal/llm"
+	"github.com/okinjp/fedisum/internal/norm"
+	"github.com/okinjp/fedisum/internal/store"
 )
 
 // The map step sends several chunks at once (2026-12, LLM_PARALLEL_DESIGN.md

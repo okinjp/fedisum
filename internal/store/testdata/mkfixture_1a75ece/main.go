@@ -22,10 +22,10 @@ import (
 	"strings"
 	"time"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/llm"
-	"gitlab.com/okin-jp-group/fedisum/internal/pipeline"
-	"gitlab.com/okin-jp-group/fedisum/internal/secret"
-	"gitlab.com/okin-jp-group/fedisum/internal/store"
+	"github.com/okinjp/fedisum/internal/llm"
+	"github.com/okinjp/fedisum/internal/pipeline"
+	"github.com/okinjp/fedisum/internal/secret"
+	"github.com/okinjp/fedisum/internal/store"
 )
 
 func must(err error) {

@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/apierr"
-	"gitlab.com/okin-jp-group/fedisum/internal/netguard"
+	"github.com/okinjp/fedisum/internal/apierr"
+	"github.com/okinjp/fedisum/internal/netguard"
 )
 
 var UserAgent = "fedisum"

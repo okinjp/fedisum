@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/llm"
+	"github.com/okinjp/fedisum/internal/llm"
 )
 
 // Store is an llm.StateStore: each provider's rate-limit state is one small

@@ -8,7 +8,7 @@ import (
 	"errors"
 	"time"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/norm"
+	"github.com/okinjp/fedisum/internal/norm"
 )
 
 // Item is one entry of a timeline page. Note is nil when the entry cannot

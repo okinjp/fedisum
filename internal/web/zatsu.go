@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"net/url"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/store"
+	"github.com/okinjp/fedisum/internal/store"
 )
 
 // 雑まとめ settings live in accounts.settings_json: {"zatsu":bool,

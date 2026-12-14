@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/norm"
-	"gitlab.com/okin-jp-group/fedisum/internal/pipeline"
-	"gitlab.com/okin-jp-group/fedisum/internal/store"
+	"github.com/okinjp/fedisum/internal/norm"
+	"github.com/okinjp/fedisum/internal/pipeline"
+	"github.com/okinjp/fedisum/internal/store"
 )
 
 // A both run reads home and local, merges the overlap (a URI-less

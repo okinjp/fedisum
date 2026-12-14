@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/fedi"
-	"gitlab.com/okin-jp-group/fedisum/internal/store"
+	"github.com/okinjp/fedisum/internal/fedi"
+	"github.com/okinjp/fedisum/internal/store"
 )
 
 // recordSleep injects the wait between mute-list pages and records it.

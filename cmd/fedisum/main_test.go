@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/config"
-	"gitlab.com/okin-jp-group/fedisum/internal/pipeline"
+	"github.com/okinjp/fedisum/internal/config"
+	"github.com/okinjp/fedisum/internal/pipeline"
 )
 
 // The limits main hands to web / bot / addtoken follow a reload.

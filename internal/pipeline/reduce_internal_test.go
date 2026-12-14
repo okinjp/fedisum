@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/norm"
+	"github.com/okinjp/fedisum/internal/norm"
 )
 
 // Many small topics packed to the reduce head budget: the estimate of the

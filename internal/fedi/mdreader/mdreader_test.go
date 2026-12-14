@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/fedi"
-	"gitlab.com/okin-jp-group/fedisum/internal/mastodon"
+	"github.com/okinjp/fedisum/internal/fedi"
+	"github.com/okinjp/fedisum/internal/mastodon"
 )
 
 func client(t *testing.T, h http.HandlerFunc) *mastodon.Client {

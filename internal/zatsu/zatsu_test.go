@@ -6,7 +6,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/norm"
+	"github.com/okinjp/fedisum/internal/norm"
 )
 
 func note(id, author, vis, text string) norm.NormNote {

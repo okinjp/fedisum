@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"slices"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/store"
+	"github.com/okinjp/fedisum/internal/store"
 )
 
 // Sessions: every login gets its own token on its device (the signed

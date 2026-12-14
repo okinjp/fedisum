@@ -9,8 +9,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/apierr"
-	"gitlab.com/okin-jp-group/fedisum/internal/store"
+	"github.com/okinjp/fedisum/internal/apierr"
+	"github.com/okinjp/fedisum/internal/store"
 )
 
 // recordLog keeps every record's message, level and attributes.

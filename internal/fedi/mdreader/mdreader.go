@@ -6,9 +6,9 @@ import (
 	"errors"
 	"time"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/fedi"
-	"gitlab.com/okin-jp-group/fedisum/internal/mastodon"
-	"gitlab.com/okin-jp-group/fedisum/internal/norm"
+	"github.com/okinjp/fedisum/internal/fedi"
+	"github.com/okinjp/fedisum/internal/mastodon"
+	"github.com/okinjp/fedisum/internal/norm"
 )
 
 // PageSize is the limit of every timeline request (Mastodon's maximum

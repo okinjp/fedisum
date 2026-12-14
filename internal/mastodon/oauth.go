@@ -9,7 +9,7 @@ import (
 	"net/url"
 	"strings"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/apierr"
+	"github.com/okinjp/fedisum/internal/apierr"
 )
 
 // OAuth 2.0 calls (the authorization code flow). The endpoints are absolute

@@ -7,7 +7,7 @@ import (
 	"log/slog"
 	"time"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/store"
+	"github.com/okinjp/fedisum/internal/store"
 )
 
 // DailyHeader heads the daily summary's DM (or notification).

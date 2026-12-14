@@ -7,8 +7,8 @@ import (
 	"net/url"
 	"strings"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/apierr"
-	"gitlab.com/okin-jp-group/fedisum/internal/llm"
+	"github.com/okinjp/fedisum/internal/apierr"
+	"github.com/okinjp/fedisum/internal/llm"
 )
 
 // LLMProvider is one provider: its settings (no key) and its stop.

@@ -5,9 +5,9 @@ import (
 	"context"
 	"time"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/fedi"
-	"gitlab.com/okin-jp-group/fedisum/internal/misskey"
-	"gitlab.com/okin-jp-group/fedisum/internal/norm"
+	"github.com/okinjp/fedisum/internal/fedi"
+	"github.com/okinjp/fedisum/internal/misskey"
+	"github.com/okinjp/fedisum/internal/norm"
 )
 
 // PageSize is the limit of every timeline request.

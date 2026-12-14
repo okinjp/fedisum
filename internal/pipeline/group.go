@@ -10,10 +10,10 @@ import (
 	"sort"
 	"time"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/fedi"
-	"gitlab.com/okin-jp-group/fedisum/internal/norm"
-	"gitlab.com/okin-jp-group/fedisum/internal/secret"
-	"gitlab.com/okin-jp-group/fedisum/internal/store"
+	"github.com/okinjp/fedisum/internal/fedi"
+	"github.com/okinjp/fedisum/internal/norm"
+	"github.com/okinjp/fedisum/internal/secret"
+	"github.com/okinjp/fedisum/internal/store"
 )
 
 // Group runs (docs/GROUP_DESIGN.md, docs/COMMON_COMPONENTS_DESIGN.md

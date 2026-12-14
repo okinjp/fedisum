@@ -8,8 +8,8 @@ import (
 	"os"
 	"strings"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/pipeline"
-	"gitlab.com/okin-jp-group/fedisum/internal/store"
+	"github.com/okinjp/fedisum/internal/pipeline"
+	"github.com/okinjp/fedisum/internal/store"
 )
 
 // runMigrate implements `fedisum migrate [-dry-run]`: bring the SQLite

@@ -1,4 +1,4 @@
-module gitlab.com/okin-jp-group/fedisum
+module github.com/okinjp/fedisum
 
 go 1.26.0
 

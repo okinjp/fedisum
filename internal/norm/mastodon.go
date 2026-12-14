@@ -3,9 +3,9 @@ package norm
 import (
 	"strings"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/htmltext"
-	"gitlab.com/okin-jp-group/fedisum/internal/mastodon"
-	"gitlab.com/okin-jp-group/fedisum/internal/mfm"
+	"github.com/okinjp/fedisum/internal/htmltext"
+	"github.com/okinjp/fedisum/internal/mastodon"
+	"github.com/okinjp/fedisum/internal/mfm"
 )
 
 // MastodonVis maps a Mastodon API visibility to fedisum's (Misskey's)

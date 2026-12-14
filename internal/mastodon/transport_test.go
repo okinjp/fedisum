@@ -3,7 +3,7 @@ package mastodon
 import (
 	"testing"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/netguard"
+	"github.com/okinjp/fedisum/internal/netguard"
 )
 
 // Clients use netguard's shared transport (leak audit 2026-12-08), and the

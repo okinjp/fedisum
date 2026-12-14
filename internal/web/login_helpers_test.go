@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/signin"
+	"github.com/okinjp/fedisum/internal/signin"
 )
 
 // detectAs is a Server.Detect that finds method on every host.

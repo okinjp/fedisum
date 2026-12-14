@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/llm"
+	"github.com/okinjp/fedisum/internal/llm"
 )
 
 func okLLM() *httptest.Server {

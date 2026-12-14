@@ -8,7 +8,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/apierr"
+	"github.com/okinjp/fedisum/internal/apierr"
 )
 
 // Regression (leak audit 2026-12-08): the server's "error" text is cut to

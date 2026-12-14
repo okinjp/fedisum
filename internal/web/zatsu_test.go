@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/pipeline"
+	"github.com/okinjp/fedisum/internal/pipeline"
 )
 
 // The 雑まとめ side card appears only when the owner turned it on; the

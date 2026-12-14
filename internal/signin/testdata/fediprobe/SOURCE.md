@@ -4,7 +4,7 @@ fedisum は fediprobe を import しない(SUPPLY_CHAIN.md、2026-12-06 決定)�
 ログイン欄の入力の解釈とサーバーの判定は internal/signin に実装し、
 fediprobe の言語に依らない試験データをここに写してテストで回す。
 
-- 元: gitlab.com/okin-jp-group/fediprobe
+- 元: github.com/okinjp/fediprobe
 - コミット: 41322715c1243f5b9a2fa6161580adc930327f03 (2026-12-07)
 - 写したもの:
   - spec/inputs.json → inputs.json(ParseInput、全件)

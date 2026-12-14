@@ -15,11 +15,11 @@ import (
 	"sync"
 	"testing"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/config"
-	"gitlab.com/okin-jp-group/fedisum/internal/mastodon"
-	"gitlab.com/okin-jp-group/fedisum/internal/secret"
-	"gitlab.com/okin-jp-group/fedisum/internal/signin"
-	"gitlab.com/okin-jp-group/fedisum/internal/store"
+	"github.com/okinjp/fedisum/internal/config"
+	"github.com/okinjp/fedisum/internal/mastodon"
+	"github.com/okinjp/fedisum/internal/secret"
+	"github.com/okinjp/fedisum/internal/signin"
+	"github.com/okinjp/fedisum/internal/store"
 )
 
 // fakeMastodon is a Mastodon API server's OAuth side: app registration,

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/config"
+	"github.com/okinjp/fedisum/internal/config"
 )
 
 // The theme is a cookie set by POST /theme (no login, no JavaScript) and

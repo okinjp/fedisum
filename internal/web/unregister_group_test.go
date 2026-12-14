@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/config"
+	"github.com/okinjp/fedisum/internal/config"
 )
 
 // groupStaysText is what the unregister card, the done page and /about

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/mfm"
-	"gitlab.com/okin-jp-group/fedisum/internal/misskey"
+	"github.com/okinjp/fedisum/internal/mfm"
+	"github.com/okinjp/fedisum/internal/misskey"
 )
 
 // MaxTextRunes is the per-note text cap sent to the LLM.

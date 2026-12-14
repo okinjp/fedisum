@@ -15,7 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/llm"
+	"github.com/okinjp/fedisum/internal/llm"
 )
 
 type Config struct {

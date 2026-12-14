@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"time"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/fedi"
-	"gitlab.com/okin-jp-group/fedisum/internal/misskey"
-	"gitlab.com/okin-jp-group/fedisum/internal/store"
+	"github.com/okinjp/fedisum/internal/fedi"
+	"github.com/okinjp/fedisum/internal/misskey"
+	"github.com/okinjp/fedisum/internal/store"
 )
 
 // msgLinkLost is the bot's one DM when an account has no working token

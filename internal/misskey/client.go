@@ -19,12 +19,12 @@ import (
 	"strings"
 	"time"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/apierr"
-	"gitlab.com/okin-jp-group/fedisum/internal/netguard"
+	"github.com/okinjp/fedisum/internal/apierr"
+	"github.com/okinjp/fedisum/internal/netguard"
 )
 
 // UserAgent is sent with every request.
-var UserAgent = "fedisum/0.1 (+https://gitlab.com/okin-jp-group/fedisum)"
+var UserAgent = "fedisum/0.1 (+https://github.com/okinjp/fedisum)"
 
 var hostRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9\-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9\-]*[a-z0-9])?)+(:[0-9]{1,5})?$`)
 

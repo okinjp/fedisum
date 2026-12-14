@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/misskey"
+	"github.com/okinjp/fedisum/internal/misskey"
 )
 
 func TestTokens(t *testing.T) {

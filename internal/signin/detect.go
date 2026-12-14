@@ -12,7 +12,7 @@ import (
 	"net/url"
 	"strings"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/netguard"
+	"github.com/okinjp/fedisum/internal/netguard"
 )
 
 // Sign-in methods fedisum can use.

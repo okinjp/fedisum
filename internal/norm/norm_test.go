@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/misskey"
+	"github.com/okinjp/fedisum/internal/misskey"
 )
 
 func sp(s string) *string { return &s }

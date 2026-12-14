@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/llm"
+	"github.com/okinjp/fedisum/internal/llm"
 )
 
 // CheckReport is the result of Check: the effective config (when it

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/signin"
+	"github.com/okinjp/fedisum/internal/signin"
 )
 
 func TestNewHTTPServerLimits(t *testing.T) {

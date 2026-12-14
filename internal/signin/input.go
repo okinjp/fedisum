@@ -1,6 +1,6 @@
 // Package signin reads what a user types into the login form and finds out
 // how fedisum can sign them in on that server: MiAuth (Misskey) or OAuth 2.0
-// (the Mastodon API). It follows fediprobe's spec (gitlab.com/okin-jp-group/
+// (the Mastodon API). It follows fediprobe's spec (github.com/okinjp/
 // fediprobe, spec/SPEC.md sections 1 and 3 to 6) without importing it
 // (SUPPLY_CHAIN.md: the standard library only); fediprobe's language-neutral
 // test data is copied to testdata/fediprobe (see SOURCE.md there) and run by

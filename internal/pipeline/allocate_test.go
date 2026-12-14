@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/norm"
+	"github.com/okinjp/fedisum/internal/norm"
 )
 
 func allocNotes(prefix, source string, n int, start time.Time, step time.Duration) []norm.NormNote {

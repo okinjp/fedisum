@@ -465,3 +465,5 @@ Docker: `docker compose exec fedisum /usr/local/bin/fedisum status -config /etc/
 - 2026-11 時点の Free mode では `mistral-small` などの主要モデルは上限 0 RPM(429 code 1300、`x-ratelimit-limit-req-minute: 0`)で、pay-as-you-go が必要。Free で使えるのは Ministral 系(3b/8b/14b)で、各 2 RPM(モデルごとに別枠)。`open-mistral-nemo` も応答するが、現在 ministral-8b に転送され、枠も共有する(2026-12-06 実測)ので別枠としては数えない。例は日本語 TL 評価で最も良かった `ministral-14b-latest`
 - 上限は組織ごとに違う。Admin panel → API → Limits の値に合わせて `rpm` / `tpm` を設定する。上限 0 のモデルを指定すると最初の 429 で 1日止まり、警告ログが出る
 - API キーは `MISTRAL_API_KEY` 環境変数で渡す
+
+開発者向けの約束は [AGENTS.md](AGENTS.md) にあります。

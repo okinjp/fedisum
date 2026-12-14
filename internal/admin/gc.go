@@ -6,7 +6,7 @@ import (
 	"io"
 	"time"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/store"
+	"github.com/okinjp/fedisum/internal/store"
 )
 
 // GCItem is what one step of the next cleanup would touch.

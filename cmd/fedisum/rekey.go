@@ -7,8 +7,8 @@ import (
 	"maps"
 	"slices"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/secret"
-	"gitlab.com/okin-jp-group/fedisum/internal/store"
+	"github.com/okinjp/fedisum/internal/secret"
+	"github.com/okinjp/fedisum/internal/store"
 )
 
 // rekey re-seals every stored secret with the current key (spec §22.3) and

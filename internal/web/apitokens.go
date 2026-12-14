@@ -10,8 +10,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/secret"
-	"gitlab.com/okin-jp-group/fedisum/internal/store"
+	"github.com/okinjp/fedisum/internal/secret"
+	"github.com/okinjp/fedisum/internal/store"
 )
 
 // API token management (/tokens, docs/API_DESIGN.md): issue, list and

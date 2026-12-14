@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/netguard"
+	"github.com/okinjp/fedisum/internal/netguard"
 )
 
 // The fediprobe test data (testdata/fediprobe, see SOURCE.md there).

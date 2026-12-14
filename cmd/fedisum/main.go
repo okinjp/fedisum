@@ -110,15 +110,15 @@ import (
 	"time"
 	_ "time/tzdata" // TZ=Asia/Tokyo etc. on scratch images with no zoneinfo (Dockerfile ships none)
 
-	"gitlab.com/okin-jp-group/fedisum/internal/bot"
-	"gitlab.com/okin-jp-group/fedisum/internal/config"
-	"gitlab.com/okin-jp-group/fedisum/internal/llm"
-	"gitlab.com/okin-jp-group/fedisum/internal/misskey"
-	"gitlab.com/okin-jp-group/fedisum/internal/norm"
-	"gitlab.com/okin-jp-group/fedisum/internal/pipeline"
-	"gitlab.com/okin-jp-group/fedisum/internal/secret"
-	"gitlab.com/okin-jp-group/fedisum/internal/store"
-	"gitlab.com/okin-jp-group/fedisum/internal/web"
+	"github.com/okinjp/fedisum/internal/bot"
+	"github.com/okinjp/fedisum/internal/config"
+	"github.com/okinjp/fedisum/internal/llm"
+	"github.com/okinjp/fedisum/internal/misskey"
+	"github.com/okinjp/fedisum/internal/norm"
+	"github.com/okinjp/fedisum/internal/pipeline"
+	"github.com/okinjp/fedisum/internal/secret"
+	"github.com/okinjp/fedisum/internal/store"
+	"github.com/okinjp/fedisum/internal/web"
 )
 
 var version = "dev"

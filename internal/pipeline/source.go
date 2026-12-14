@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/fedi"
-	"gitlab.com/okin-jp-group/fedisum/internal/fedi/mdreader"
-	"gitlab.com/okin-jp-group/fedisum/internal/fedi/mkreader"
-	"gitlab.com/okin-jp-group/fedisum/internal/store"
+	"github.com/okinjp/fedisum/internal/fedi"
+	"github.com/okinjp/fedisum/internal/fedi/mdreader"
+	"github.com/okinjp/fedisum/internal/fedi/mkreader"
+	"github.com/okinjp/fedisum/internal/store"
 )
 
 // A run reads one or more sources (sourceSpec): both is one account's

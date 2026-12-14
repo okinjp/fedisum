@@ -4,7 +4,7 @@ import (
 	"sort"
 	"time"
 
-	"gitlab.com/okin-jp-group/fedisum/internal/norm"
+	"github.com/okinjp/fedisum/internal/norm"
 )
 
 // Allocation and time-bucket thinning (docs/LTL_DESIGN.md §2,
