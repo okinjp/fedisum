@@ -336,7 +336,7 @@ Docker: `docker compose exec fedisum /usr/local/bin/fedisum status -config /etc/
 
 - MySQL / PostgreSQL のバイナリ設定での接続(どちらも `store.OpenDB` で組み込み利用する形では実 DB 確認済み: MariaDB 11.4 / MySQL 8.4 と PostgreSQL 16.2 (pgx / lib/pq) で migrate・upsert・claim の競合・export/import・rekey・freeze・登録解除まで。MySQL で組み込むときは DB を utf8mb4 で作ること(照合順序は utf8mb4_bin 推奨。`_ci` だと ID 比較が大小を区別しない)。DSN に `clientFoundRows=true` を付けないこと(claim の RowsAffected 判定が壊れる))
 - AI 学習拒否フラグでの著者除外(`preventAiLearning` は本人にしか見えず、API では判定不可)
-- Mastodon 系ログインの実サーバー確認(偽サーバーの試験のみ。kmyblue の si.okin-jp.net で確認予定)。スキーマ版 2(端末ごとのトークン)と版 5(複数ソース run の土台、`run_notes` の主キー再構築を含む)、版 6(`group_members.target` の補完・紐付けの意図の列・即切り替えのログインの印)の MySQL / PostgreSQL 実 DB での確認
+- Mastodon 系ログインの実サーバー確認(偽サーバーの試験のみ。kmyblue の実サーバーで確認予定)。スキーマ版 2(端末ごとのトークン)と版 5(複数ソース run の土台、`run_notes` の主キー再構築を含む)、版 6(`group_members.target` の補完・紐付けの意図の列・即切り替えのログインの印)の MySQL / PostgreSQL 実 DB での確認
 - Misskey の自己失効(`i/revoke-token`)は develop で確認した API。リリース版で 4xx になる場合は取り消しを諦め、古いトークンはサーバーの連携アプリ一覧に残る
 
 依存とサプライチェーンの方針は SUPPLY_CHAIN.md を参照。
