@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/okinjp/fediprobe v0.2.0
-	modernc.org/sqlite v1.62.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (
