@@ -18,7 +18,6 @@ import (
 	"github.com/okinjp/fedisum/internal/apierr"
 	"github.com/okinjp/fedisum/internal/mastodon"
 	"github.com/okinjp/fedisum/internal/misskey"
-	"github.com/okinjp/fedisum/internal/netguard"
 	"github.com/okinjp/fedisum/internal/pipeline"
 	"github.com/okinjp/fedisum/internal/secret"
 	"github.com/okinjp/fedisum/internal/signin"
@@ -122,7 +121,7 @@ func (s *Server) detect(ctx context.Context, host string) (*signin.Result, error
 	if s.Detect != nil {
 		return s.Detect(ctx, host)
 	}
-	d := &signin.Detector{HTTP: netguard.HTTPClient(10*time.Second, s.Cfg.AllowPrivateHosts), UserAgent: misskey.UserAgent}
+	d := &signin.Detector{AllowPrivate: s.Cfg.AllowPrivateHosts, UserAgent: misskey.UserAgent}
 	return d.Detect(ctx, host)
 }
 

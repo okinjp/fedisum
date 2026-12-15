@@ -90,7 +90,7 @@ MiAuth(Misskey)/ OAuth(Mastodon 系)で登録した人の、本人の `notes/tim
 
 ## ログイン(spec/v1.md §1a)
 
-ログイン欄には `@user@host` を入れます(ホスト名だけ、`https://host/@user` のようなプロフィール URL でも可。`http://` は受け付けません)。入力からサーバーを読み取り、そのサーバーに機能 probe を送ってログイン方式を決めます(fediprobe の仕様に沿った実装を `internal/signin` に持ち、fediprobe は import しない。共通の試験データは `internal/signin/testdata/fediprobe/`)。
+ログイン欄には `@user@host` を入れます(ホスト名だけ、`https://host/@user` のようなプロフィール URL でも可。`http://` は受け付けません)。入力からサーバーを読み取り、そのサーバーに機能 probe を送ってログイン方式を決めます(判定は同じ作者の [fediprobe](https://github.com/okinjp/fediprobe) が行います)。
 
 - Misskey 系 → MiAuth
 - Mastodon API を話すサーバー(Mastodon・Fedibird・kmyblue・Pleroma/Akkoma・GoToSocial など)→ OAuth 2.0 の認可コードフロー。サーバーが S256 の PKCE を示していれば使う。アプリ登録(`POST /api/v1/apps`)は最初のログイン時に1回だけ行い、`oauth_apps` に保存(`base_url` やスコープが変わったら登録し直す)

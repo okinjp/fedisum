@@ -1,9 +1,9 @@
 // Package netguard keeps outbound connections to user-named servers
 // (Misskey hosts typed at login) away from non-public addresses: an SSRF
 // guard. The blocked ranges match fediprobe's spec/addresses.json.
-// fedisum does not import fediprobe (SUPPLY_CHAIN.md: the only direct
-// dependency is modernc.org/sqlite, everything else is the standard
-// library), so the ranges are duplicated here; keep them in step.
+// fediprobe guards its own probes; this package guards fedisum's own
+// connections with a shared transport, so the ranges live in both
+// places and are kept in step by the tests on each side.
 package netguard
 
 import (

@@ -37,12 +37,13 @@ Misskey クライアントは素の `http.Client`。プライベート IP に
 解決するホスト名、リダイレクト先、DNS リバインディングへの
 ガードがない。
 
-方針: fediprobe の非公開アドレス拒否を土台にする。ただし
-fedisum は fediprobe を import しない (SUPPLY_CHAIN.md: 直接依存は
-modernc.org/sqlite のみ、それ以外は標準ライブラリ)。ガードは
+方針: fediprobe の非公開アドレス拒否を土台にする。ガードは
 fedisum 内に標準ライブラリで実装し (`internal/netguard`)、非公開
-範囲だけ fediprobe `spec/addresses.json` と揃える。fediprobe 側の
-公開 API 化は将来の利用者向けに任意で、今回は触らない。
+範囲だけ fediprobe `spec/addresses.json` と揃える。
+
+更新 (2026-12-15): ログイン時の入力の解釈とサーバー判定は
+fediprobe を import して任せる形に変えた (SUPPLY_CHAIN.md)。
+fedisum 自身の接続を守る `internal/netguard` はそのまま残る。
 
 - 接続先ホストは、解決した全アドレスが公開アドレスであることを
   確認してから接続する (fediprobe `spec/addresses.json` の範囲)。
@@ -133,9 +134,9 @@ about に明記する。判定できる API が現れたら除外に加える。
   すり抜けられない。IPv4-mapped IPv6 は IPv4 として判定。
   プロキシは使わない (プロキシ越しでは検証が効かない)。
   リダイレクトは追わず、3xx は API エラーとして扱う。
-- fediprobe を import しない理由は上記のとおり
-  (SUPPLY_CHAIN.md の依存方針)。範囲の二重管理は、両リポジトリの
-  テストで同じ代表アドレスを判定して縛る。
+- 範囲の二重管理は、両リポジトリのテストで同じ代表アドレスを
+  判定して縛る。ログイン時の判定は fediprobe が同じ範囲で拒否する
+  (2026-12-15 の更新、上記)。
 - Misskey クライアントの既定 HTTP クライアントにガードを設定。
   設定 `allow_private_hosts` (既定 false) が true のときだけ外す。
   テストは Scheme=http のループバック形状でガードを通らない

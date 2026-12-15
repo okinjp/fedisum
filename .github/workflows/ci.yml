@@ -58,10 +58,3 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
-  fediprobe-sync-check:
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v4
-      - run: git clone --depth 1 --branch main https://github.com/okinjp/fediprobe.git /tmp/fediprobe
-      - run: scripts/sync-fediprobe-testdata.sh --check /tmp/fediprobe
