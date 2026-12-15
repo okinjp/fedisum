@@ -5,7 +5,7 @@ Linked into the binary (from `go version -m`):
 | Module | Version | License |
 |---|---|---|
 | modernc.org/sqlite | v1.62.0 | BSD-3-Clause |
-| github.com/okinjp/fediprobe | v0.1.0 | MIT |
+| github.com/okinjp/fediprobe | v0.2.0 | MIT |
 | modernc.org/libc | v1.80.1 | BSD-3-Clause |
 | modernc.org/mathutil | v1.7.1 | BSD-3-Clause |
 | modernc.org/memory | v1.12.1 | BSD-3-Clause |

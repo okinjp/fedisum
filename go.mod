@@ -3,7 +3,7 @@ module github.com/okinjp/fedisum
 go 1.26.0
 
 require (
-	github.com/okinjp/fediprobe v0.1.0
+	github.com/okinjp/fediprobe v0.2.0
 	modernc.org/sqlite v1.62.0
 )
 
@@ -18,5 +18,3 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
 )
-
-replace github.com/okinjp/fediprobe => ../fediprobe-dep-proto
