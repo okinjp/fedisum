@@ -4,6 +4,7 @@ on:
     branches: [main]
     tags: ['v*']
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -44,6 +45,21 @@ jobs:
           name: fedisum-linux-${{ matrix.goarch }}
           path: dist/
           retention-days: 7
+  docker:
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      # The build stage runs on the build platform and cross-compiles, and
+      # the final image is scratch with copies only, so both platforms
+      # build without QEMU. Nothing is pushed; this only proves the
+      # Dockerfile still builds.
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: false
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build

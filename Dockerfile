@@ -1,10 +1,11 @@
 # syntax=docker/dockerfile:1
-# fedisum: static binary on scratch. Build image pinned by digest, same as
-# .gitlab-ci.yml (SUPPLY_CHAIN.md). Update tag and digest together.
+# fedisum: static binary on scratch. Build image pinned by digest; the Go
+# version matches CI (.github/workflows/ci.yml, SUPPLY_CHAIN.md). Update
+# tag and digest together.
 #
 #   docker build -t fedisum .
 #   docker buildx build --platform linux/amd64,linux/arm64 -t fedisum .
-ARG GO_IMAGE=golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34
+ARG GO_IMAGE=golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f
 
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build
 ARG TARGETOS=linux
