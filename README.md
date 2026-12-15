@@ -467,3 +467,9 @@ Docker: `docker compose exec fedisum /usr/local/bin/fedisum status -config /etc/
 - API キーは `MISTRAL_API_KEY` 環境変数で渡す
 
 開発者向けの約束は [AGENTS.md](AGENTS.md) にあります。
+
+## ライセンス
+
+[MIT](LICENSE)
+
+このレポジトリはえーあいを使っています。 ![AI Slop](https://img.shields.io/badge/AI%20Slop-100%25-yellow)
