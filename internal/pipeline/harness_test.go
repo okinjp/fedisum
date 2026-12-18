@@ -198,6 +198,9 @@ type fakeLM struct {
 	// truncateOver: a map input with more notes than this is cut off
 	// (finish_reason "length"); 0 = never
 	truncateOver int
+	// truncateReduce: every reduce reply is cut off (finish_reason
+	// "length"), however small the input
+	truncateReduce bool
 }
 
 func newLM() *fakeLM {
@@ -239,7 +242,12 @@ func (f *fakeLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.bad[kind]--
 	}
 	headline, mapSummary, emptyMap, truncOver := f.headline, f.mapSummary, f.emptyMap, f.truncateOver
+	truncReduce := f.truncateReduce
 	f.mu.Unlock()
+	if kind == "reduce" && truncReduce {
+		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": `{"headline":"`}, "finish_reason": "length"}}})
+		return
+	}
 	if kind == "map" && truncOver > 0 && len(idRe.FindAllString(req.Messages[1].Content, -1)) > truncOver {
 		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": `{"topics":[{"title":"`}, "finish_reason": "length"}}})
 		return

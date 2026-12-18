@@ -1419,6 +1419,16 @@ func (e *Engine) Reduce(ctx context.Context, runID string) (ReduceOut, error) {
 			"run", runID, "err", err)
 		return fallbackReduce(kept, valid, pr), nil
 	}
+	if errors.Is(err, llm.ErrTruncated) {
+		// Every provider that could take the request cut the reply off
+		// at max_tokens (Complete already tried the next provider each
+		// time). Retrying the same input at the step level would burn
+		// the run's attempts on the same cut-off reply, so deliver the
+		// map topics as they are, as for unreadable JSON.
+		e.Log.Warn("reduce: reply truncated at max_tokens; using the map topics as they are",
+			"run", runID, "err", err)
+		return fallbackReduce(kept, valid, pr), nil
+	}
 	if err != nil {
 		return reduceOut{}, err
 	}

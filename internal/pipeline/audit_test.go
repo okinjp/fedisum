@@ -443,6 +443,29 @@ func TestReduceNoProviderFallsBack(t *testing.T) {
 	}
 }
 
+// A reduce reply cut off at max_tokens on every provider: the run is
+// delivered with the map topics as they are instead of failing after
+// maxAttempts of the same truncation (production, 2026-12-18: reduce
+// replies ran away past even a raised max_output_tokens).
+func TestReduceTruncatedFallsBack(t *testing.T) {
+	e := newEnv(t, envOpt{})
+	e.f.tl = notes(20, "n")
+	e.lm.truncateReduce = true
+	e.botRun("r1", base.Add(-5*time.Hour), base, store.PeriodSinceLast)
+	r := e.drive("r1", true)
+	if r.State != store.StateDone {
+		t.Fatalf("state %s %q", r.State, r.Error.String)
+	}
+	if res := result(t, r); len(res.Topics) == 0 {
+		t.Errorf("fallback delivered no topics: %+v", res)
+	}
+	// One reduce call only: the fallback fires inside the first reduce
+	// step, so the step-level retry never re-sends the same input.
+	if n := e.lm.count("reduce"); n != 1 {
+		t.Errorf("reduce calls %d, want 1", n)
+	}
+}
+
 // Replies that are not JSON are asked for again at most twice; a chunk that
 // never parses is dropped (and counted), an unreadable reduce falls back to
 // the map topics.
