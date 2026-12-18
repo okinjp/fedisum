@@ -16,6 +16,7 @@ fedisum の要約(map / reduce)に使う LLM とプロバイダの検証結果�
 - **決定(2026-12-08、おき)**: 有料は **DeepSeek V4.1 Flash を基本**にする。Synthetic Go を目一杯使い、あふれた分は NanoGPT 従量の同じモデル(ZDR 固定)へ。**gpt-oss-120b(Synthetic)はユーザー急増時のピンチヒッター**。詳細は [proposals/2026-12-08-budget-aware-routing.md](proposals/2026-12-08-budget-aware-routing.md)。
 - **決定(2026-12-08 11:48、おき)**: あふれた分の受け皿を **NanoGPT 従量から OpenRouter 従量の DeepSeek V4.1 Flash(Sail Research、ZDR 固定)に変更**する。根拠は [evals/2026-12-08-openrouter-deepseek.md](evals/2026-12-08-openrouter-deepseek.md)(同等の品質で約 3 分の 1 の費用、推定)。03:14 の決定のうち、受け皿の部分だけを置き換える。
 - 2026-12-08 追記: さくらのAI Engine(国内、保存・学習なし)も DeepSeek Flash 網羅 99〜100%、gpt-oss も 97〜100% で良好。月 3,000 リクエスト無料(全モデル合算)は 1000 ノート/回で約 250 回/月(推定)。無料の控え候補。詳細 [evals/2026-12-08-sakura-ai-engine.md](evals/2026-12-08-sakura-ai-engine.md)。
+- 2026-12-18 追記: Synthetic の DeepSeek 提供形が変わり推論オフが効かなくなった（旧名 1017 は裏で 1214 応答）。本番は段分けに組み替え済み（map 頭 syn-ds、reduce 頭 ng-ds）。OpenRouter 経由は DeepSeek 1017/1214・Qwen3.8-27B とも推論ゼロで健全、GLM-5.3-Flash は low で可。週次棚卸しを開始（[watch-policy.md](watch-policy.md)）。詳細は evals/2026-12-18-* を参照。
 - 2026-12-08 追記: 控えの有料候補に NanoGPT 従量(ZDR 固定)の DeepSeek Flash / qwen3.8-27b。残量を見て Synthetic → NanoGPT → 無料枠と切り替える案を [proposals/2026-12-08-budget-aware-routing.md](proposals/2026-12-08-budget-aware-routing.md) に置いた(提案)。
 
 ## 目次
@@ -34,6 +35,7 @@ fedisum の要約(map / reduce)に使う LLM とプロバイダの検証結果�
 | [proposals/2026-12-08-provider-chain-config.md](proposals/2026-12-08-provider-chain-config.md) | 提案: 現行チェーン(並び順 + `use_when_wait_over_sec`)での設定案。Synthetic → NanoGPT/Chutes 使い切り → OpenRouter → 無料。`extra_body` の改修が前提 |
 | [proposals/2026-12-08-provider-chain-config.example.json](proposals/2026-12-08-provider-chain-config.example.json) | 設定例(改訂版): 門付きプロバイダチェーンの `providers` そのまま使える形 |
 | [providers-and-pricing.md](providers-and-pricing.md) | 無料枠・定額・従量のプロバイダ比較と費用試算、データの扱い |
+| [watch-policy.md](watch-policy.md) | 週次モデル棚卸しの方針（2026-12-18、おき決定）: 測って、躊躇せず組み替えて、翌週に効果測定 |
 
 ## 評価の共通条件(12/6 以降)
 - 素材: 2026-11-24 の HTL 公開ノート 299 件を本番の `stepScreen`(#nobot・除外・会話統合)と `stepChunk` に通した 180 件。
