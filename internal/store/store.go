@@ -512,6 +512,84 @@ func (s *Store) MarkDaily(ctx context.Context, accountID string, ms int64) error
 	return err
 }
 
+// FailedDailyRuns lists the daily runs that ended failed with their
+// period ending at or after dayStartMs (the start of today, server
+// local), for the fedisum redaily remedy. A failed run is left out
+// when a daily run over the same period (same account, or same
+// group) is unfinished or done: the remedy already happened, or is
+// still going. When several failed runs share one period (a remedy
+// that failed again), only the newest is returned. The result is
+// ordered by creation time.
+func (s *Store) FailedDailyRuns(ctx context.Context, dayStartMs int64) ([]*Run, error) {
+	failed, err := s.dailyRunsByState(ctx, dayStartMs, true)
+	if err != nil {
+		return nil, err
+	}
+	others, err := s.dailyRunsByState(ctx, dayStartMs, false)
+	if err != nil {
+		return nil, err
+	}
+	type period struct {
+		key          string
+		since, until int64
+	}
+	covered := make(map[period]bool, len(others))
+	for _, r := range others {
+		covered[period{dailyRunKey(r), r.SinceMs, r.UntilMs}] = true
+	}
+	// failed is in creation order: keeping the last per period keeps
+	// the newest failure
+	byPeriod := make(map[period]*Run, len(failed))
+	var order []period
+	for _, r := range failed {
+		p := period{dailyRunKey(r), r.SinceMs, r.UntilMs}
+		if covered[p] {
+			continue
+		}
+		if _, ok := byPeriod[p]; !ok {
+			order = append(order, p)
+		}
+		byPeriod[p] = r
+	}
+	out := make([]*Run, 0, len(order))
+	for _, p := range order {
+		out = append(out, byPeriod[p])
+	}
+	return out, nil
+}
+
+// dailyRunKey identifies whose daily summary a run is: the group
+// for a group run, the account otherwise.
+func dailyRunKey(r *Run) string {
+	if r.GroupID != "" {
+		return "g:" + r.GroupID
+	}
+	return "a:" + r.AccountID
+}
+
+// dailyRunsByState lists the daily runs whose period ends at or
+// after dayStartMs: only the failed ones, or only the rest.
+func (s *Store) dailyRunsByState(ctx context.Context, dayStartMs int64, failed bool) ([]*Run, error) {
+	state := `state<>?`
+	if failed {
+		state = `state=?`
+	}
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+runCols+` FROM runs WHERE period_kind=? AND until_ms>=? AND `+state+` ORDER BY created_ms`, PeriodDaily, dayStartMs, StateFailed)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Run
+	for rows.Next() {
+		r, err := scanRun(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 // SetLastUntil moves the account's "previous summary" end to ms; it never
 // moves it back (an older run delivered late must not undo a newer one).
 func (s *Store) SetLastUntil(ctx context.Context, accountID string, ms int64) error {

@@ -32,6 +32,13 @@ type Run struct {
 	// the source count (both = 2, a group of N = N). 0 at creation means
 	// 1, or 0 with NoQuota. Only read when the run is created.
 	Weight int
+	// Remedy: a re-send of a failed daily summary (fedisum redaily).
+	// Only read when the run is created; not stored. A remedy run
+	// takes no slot and leaves the daily reservation alone: its
+	// run_quota row is weight 0 / counted 0 and CreateRunOnce does
+	// not consume the reservation for it. Set together with NoQuota
+	// and Weight 0.
+	Remedy bool
 	// Target is what the run summarizes: TargetHTL / TargetLTL /
 	// TargetBoth / TargetGroup ("" = htl).
 	Target string
@@ -309,9 +316,11 @@ func (s *Store) createRunOnce(ctx context.Context, r Run, limit int) (*Run, bool
 	if err := s.insertRun(ctx, tx, r, r.OwnerKey); err != nil {
 		return nil, false, err
 	}
-	if r.PeriodKind == PeriodDaily && (r.Target == TargetBoth || (r.Target == TargetGroup && r.weight() > 0)) {
+	if r.PeriodKind == PeriodDaily && !r.Remedy && (r.Target == TargetBoth || (r.Target == TargetGroup && r.weight() > 0)) {
 		// the extra slot was reserved when the mode was set; the
-		// reservation becomes this run's quota row (reserve.go)
+		// reservation becomes this run's quota row (reserve.go).
+		// A remedy run (Remedy) skips this: the failed run's slot
+		// was already given back, and the re-send takes no slot.
 		if err := consumeReserve(ctx, tx, r, now); err != nil {
 			return nil, false, err
 		}

@@ -40,6 +40,16 @@
 //	                 load an export into an empty database (-replace: wipe
 //	                 it first); all or nothing. -drop-active fails the
 //	                 unfinished runs instead of resuming them here.
+//	fedisum redaily  -config c.json [-dry-run] [-account @user@host]
+//	                 re-queue today's daily summaries that ended
+//	                 failed, over the failed runs' own periods,
+//	                 taking no runs_per_day slot and leaving the
+//	                 daily reservations alone (the daily summary
+//	                 is the minimum promise; its re-send is on the
+//	                 house). The running serve picks the runs up.
+//	                 -dry-run only lists them. -account limits the
+//	                 remedy to one account (a group daily summary
+//	                 matches any of its members).
 //	fedisum freeze   -config c.json [-wait 20m] [-message "…"]
 //	                 maintenance before a move: workers take no run, the
 //	                 bot reads no mention, the web refuses changes (503)
@@ -151,7 +161,8 @@ func main() {
 	dropActive := fs.Bool("drop-active", false, "import: fail unfinished runs (not counted) instead of resuming them")
 	skipAPITokens := fs.Bool("skip-api-tokens", false, "import: do not import the file's API tokens")
 	strict := fs.Bool("strict", false, "check: exit 1 on warnings too")
-	dryRun := fs.Bool("dry-run", false, "migrate: show what would run, change nothing")
+	dryRun := fs.Bool("dry-run", false, "migrate: show what would run, change nothing; redaily: list the failed daily summaries, queue nothing")
+	acct := fs.String("account", "", "redaily: only this account (@user@host)")
 	_ = fs.Parse(os.Args[2:])
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
@@ -168,7 +179,7 @@ func main() {
 		return
 	case "check":
 		os.Exit(runCheck(*cfgPath, *strict, os.Stdout))
-	case "migrate", "serve", "work", "addtoken", "reduce", "rekey", "export", "import", "freeze", "unfreeze":
+	case "migrate", "serve", "work", "addtoken", "reduce", "rekey", "export", "import", "freeze", "unfreeze", "redaily":
 	default:
 		usage()
 	}
@@ -217,6 +228,14 @@ func main() {
 			}
 		})
 		if err := freeze(ctx, st, cmd == "freeze", *wait, msg, log); err != nil {
+			fatal(log, err)
+		}
+		return
+	}
+	if cmd == "redaily" {
+		// a write command, but it needs no secrets and no LLM
+		// chain: it only queues runs for the running serve
+		if err := runRedaily(ctx, st, *acct, *dryRun, os.Stdout); err != nil {
 			fatal(log, err)
 		}
 		return
@@ -548,7 +567,7 @@ func lookupIP(host string) ([]net.IP, error) {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: fedisum {genkey|check|migrate|serve|work|addtoken|reduce|rekey|export|import|freeze|unfreeze|version} [-config fedisum.json]")
+	fmt.Fprintln(os.Stderr, "usage: fedisum {genkey|check|migrate|serve|work|addtoken|reduce|rekey|export|import|freeze|unfreeze|redaily|version} [-config fedisum.json]")
 	fmt.Fprintln(os.Stderr, "       fedisum {status|runs|llm|tokens|bot|accounts|hosts|gc|doctor} [-config fedisum.json] [-json] [-redact]  (read-only status, see README)")
 	os.Exit(2)
 }
