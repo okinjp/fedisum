@@ -1,6 +1,7 @@
 package pipeline_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -71,7 +72,7 @@ func TestRedailyFailedDaily(t *testing.T) {
 	if remedy.SinceMs != r.SinceMs || remedy.UntilMs != r.UntilMs {
 		t.Errorf("period %d..%d, want the failed run's %d..%d", remedy.SinceMs, remedy.UntilMs, r.SinceMs, r.UntilMs)
 	}
-	if remedy.TriggerKind != "daily" || remedy.PeriodKind != store.PeriodDaily || remedy.Target != store.TargetHTL {
+	if remedy.TriggerKind != "redaily" || remedy.PeriodKind != store.PeriodDaily || remedy.Target != store.TargetHTL {
 		t.Errorf("remedy %+v", remedy)
 	}
 	if c, w := quotaRowOf(t, e, remedy.ID); c != 0 || w != 0 {
@@ -93,6 +94,10 @@ func TestRedailyFailedDaily(t *testing.T) {
 	}
 	if e.f.dmCount() != dms+1 {
 		t.Error("no DM for the remedy")
+	}
+	// the re-send says so in its header
+	if text, _ := e.f.dms[len(e.f.dms)-1]["text"].(string); !strings.Contains(text, pipeline.DailyRemedyHeader) {
+		t.Errorf("remedy dm %q, want header %q", text, pipeline.DailyRemedyHeader)
 	}
 }
 
@@ -200,7 +205,7 @@ func TestRedailyFailedGroupDaily(t *testing.T) {
 	if err != nil || !created {
 		t.Fatalf("remedy created=%v err=%v", created, err)
 	}
-	if remedy.GroupID != "grp1" || remedy.Target != store.TargetGroup || remedy.PeriodKind != store.PeriodDaily {
+	if remedy.GroupID != "grp1" || remedy.Target != store.TargetGroup || remedy.PeriodKind != store.PeriodDaily || remedy.TriggerKind != "redaily" {
 		t.Errorf("remedy %+v", remedy)
 	}
 	if remedy.SinceMs != r.SinceMs || remedy.UntilMs != r.UntilMs {

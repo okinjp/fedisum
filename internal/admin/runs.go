@@ -27,7 +27,7 @@ type RunsOptions struct {
 type RunRow struct {
 	ID          string     `json:"id"`
 	Owner       string     `json:"owner"`
-	Kind        string     `json:"kind"`  // web, bot, daily
+	Kind        string     `json:"kind"`  // web, bot, daily, redaily
 	State       string     `json:"state"` // the step, or done / failed
 	Phase       string     `json:"phase"` // running, due, deferred, done, failed
 	Attempts    int        `json:"attempts"`

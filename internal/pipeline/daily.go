@@ -13,6 +13,10 @@ import (
 // DailyHeader heads the daily summary's DM (or notification).
 const DailyHeader = "毎日のまとめ"
 
+// DailyRemedyHeader heads the DM of a daily summary re-sent by the
+// redaily remedy, so the reader can tell it is a re-send.
+const DailyRemedyHeader = "毎日のまとめ（再送）"
+
 // DailyTargetOf is the account's daily summary target
 // (settings_json daily_target: "htl" / "ltl" / "both", default htl).
 func DailyTargetOf(a *store.Account) string {

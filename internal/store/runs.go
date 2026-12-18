@@ -50,7 +50,7 @@ type Run struct {
 	Sources []RunSource
 
 	// Bot-triggered runs reply to the mention instead of sending a notification.
-	TriggerKind string // "web", "bot" or "daily"
+	TriggerKind string // "web", "bot", "daily" or "redaily" (a re-sent daily)
 	ReplyNoteID sql.NullString
 	ReplyUserID sql.NullString
 	ReplyAcct   sql.NullString

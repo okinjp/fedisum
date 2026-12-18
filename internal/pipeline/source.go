@@ -341,6 +341,9 @@ func (s *runSource) Deliver(ctx context.Context, r *store.Run, res *Result, link
 	header := e.Opt.NotifyHeader
 	if r.PeriodKind == store.PeriodDaily {
 		header = DailyHeader
+		if r.TriggerKind == "redaily" {
+			header = DailyRemedyHeader
+		}
 	}
 	if e.Bot == nil {
 		// Without a bot account nobody is notified: the summary is on the

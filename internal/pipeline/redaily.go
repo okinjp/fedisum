@@ -30,7 +30,7 @@ var ErrRemedyGone = errors.New("the account or group of the failed daily run is 
 // run read even if the member list or targets moved since.
 func QueueDailyRemedy(ctx context.Context, st *store.Store, f *store.Run) (*store.Run, bool, error) {
 	run := store.Run{ID: secret.RandomID(12), AccountID: f.AccountID, SinceMs: f.SinceMs, UntilMs: f.UntilMs,
-		TriggerKind: "daily", OwnerKey: f.OwnerKey, PeriodKind: store.PeriodDaily,
+		TriggerKind: "redaily", OwnerKey: f.OwnerKey, PeriodKind: store.PeriodDaily,
 		NoQuota: true, Remedy: true, Target: f.Target, GroupID: f.GroupID}
 	if f.GroupID == "" {
 		if _, err := st.GetAccount(ctx, f.AccountID); err != nil {
