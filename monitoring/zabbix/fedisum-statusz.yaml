@@ -32,6 +32,9 @@ zabbix_export:
         providers 配列から {#PROVIDER} と {#MODEL} を検出し、プロバイダ
         ごとの入力トークンの実測合計と推定入力の累計を作る。実測は応答の
         usage 由来のみで、推定とは由来が違うため別のアイテムに分けてある。
+        あわせて、直近24時間の成功数、失敗数、エラー率、停止状態の
+        アイテムも作る。エラー率は本体が計算した値をそのまま使い、
+        トリガープロトタイプは率と失敗回数の下限を組み合わせてある。
       groups:
         - name: Templates/Applications
       macros:
@@ -48,6 +51,12 @@ zabbix_export:
         - macro: '{$FEDISUM.PROVIDER.STOPPED.DUR}'
           value: 30m
           description: 'プロバイダの停止がこの長さ続いたらトリガーを上げる'
+        - macro: '{$FEDISUM.PROVIDER.ERROR.RATE.WARN}'
+          value: '0.5'
+          description: '直近24時間のエラー率がこの値以上でトリガープロトタイプを上げる。0 から 1 の率'
+        - macro: '{$FEDISUM.PROVIDER.FAILED.MIN}'
+          value: '10'
+          description: 'エラー率のトリガープロトタイプが要る直近24時間の失敗回数の下限。少ない試行での高率を拾わないため'
       items:
         - uuid: 00e959b27c0d45a28308ba07f096f2ea
           name: 'Fedisum: Get status'
@@ -211,6 +220,84 @@ zabbix_export:
                   error_handler_params: 'プロバイダが状態の口の応答に無い'
               master_item:
                 key: fedisum.status.get
+            - uuid: 2f972b9071db47b8a8135a3b1b2bcd1d
+              name: 'Fedisum: Requests ok 24h [{#PROVIDER}]'
+              type: DEPENDENT
+              key: 'fedisum.provider.ok[{#PROVIDER}]'
+              delay: '0'
+              history: 7d
+              trends: 30d
+              value_type: UNSIGNED
+              description: 'そのプロバイダの直近24時間の成功リクエスト数。材料は本体の永続カウンタ'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.providers[?(@.name==''{#PROVIDER}'')].ok_24h.first()'
+                  error_handler: CUSTOM_ERROR
+                  error_handler_params: 'プロバイダが状態の口の応答に無い'
+              master_item:
+                key: fedisum.status.get
+            - uuid: 3672326a381746b4b0ce44681ccb4bc5
+              name: 'Fedisum: Requests failed 24h [{#PROVIDER}]'
+              type: DEPENDENT
+              key: 'fedisum.provider.failed[{#PROVIDER}]'
+              delay: '0'
+              history: 7d
+              trends: 30d
+              value_type: UNSIGNED
+              description: 'そのプロバイダの直近24時間の失敗リクエスト数。verdict のある停止は数えず、到達不能は数える'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.providers[?(@.name==''{#PROVIDER}'')].failed_24h.first()'
+                  error_handler: CUSTOM_ERROR
+                  error_handler_params: 'プロバイダが状態の口の応答に無い'
+              master_item:
+                key: fedisum.status.get
+            - uuid: 72f040d088ab4046820d436a0d474a77
+              name: 'Fedisum: Error rate 24h [{#PROVIDER}]'
+              type: DEPENDENT
+              key: 'fedisum.provider.error_rate[{#PROVIDER}]'
+              delay: '0'
+              history: 7d
+              trends: 30d
+              value_type: FLOAT
+              description: 'そのプロバイダの直近24時間のエラー率。0 から 1 の率で、本体が計算した値をそのまま使う。リクエストが無いプロバイダでは本体が null を返すため値なしになる'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.providers[?(@.name==''{#PROVIDER}'')].error_rate_24h.first()'
+                  error_handler: DISCARD_VALUE
+              master_item:
+                key: fedisum.status.get
+            - uuid: 564303868cb14474805f4e033104a340
+              name: 'Fedisum: Provider state [{#PROVIDER}]'
+              type: DEPENDENT
+              key: 'fedisum.provider.state[{#PROVIDER}]'
+              delay: '0'
+              history: 7d
+              trends: '0'
+              value_type: CHAR
+              description: 'そのプロバイダの状態。ok か stopped。停止の理由と明け時刻は状態の口の reason と until にある'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.providers[?(@.name==''{#PROVIDER}'')].state.first()'
+                  error_handler: CUSTOM_ERROR
+                  error_handler_params: 'プロバイダが状態の口の応答に無い'
+              master_item:
+                key: fedisum.status.get
+          trigger_prototypes:
+            - uuid: 1d407bb1a0a943f59a41080da7215b96
+              name: 'Fedisum: provider error rate is high [{#PROVIDER}]'
+              expression: 'last(/Fedisum by HTTP/fedisum.provider.error_rate[{#PROVIDER}])>={$FEDISUM.PROVIDER.ERROR.RATE.WARN} and last(/Fedisum by HTTP/fedisum.provider.failed[{#PROVIDER}])>={$FEDISUM.PROVIDER.FAILED.MIN}'
+              priority: WARNING
+              description: '直近24時間のエラー率が高く、失敗回数も下限を超えている。率だけでは判定せず、少ない試行での 100% を拾わない'
+            - uuid: 582a4d8666f14180a54a301bcaf5c468
+              name: 'Fedisum: provider stays stopped [{#PROVIDER}]'
+              expression: 'find(/Fedisum by HTTP/fedisum.provider.state[{#PROVIDER}],{$FEDISUM.PROVIDER.STOPPED.DUR},"like","stopped")=1'
+              priority: AVERAGE
+              description: 'そのプロバイダの長期停止が続いている。理由は状態の口の reason で見る'
       triggers:
         - uuid: 49b9595c5f8546549cea016518ce0e70
           name: 'Fedisum: daily summaries failed today'
