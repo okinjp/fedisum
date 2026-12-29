@@ -27,6 +27,11 @@ zabbix_export:
 
         状態の口は level が crit のときに 503 を返す形になる可能性が
         あるため、取得アイテムは 200 と 503 の両方を受け付ける。
+
+        プロバイダ単位のアイテムは discovery で自動生成する。状態の口の
+        providers 配列から {#PROVIDER} と {#MODEL} を検出し、プロバイダ
+        ごとの入力トークンの実測合計と推定入力の累計を作る。実測は応答の
+        usage 由来のみで、推定とは由来が違うため別のアイテムに分けてある。
       groups:
         - name: Templates/Applications
       macros:
@@ -149,6 +154,63 @@ zabbix_export:
                 - $.level
           master_item:
             key: fedisum.status.get
+      discovery_rules:
+        - uuid: 5a1c8e2f47b34d6a9c0e1f2a3b4c5d6e
+          name: 'Fedisum: Provider discovery'
+          type: HTTP_AGENT
+          key: fedisum.provider.discovery
+          delay: 5m
+          lifetime: 7d
+          description: '状態の口の providers 配列からプロバイダとモデルを検出する。モデル名が変われば次の検出で追随し、消えたプロバイダは保持期間の後に消える'
+          url: '{$FEDISUM.URL}/statusz'
+          headers:
+            - name: Authorization
+              value: 'Bearer {$FEDISUM.STATUS_TOKEN}'
+          status_codes: '200,503'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.providers
+          lld_macro_paths:
+            - lld_macro: '{#PROVIDER}'
+              path: $.name
+            - lld_macro: '{#MODEL}'
+              path: $.model
+          item_prototypes:
+            - uuid: 6b2d9f3048c54e7b8d1f2a3b4c5d6e7f
+              name: 'Fedisum: Input tokens [{#PROVIDER}]'
+              type: DEPENDENT
+              key: 'fedisum.provider.in_tokens[{#PROVIDER}]'
+              delay: '0'
+              history: 7d
+              trends: 90d
+              value_type: UNSIGNED
+              description: 'そのプロバイダの当日の入力トークン合計。応答の usage が報告した実測のみの累計で、値は当日の累計値'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.providers[?(@.name==''{#PROVIDER}'')].in_tokens.first()'
+                  error_handler: CUSTOM_ERROR
+                  error_handler_params: 'プロバイダが状態の口の応答に無い'
+              master_item:
+                key: fedisum.status.get
+            - uuid: 7c3e0a4159d64f8c9e2f3a4b5c6d7e8f
+              name: 'Fedisum: Estimated input tokens [{#PROVIDER}]'
+              type: DEPENDENT
+              key: 'fedisum.provider.est_in_tokens[{#PROVIDER}]'
+              delay: '0'
+              history: 7d
+              trends: 90d
+              value_type: UNSIGNED
+              description: 'そのプロバイダの当日の推定入力の累計。送信前の推定で、失敗した試行も含む。実測とは由来が違うため混ぜない'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.providers[?(@.name==''{#PROVIDER}'')].est_in_tokens.first()'
+                  error_handler: CUSTOM_ERROR
+                  error_handler_params: 'プロバイダが状態の口の応答に無い'
+              master_item:
+                key: fedisum.status.get
       triggers:
         - uuid: 49b9595c5f8546549cea016518ce0e70
           name: 'Fedisum: daily summaries failed today'

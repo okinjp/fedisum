@@ -111,10 +111,15 @@ JSON で、次の形を想定する。
   "providers": [
     {
       "name": "ng-ds",
+      "model": "deepseek-v4-flash",
       "state": "stopped",
       "reason": "http 400",
       "until": "2026-12-29T03:00:00Z",
-      "last_success": "2026-12-29T01:12:33Z"
+      "last_success": "2026-12-29T01:12:33Z",
+      "in_tokens": 182340,
+      "out_tokens": 12980,
+      "est_in_tokens": 190512,
+      "usage_missing": 2
     }
   ],
   "providers_stopped": 1,
@@ -129,10 +134,16 @@ JSON で、次の形を想定する。
 - daily はサーバーローカルの当日の集計。done と failed と
   実行中・待ちの件数だけを出し、誰の分かは出さない。再送で
   回復した分は done に数える。
-- providers はチェーン全員分。state は ok か stopped、
-  reason は停止の分類、until は停止の明け時刻、last_success
-  はそのプロバイダが最後に成功した時刻。成功の記録が無い
-  プロバイダでは last_success を省く。
+- providers はチェーン全員分。model は設定上のモデル名。
+  state は ok か stopped、reason は停止の分類、until は
+  停止の明け時刻、last_success はそのプロバイダが最後に
+  成功した時刻。成功の記録が無いプロバイダでは
+  last_success を省く。
+- providers の in_tokens と out_tokens は当日のトークン
+  合計で、応答の usage が報告した実測の累計。est_in_tokens
+  は送信前の推定入力の累計で、usage_missing は usage を
+  返さなかった成功応答の件数。数え方と由来の区別は
+  第5.3節にまとめる。
 - providers_stopped は停止中のプロバイダの件数。監視側が
   配列を数え直さなくて済むよう、集計も併せて出す。
 - chain_down は第7.3節の定義で、全プロバイダが使えない
@@ -189,6 +200,12 @@ chain_down、level を取り出す。トークンはテンプレートに
 - chain_down が立ったら disaster。
 - 停止中のプロバイダが30分続いたら average。
 
+テンプレートには discovery も入れてある。providers
+配列からプロバイダ名とモデル名を検出し、プロバイダ
+ごとの入力トークンの実測合計と推定入力の累計を
+アイテムプロトタイプで作る。数え方は第5.3節のとおりで、
+実測と推定は別のアイテムに分ける。
+
 ### 4.4 HTTP の状態コード
 
 level と HTTP の状態コードの関係は未決のまま残す。
@@ -227,6 +244,10 @@ Prometheus の scrape 設定は Bearer トークンを送れるため、
 | fedisum_provider_stopped | gauge | provider | そのプロバイダが停止中なら 1、そうでなければ 0 |
 | fedisum_provider_stop_until_timestamp_seconds | gauge | provider | 停止の明け時刻。停止していないときは 0 |
 | fedisum_provider_last_success_timestamp_seconds | gauge | provider | 最後に成功した時刻。記録が無いプロバイダでは出さない |
+| fedisum_provider_input_tokens_total | counter | provider、model | 当日分の入力トークン合計。応答の usage が報告した実測のみを積む |
+| fedisum_provider_output_tokens_total | counter | provider、model | 当日分の出力トークン合計。実測のみ。推論トークンは内訳を取らないため込みになる |
+| fedisum_provider_estimated_input_tokens_total | counter | provider、model | 送信前の推定入力の当日分合計。失敗した試行も含む |
+| fedisum_provider_usage_missing_total | counter | provider、model | usage を返さなかった成功応答の当日分件数。実測のカバー率を見るためのもの |
 | fedisum_chain_down | gauge | なし | チェーン全滅なら 1、そうでなければ 0 |
 | fedisum_level | gauge | なし | 状態の口の level を数値にしたもの。ok は 0、warn は 1、crit は 2 |
 | fedisum_webhook_queue_pending | gauge | なし | webhook キューの未配送の件数 |
@@ -253,6 +274,54 @@ fedisum_chain_down 0
 状態の口と同じく、応答は DB の読み取りだけで作る。
 プロバイダ名はラベルに出るが、これは第3節の線引きの
 範囲内で、アカウント名や利用者の識別子は出さない。
+
+### 5.3 トークンの集計
+
+投入トークンは、推定と実測の両方が既存の仕組みで既に
+取れている。設計の仕事は、その2つを混ぜずに永続化して
+口に出すことになる。
+
+実物で確認した取得の経路は次のとおり。
+
+- 推定は送信前に常に行われている。norm.EstimateTokens
+  が本文から入力トークンを見積もり、リクエストの
+  EstInputTokens としてプロバイダの入力予算の判定と
+  チャンク分割に使われている。見積もりは ASCII を
+  4字で1トークン、非 ASCII を1字1トークンとする粗い
+  式で、実測と一致するものではない。
+- 実測は応答の usage から取れている。送信処理が
+  prompt_tokens と completion_tokens を読み、応答の
+  InTok と OutTok に入れている。Engine の run 集計は
+  プロバイダごとに入力と出力の合計を既に積んでおり、
+  run llm usage のログ行はその集計を出している。永続
+  カウンタへの加算は、この集計と同じ場所に差し込める。
+
+カウンタの持ち方は次のとおりにする。
+
+- エラー率の材料と同じプロバイダ別カウンタに、入力
+  トークンと出力トークンの合計を持たせる。加算する
+  のは usage が報告した実測だけで、推定は混ぜない。
+- 推定は別の列 est_in_tokens に分ける。こちらは送信
+  前に分かるため、失敗した試行の分も積める。実測の
+  列と推定の列は由来が違うので、合計したり差し引いた
+  りする対象にはしない。
+- usage を返さないプロバイダでは実測が 0 になり、
+  本当に 0 の入力と区別がつかない。そのため、usage
+  を返さなかった成功応答の件数を usage_missing と
+  して別に数え、カウンタと口の両方に出す。実測の
+  合計がどこまで信用できるかは、この件数と成功件数
+  の比で判断する。
+- 推論トークンの内訳は取っていない。多くの互換 API
+  では completion_tokens に推論分が含まれるため、
+  out_tokens は推論込みの値になる。内訳が要るように
+  なったら、応答の内訳フィールドの解析を別に足す。
+- 状態の口では providers の各要素に in_tokens、
+  out_tokens、est_in_tokens、usage_missing を当日の
+  合計として出す。Prometheus の口では第5.2節の
+  カウンタとして、provider と model のラベル付きで
+  出す。Zabbix 側は第4.3節の discovery が拾う
+  プロバイダごとに、入力トークンのアイテムを
+  プロトタイプで作る。
 
 ## 6. 出来事の口
 
@@ -468,7 +537,9 @@ fedisum check の実効設定表示に monitor の節を足し、
 2. 状態の口と Prometheus の口: 第4節と第5節。web への
    ルート追加と、store の集計読み取り。集計は1つの処理に
    まとめ、JSON とテキストの2形式で出す。FailedDailyRuns
-   と llm_state の既存の読み取りを土台にできる。Zabbix
+   と llm_state の既存の読み取りを土台にできる。トークン
+   合計は、プロバイダ別カウンタへ Engine の run 集計と
+   同じ場所で加算する分をこの段階に含める。Zabbix
    テンプレートはこの段階で実物に合わせて直す。
 3. 出来事の口: 第6節。スキーマ版7で webhook_queue を足し、
    イベントの発生点では行を積むだけにし、配送ワーカーを
