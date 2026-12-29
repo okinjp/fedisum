@@ -176,6 +176,8 @@ zabbix_export:
               parameters:
                 - $.chain_down
             - type: BOOL_TO_DECIMAL
+              parameters:
+                - ''
           master_item:
             key: fedisum.status.get
         - uuid: e0def6a12a7840168a7a8bd1440cffef
@@ -338,11 +340,16 @@ zabbix_export:
               history: 7d
               trends: 30d
               value_type: FLOAT
-              description: 'そのプロバイダの直近24時間のエラー率。0 から 1 の率で、本体が計算した値をそのまま使う。リクエストが無いプロバイダでは本体が null を返すため値なしになる'
+              description: 'そのプロバイダの直近24時間のエラー率。0 から 1 の率で、本体が計算した値をそのまま使う。リクエストが無いプロバイダでは本体が null を返すため、プリプロセスで値なしに捨てる'
               preprocessing:
                 - type: JSONPATH
                   parameters:
                     - '$.providers[?(@.name==''{#PROVIDER}'')].error_rate_24h.first()'
+                  error_handler: DISCARD_VALUE
+                - type: REGEX
+                  parameters:
+                    - '^([0-9]+\.?[0-9]*([eE][+-]?[0-9]+)?)$'
+                    - \1
                   error_handler: DISCARD_VALUE
               master_item:
                 key: fedisum.status.get
@@ -379,19 +386,19 @@ zabbix_export:
               expression: 'find(/Fedisum by HTTP/fedisum.provider.state[{#PROVIDER}],{$FEDISUM.PROVIDER.STOPPED.DUR},"like","stopped")=1'
               priority: AVERAGE
               description: 'そのプロバイダの長期停止が続いている。理由は状態の口の reason で見る'
-      triggers:
-        - uuid: 49b9595c5f8546549cea016518ce0e70
-          name: 'Fedisum: daily summaries failed today'
-          expression: 'last(/Fedisum by HTTP/fedisum.daily.failed)>={$FEDISUM.DAILY.FAILED.MIN}'
-          priority: HIGH
-          description: '当日の daily が最終失敗している。redaily で再送できる'
-        - uuid: 7772996c2889470bb80865fc73041927
-          name: 'Fedisum: provider chain is down'
-          expression: 'last(/Fedisum by HTTP/fedisum.chain.down)=1'
-          priority: DISASTER
-          description: '全プロバイダが停止中で、まとめを一切作れない'
-        - uuid: 8e47e3911fc641b1b651892861456904
-          name: 'Fedisum: a provider stays stopped'
-          expression: 'min(/Fedisum by HTTP/fedisum.providers.stopped,{$FEDISUM.PROVIDER.STOPPED.DUR})>0'
-          priority: AVERAGE
-          description: 'いずれかのプロバイダの長期停止が続いている'
+  triggers:
+    - uuid: 49b9595c5f8546549cea016518ce0e70
+      name: 'Fedisum: daily summaries failed today'
+      expression: 'last(/Fedisum by HTTP/fedisum.daily.failed)>={$FEDISUM.DAILY.FAILED.MIN}'
+      priority: HIGH
+      description: '当日の daily が最終失敗している。redaily で再送できる'
+    - uuid: 7772996c2889470bb80865fc73041927
+      name: 'Fedisum: provider chain is down'
+      expression: 'last(/Fedisum by HTTP/fedisum.chain.down)=1'
+      priority: DISASTER
+      description: '全プロバイダが停止中で、まとめを一切作れない'
+    - uuid: 8e47e3911fc641b1b651892861456904
+      name: 'Fedisum: a provider stays stopped'
+      expression: 'min(/Fedisum by HTTP/fedisum.providers.stopped,{$FEDISUM.PROVIDER.STOPPED.DUR})>0'
+      priority: AVERAGE
+      description: 'いずれかのプロバイダの長期停止が続いている'
