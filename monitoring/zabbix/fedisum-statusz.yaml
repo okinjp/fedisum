@@ -1,0 +1,167 @@
+zabbix_export:
+  version: '6.0'
+  date: '2026-12-29T03:00:00Z'
+  groups:
+    - uuid: c9cdcfbb066a4ec5a2e84589f14cfc63
+      name: Templates/Applications
+  templates:
+    - uuid: 74ffcc2f43584ab386ee8ae69a2954ab
+      template: 'Fedisum by HTTP'
+      name: 'Fedisum by HTTP'
+      description: |
+        fedisum の状態の口 /statusz を監視するテンプレート。
+        設計はリポジトリの docs/MONITORING_DESIGN.md にある。
+
+        想定する運用はアクティブ監視である。fedisum と同じホストで動く
+        zabbix_agent 側、agent2 を含む、からサーバーへ結果を送る構成に
+        このテンプレートを割り当て、取得先は既定でそのホストの
+        localhost の /statusz に向けてある。別の場所から取得する場合は
+        マクロ {$FEDISUM.URL} をそのホストのベース URL に変える。
+
+        /statusz のトークンはテンプレートに直書きせず、マクロ
+        {$FEDISUM.STATUS_TOKEN} で渡す。シークレットテキスト型にして
+        あるので、割り当てたホスト側で値を入れる。fedisum 側では
+        monitor.status_token_env が指す環境変数に同じ値を置く。
+        トークンが一致しない場合と fedisum 側で未設定の場合は
+        /statusz が 404 を返すため、取得アイテムが失敗して気づける。
+
+        状態の口は level が crit のときに 503 を返す形になる可能性が
+        あるため、取得アイテムは 200 と 503 の両方を受け付ける。
+      groups:
+        - name: Templates/Applications
+      macros:
+        - macro: '{$FEDISUM.URL}'
+          value: 'http://127.0.0.1:8080'
+          description: 'fedisum のベース URL。/statusz をこの下から取得する'
+        - macro: '{$FEDISUM.STATUS_TOKEN}'
+          value: ''
+          type: SECRET_TEXT
+          description: '状態の口の監視トークン。Authorization の Bearer で送る'
+        - macro: '{$FEDISUM.DAILY.FAILED.MIN}'
+          value: '1'
+          description: 'daily の失敗がこの件数以上でトリガーを上げる'
+        - macro: '{$FEDISUM.PROVIDER.STOPPED.DUR}'
+          value: 30m
+          description: 'プロバイダの停止がこの長さ続いたらトリガーを上げる'
+      items:
+        - uuid: 00e959b27c0d45a28308ba07f096f2ea
+          name: 'Fedisum: Get status'
+          type: HTTP_AGENT
+          key: fedisum.status.get
+          delay: 1m
+          history: 1d
+          trends: '0'
+          value_type: TEXT
+          description: '状態の口 /statusz の JSON をそのまま取得する親アイテム'
+          url: '{$FEDISUM.URL}/statusz'
+          headers:
+            - name: Authorization
+              value: 'Bearer {$FEDISUM.STATUS_TOKEN}'
+          status_codes: '200,503'
+        - uuid: cf2c15050793493492c5d46eeb4f4cdc
+          name: 'Fedisum: Daily failed today'
+          type: DEPENDENT
+          key: fedisum.daily.failed
+          delay: '0'
+          history: 7d
+          trends: 30d
+          value_type: UNSIGNED
+          description: '当日の daily で最終失敗した件数'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.daily.failed
+          master_item:
+            key: fedisum.status.get
+        - uuid: 355d3a79244c43fe8197e7c9aa124f6a
+          name: 'Fedisum: Daily done today'
+          type: DEPENDENT
+          key: fedisum.daily.done
+          delay: '0'
+          history: 7d
+          trends: 30d
+          value_type: UNSIGNED
+          description: '当日の daily で完了した件数。再送で回復した分も含む'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.daily.done
+          master_item:
+            key: fedisum.status.get
+        - uuid: 18347e9a0e9e4cb1b3ba179441a13278
+          name: 'Fedisum: Daily running'
+          type: DEPENDENT
+          key: fedisum.daily.running
+          delay: '0'
+          history: 7d
+          trends: 30d
+          value_type: UNSIGNED
+          description: '当日の daily で実行中と待ちの件数'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.daily.running
+          master_item:
+            key: fedisum.status.get
+        - uuid: 9f8d2c98a5144316908ef156ab97af1d
+          name: 'Fedisum: Providers stopped'
+          type: DEPENDENT
+          key: fedisum.providers.stopped
+          delay: '0'
+          history: 7d
+          trends: 30d
+          value_type: UNSIGNED
+          description: '長期停止中のプロバイダの件数'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.providers_stopped
+          master_item:
+            key: fedisum.status.get
+        - uuid: 892593a35ccc4d948f159d149cdc30ea
+          name: 'Fedisum: Chain down'
+          type: DEPENDENT
+          key: fedisum.chain.down
+          delay: '0'
+          history: 7d
+          trends: 30d
+          value_type: UNSIGNED
+          description: '全プロバイダが停止中なら 1、そうでなければ 0'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.chain_down
+            - type: BOOL_TO_DECIMAL
+          master_item:
+            key: fedisum.status.get
+        - uuid: e0def6a12a7840168a7a8bd1440cffef
+          name: 'Fedisum: Level'
+          type: DEPENDENT
+          key: fedisum.level
+          delay: '0'
+          history: 7d
+          trends: '0'
+          value_type: CHAR
+          description: '状態の口の判定。ok、warn、crit のいずれか'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.level
+          master_item:
+            key: fedisum.status.get
+      triggers:
+        - uuid: 49b9595c5f8546549cea016518ce0e70
+          name: 'Fedisum: daily summaries failed today'
+          expression: 'last(/Fedisum by HTTP/fedisum.daily.failed)>={$FEDISUM.DAILY.FAILED.MIN}'
+          priority: HIGH
+          description: '当日の daily が最終失敗している。redaily で再送できる'
+        - uuid: 7772996c2889470bb80865fc73041927
+          name: 'Fedisum: provider chain is down'
+          expression: 'last(/Fedisum by HTTP/fedisum.chain.down)=1'
+          priority: DISASTER
+          description: '全プロバイダが停止中で、まとめを一切作れない'
+        - uuid: 8e47e3911fc641b1b651892861456904
+          name: 'Fedisum: a provider stays stopped'
+          expression: 'min(/Fedisum by HTTP/fedisum.providers.stopped,{$FEDISUM.PROVIDER.STOPPED.DUR})>0'
+          priority: AVERAGE
+          description: 'いずれかのプロバイダの長期停止が続いている'
