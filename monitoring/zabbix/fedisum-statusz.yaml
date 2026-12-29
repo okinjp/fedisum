@@ -33,8 +33,23 @@ zabbix_export:
         ごとの入力トークンの実測合計と推定入力の累計を作る。実測は応答の
         usage 由来のみで、推定とは由来が違うため別のアイテムに分けてある。
         あわせて、直近24時間の成功数、失敗数、エラー率、停止状態の
-        アイテムも作る。エラー率は本体が計算した値をそのまま使い、
-        トリガープロトタイプは率と失敗回数の下限を組み合わせてある。
+        アイテムも作る。エラー率は本体が計算した値をそのまま使う。
+
+        トリガープロトタイプはスライディングウィンドウ方式である。
+        当日累計の成功数と失敗数を差分化したアイテムを別に作り、
+        直近の短い窓で合計して、窓のエラー率と、直前の長めの窓と
+        比べたエラー数の急上昇を式で判定する。差分の材料に直近
+        24時間の値を使わないのは、窓の外へ抜けた分の減少が混ざり、
+        前日も同じ時間帯に失敗していた障害が見えなくなるためである。
+        当日累計の差分は日付をまたぐ瞬間だけが誤差になり、負の差分は
+        プリプロセスで 0 に丸める。
+
+        窓の長さは取得間隔と噛み合わせる。親アイテムの取得間隔は
+        1分で、短い窓 10分に 10 サンプル、比較の窓 1時間に
+        60 サンプルが入る。窓は取得間隔の整数倍で、最低でも
+        5 サンプル入る長さにする。取得間隔を変えたら窓も同じ
+        倍率で追随させ、マクロ {$FEDISUM.WINDOW.BASELINE.RATIO}
+        も比較の窓わる短い窓に合わせて直すこと。
       groups:
         - name: Templates/Applications
       macros:
@@ -51,12 +66,27 @@ zabbix_export:
         - macro: '{$FEDISUM.PROVIDER.STOPPED.DUR}'
           value: 30m
           description: 'プロバイダの停止がこの長さ続いたらトリガーを上げる'
-        - macro: '{$FEDISUM.PROVIDER.ERROR.RATE.WARN}'
-          value: '0.5'
-          description: '直近24時間のエラー率がこの値以上でトリガープロトタイプを上げる。0 から 1 の率'
-        - macro: '{$FEDISUM.PROVIDER.FAILED.MIN}'
+        - macro: '{$FEDISUM.WINDOW.SHORT}'
+          value: 10m
+          description: '窓トリガーの短い窓の長さ。取得間隔の整数倍で、最低でも 5 サンプル入る長さにする'
+        - macro: '{$FEDISUM.WINDOW.BASELINE}'
+          value: 1h
+          description: '急上昇の比較に使う直前の長めの窓の長さ'
+        - macro: '{$FEDISUM.WINDOW.BASELINE.RATIO}'
+          value: '6'
+          description: '比較の窓を短い窓の長さに均す換算。比較の窓わる短い窓の値にし、窓の組を変えたら必ず合わせて変える'
+        - macro: '{$FEDISUM.PROVIDER.FAILED.WINDOW.MIN}'
+          value: '5'
+          description: '短い窓の失敗回数の下限。急上昇のトリガープロトタイプはこの件数未満では上げない'
+        - macro: '{$FEDISUM.PROVIDER.TOTAL.WINDOW.MIN}'
           value: '10'
-          description: 'エラー率のトリガープロトタイプが要る直近24時間の失敗回数の下限。少ない試行での高率を拾わないため'
+          description: '窓のエラー率のトリガープロトタイプが要る、短い窓の成功と失敗の合計の下限。少ない試行での高率を拾わないため'
+        - macro: '{$FEDISUM.PROVIDER.RATE.WINDOW.WARN}'
+          value: '0.5'
+          description: '短い窓のエラー率がこの値以上でトリガープロトタイプを上げる。0 から 1 の率'
+        - macro: '{$FEDISUM.PROVIDER.SURGE.FACTOR}'
+          value: '3'
+          description: '急上昇とみなす倍率。短い窓の失敗数が、直前の比較の窓を短い窓の長さに均した失敗数のこの倍率を超えたら上げる'
       items:
         - uuid: 00e959b27c0d45a28308ba07f096f2ea
           name: 'Fedisum: Get status'
@@ -254,6 +284,52 @@ zabbix_export:
                   error_handler_params: 'プロバイダが状態の口の応答に無い'
               master_item:
                 key: fedisum.status.get
+            - uuid: 51c01b8e5b0c45b9b3c30b0a3babaf73
+              name: 'Fedisum: Requests ok delta [{#PROVIDER}]'
+              type: DEPENDENT
+              key: 'fedisum.provider.ok.delta[{#PROVIDER}]'
+              delay: '0'
+              history: 7d
+              trends: 30d
+              value_type: UNSIGNED
+              description: 'そのプロバイダの当日累計の成功数の増分。取得のたびに前回との差を取り、窓の合計の材料にする。初回は前回値が無いため値なしになる'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.providers[?(@.name==''{#PROVIDER}'')].ok_today.first()'
+                  error_handler: CUSTOM_ERROR
+                  error_handler_params: 'プロバイダが状態の口の応答に無い'
+                - type: SIMPLE_CHANGE
+                  parameters:
+                    - ''
+                - type: JAVASCRIPT
+                  parameters:
+                    - 'return value < 0 ? 0 : value;'
+              master_item:
+                key: fedisum.status.get
+            - uuid: 4a5f2b8bf22f4e90bf174ea82c583b9f
+              name: 'Fedisum: Requests failed delta [{#PROVIDER}]'
+              type: DEPENDENT
+              key: 'fedisum.provider.failed.delta[{#PROVIDER}]'
+              delay: '0'
+              history: 7d
+              trends: 30d
+              value_type: UNSIGNED
+              description: 'そのプロバイダの当日累計の失敗数の増分。取得のたびに前回との差を取り、窓の合計の材料にする。日付をまたぐリセットで負になった差分は 0 に丸める'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.providers[?(@.name==''{#PROVIDER}'')].failed_today.first()'
+                  error_handler: CUSTOM_ERROR
+                  error_handler_params: 'プロバイダが状態の口の応答に無い'
+                - type: SIMPLE_CHANGE
+                  parameters:
+                    - ''
+                - type: JAVASCRIPT
+                  parameters:
+                    - 'return value < 0 ? 0 : value;'
+              master_item:
+                key: fedisum.status.get
             - uuid: 72f040d088ab4046820d436a0d474a77
               name: 'Fedisum: Error rate 24h [{#PROVIDER}]'
               type: DEPENDENT
@@ -288,11 +364,16 @@ zabbix_export:
               master_item:
                 key: fedisum.status.get
           trigger_prototypes:
-            - uuid: 1d407bb1a0a943f59a41080da7215b96
-              name: 'Fedisum: provider error rate is high [{#PROVIDER}]'
-              expression: 'last(/Fedisum by HTTP/fedisum.provider.error_rate[{#PROVIDER}])>={$FEDISUM.PROVIDER.ERROR.RATE.WARN} and last(/Fedisum by HTTP/fedisum.provider.failed[{#PROVIDER}])>={$FEDISUM.PROVIDER.FAILED.MIN}'
+            - uuid: 30a87b0b0f79490eb6bcc55d761bbfa8
+              name: 'Fedisum: provider error rate is high in window [{#PROVIDER}]'
+              expression: '(sum(/Fedisum by HTTP/fedisum.provider.failed.delta[{#PROVIDER}],{$FEDISUM.WINDOW.SHORT})+sum(/Fedisum by HTTP/fedisum.provider.ok.delta[{#PROVIDER}],{$FEDISUM.WINDOW.SHORT}))>={$FEDISUM.PROVIDER.TOTAL.WINDOW.MIN} and sum(/Fedisum by HTTP/fedisum.provider.failed.delta[{#PROVIDER}],{$FEDISUM.WINDOW.SHORT})>={$FEDISUM.PROVIDER.RATE.WINDOW.WARN}*(sum(/Fedisum by HTTP/fedisum.provider.failed.delta[{#PROVIDER}],{$FEDISUM.WINDOW.SHORT})+sum(/Fedisum by HTTP/fedisum.provider.ok.delta[{#PROVIDER}],{$FEDISUM.WINDOW.SHORT}))'
               priority: WARNING
-              description: '直近24時間のエラー率が高く、失敗回数も下限を超えている。率だけでは判定せず、少ない試行での 100% を拾わない'
+              description: '直近の短い窓のエラー率が高い。割り算を使わず失敗数と率を掛けた合計との比較で書き、分母が 0 でも式がエラーにならない形にしてある。合計の下限未満では上げず、少ない試行での 100% を拾わない'
+            - uuid: bbbd0ab1f39d41c4810ce3cd3205e919
+              name: 'Fedisum: provider errors surged [{#PROVIDER}]'
+              expression: 'sum(/Fedisum by HTTP/fedisum.provider.failed.delta[{#PROVIDER}],{$FEDISUM.WINDOW.SHORT})>={$FEDISUM.PROVIDER.FAILED.WINDOW.MIN} and sum(/Fedisum by HTTP/fedisum.provider.failed.delta[{#PROVIDER}],{$FEDISUM.WINDOW.SHORT})>={$FEDISUM.PROVIDER.SURGE.FACTOR}*(sum(/Fedisum by HTTP/fedisum.provider.failed.delta[{#PROVIDER}],{$FEDISUM.WINDOW.BASELINE}:now-{$FEDISUM.WINDOW.SHORT})/{$FEDISUM.WINDOW.BASELINE.RATIO})'
+              priority: WARNING
+              description: '直近の短い窓の失敗数が、直前の比較の窓を短い窓の長さに均した失敗数の倍率を超え、下限の件数も満たした。ベースラインがほぼ 0 のときは倍率の条件は実質働かず、下限の件数がガードになる'
             - uuid: 582a4d8666f14180a54a301bcaf5c468
               name: 'Fedisum: provider stays stopped [{#PROVIDER}]'
               expression: 'find(/Fedisum by HTTP/fedisum.provider.state[{#PROVIDER}],{$FEDISUM.PROVIDER.STOPPED.DUR},"like","stopped")=1'
