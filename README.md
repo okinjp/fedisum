@@ -18,7 +18,7 @@ fedisum の要約(map / reduce)に使う LLM とプロバイダの検証結果�
 - 2026-12-08 追記: さくらのAI Engine(国内、保存・学習なし)も DeepSeek Flash 網羅 99〜100%、gpt-oss も 97〜100% で良好。月 3,000 リクエスト無料(全モデル合算)は 1000 ノート/回で約 250 回/月(推定)。無料の控え候補。詳細 [evals/2026-12-08-sakura-ai-engine.md](evals/2026-12-08-sakura-ai-engine.md)。
 - 2026-12-18 追記: Synthetic の DeepSeek 提供形が変わり推論オフが効かなくなった（旧名 1017 は裏で 1214 応答）。本番は段分けに組み替え済み（map 頭 syn-ds、reduce 頭 ng-ds）。OpenRouter 経由は DeepSeek 1017/1214・Qwen3.8-27B とも推論ゼロで健全、GLM-5.3-Flash は low で可。週次棚卸しを開始（[watch-policy.md](watch-policy.md)）。詳細は evals/2026-12-18-* を参照。
 - 2026-12-08 追記: 控えの有料候補に NanoGPT 従量(ZDR 固定)の DeepSeek Flash / qwen3.8-27b。残量を見て Synthetic → NanoGPT → 無料枠と切り替える案を [proposals/2026-12-08-budget-aware-routing.md](proposals/2026-12-08-budget-aware-routing.md) に置いた(提案)。
-- 2027-01-03 追記: **Vercel Token Pass($5/月、ZDR・学習なし)の DeepSeek V4.1 Flash 1017 版**が網羅 99〜100%、1〜4 秒。1000 ノート/回で月約 4,000 回(推定)。モデル ID は `-1017` 固定が必須(エイリアスの 1214 版は細分化しすぎ)。採否は未決定。詳細 [evals/2027-01-03-vercel-token-pass.md](evals/2027-01-03-vercel-token-pass.md)。
+- 2027-01-03 追記: **Vercel Token Pass($5/月、ZDR・学習なし)の DeepSeek V4.1 Flash 1017 版**が網羅 99〜100%、1〜4 秒。1000 ノート/回で月約 4,000 回(推定)。モデル ID は `-1017` 固定が必須(エイリアスの 1214 版は細分化しすぎ。ただし map プロンプトに話題数の上限を 1 行足せば 1214 版も網羅 100%、[evals/2027-01-03-deepseek-1214-tuning.md](evals/2027-01-03-deepseek-1214-tuning.md))。採否は未決定。詳細 [evals/2027-01-03-vercel-token-pass.md](evals/2027-01-03-vercel-token-pass.md)。
 
 ## 目次
 | 文書 | 内容 |
@@ -33,6 +33,7 @@ fedisum の要約(map / reduce)に使う LLM とプロバイダの検証結果�
 | [evals/2026-12-08-nanogpt-payg.md](evals/2026-12-08-nanogpt-payg.md) | 同条件で NanoGPT 従量(ZDR 固定: qwen@tokenwatt、DeepSeek Flash@cloudflare、gpt-oss@coreweave、gemma@deepinfra)。qwen と DeepSeek Flash が良好、gpt-oss と gemma はこのプロバイダでは不可 |
 | [evals/2026-12-08-oss-map-ds-reduce.md](evals/2026-12-08-oss-map-ds-reduce.md) | gpt-oss で map、DeepSeek で reduce(Synthetic)。組み合わせは動くが、大きなチャンクでは粗くなる。小さなチャンクなら DeepSeek だけの場合に近く、枠の消費は約 1/3.6(推定) |
 | [evals/2027-01-03-vercel-token-pass.md](evals/2027-01-03-vercel-token-pass.md) | 同条件で Vercel Token Pass($5、Wafer 配信、ZDR)。DeepSeek Flash は 1017 版固定で網羅 99〜100%・最速級、エイリアス(1214 版)は細分化しすぎで不向き。GLM 5.3 Flash は控え可 |
+| [evals/2027-01-03-deepseek-1214-tuning.md](evals/2027-01-03-deepseek-1214-tuning.md) | DeepSeek Flash 1214 版の map 調整。プロンプトに話題数の上限 1 行で length が消え網羅 100%、60 ノート分割と併用で 8 秒/応答 |
 | [proposals/2026-12-08-budget-aware-routing.md](proposals/2026-12-08-budget-aware-routing.md) | 提案: 残量(Synthetic の週枠 %、NanoGPT 残高)を見てプロバイダを切り替える |
 | [proposals/2026-12-08-provider-chain-config.md](proposals/2026-12-08-provider-chain-config.md) | 提案: 現行チェーン(並び順 + `use_when_wait_over_sec`)での設定案。Synthetic → NanoGPT/Chutes 使い切り → OpenRouter → 無料。`extra_body` の改修が前提 |
 | [proposals/2026-12-08-provider-chain-config.example.json](proposals/2026-12-08-provider-chain-config.example.json) | 設定例(改訂版): 門付きプロバイダチェーンの `providers` そのまま使える形 |
